@@ -1,16 +1,14 @@
 # Working notes: Blood 0.0.22 on Windows
 
-Only the tiny program below has been through the compiler. The syntax notes come from the Blood docs and source, except the `catch` one, which came from a real error.
-
-Blood is pre-alpha. Read the docs of the same tag, never `main`.
+The whole port compiles, so its files are the best examples of working syntax.
 
 ## Toolchain
 
 | Command | Needs clang | Here |
 |---|---|---|
 | `blood check` | no | works |
-| `blood test --engine vm` | no | works |
-| `blood test`, `blood build`, `blood run` | Clang 16+, MSVC, Windows SDK | "could not start clang.exe" without them |
+| `blood test --engine vm` | no | runs pure tests, refuses any that touch the host |
+| `blood test`, `blood build`, `blood run` | yes, 16 or later | not on Windows (no clang); work on the Ubuntu runner |
 
 - `BLOOD_CC` picks the clang to use, so nothing has to be on `PATH`.
 - `BLOOD_PKG_CACHE` moves the package cache, `BLOOD_JOBS` caps the threads.
@@ -50,6 +48,12 @@ test "greets" {
 - Closures with types: `|mut st: State| -> u64 { st.n }`. Without: `{ a, b => a.cmp(b) }`. They can be passed to a call but not stored.
 - No `+` on strings: `"$name"`, `"${expr}"`, or `s.push(..)`.
 - No `as`: `n.to_u64()`, `n.to_i64()`.
+- A slice such as `s[a..b]` borrows `s`. Add `.clone()` before `split` when the parts are kept.
+- `.to_owned()` is for a `view`, `.clone()` for a `str`.
+- A catch-all arm can print the error only when one error type is left. Otherwise write an arm per type.
+- Call arguments are positional: `http.call(.Post, path, headers, body)`.
+- A layer of a `shareable` service can only need `shareable` services.
+- `std.os.args()` leaves out the program name.
 - A failed bounds check or other trap stops the whole server, so prefer `get(i) ??` and `else` branches.
 - `str`, `Vec<u8>` and arrays pass as `[u8]` without a conversion.
 
