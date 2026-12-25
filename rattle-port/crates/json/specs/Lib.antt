@@ -1,8 +1,7 @@
 -- What `json` promises. Text is a list of bytes, and the fields of an object are pairs of a key and a value.
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Numbers.FloatText use binary64, float_of
-from Rattle.core.specs.Traits.Cmp use is_eq, list_cmp, nat_cmp
-from Rattle.documents.specs use Tree, Trees, branch, more, nil, quote, same as same_text
+from Rattle.documents.specs use Tree, Trees, branch, merged, more, nil, quote, same as same_text
 pub from Rattle.documents.specs use word
 from RattleIeee.Float use Float
 from std.Bool use Bool, cond, false, true
@@ -10,44 +9,6 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 from text.TextBytes use bytes
-
-pub mod Laws
-
-abbrev pub same : List ℕ → List ℕ → Bool
-same x y = is_eq (list_cmp nat_cmp x y)
-
-abbrev pub later : Option ℕ → Option ℕ
-later none = none
-later (some place) = some (suc place)
-
-mod _ {V : Type 0} where
-  -- A key that is there keeps its place and gets the new value. Another goes to the end.
-  abbrev pub put : (field : List ℕ × V) → List (List ℕ × V) → List (List ℕ × V)
-  put field [] = field ∷ []
-  put field (first ∷ rest) = cond (same field.0 first.0) ((first.0, field.1) ∷ rest) (first ∷ put field rest)
-
-  abbrev pub merged : (so_far given : List (List ℕ × V)) → List (List ℕ × V)
-  merged so_far [] = so_far
-  merged so_far (field ∷ rest) = merged (put field so_far) rest
-
-  abbrev pub place : (key : List ℕ) → List (List ℕ × V) → Option ℕ
-  place key [] = none
-  place key (first ∷ rest) = cond (same key first.0) (some 0) (later (place key rest))
-
-  -- The value of the first field with the key
-  abbrev pub value_of : (key : List ℕ) → List (List ℕ × V) → Option V
-  value_of key [] = none
-  value_of key (first ∷ rest) = cond (same key first.0) (some first.1) (value_of key rest)
-
-  -- The value of the last field with the key, or else `so_far`
-  abbrev pub latest : (key : List ℕ) → (so_far : Option V) → List (List ℕ × V) → Option V
-  latest key so_far [] = so_far
-  latest key so_far (first ∷ rest) = latest key (cond (same key first.0) (some first.1) so_far) rest
-
-  -- No key comes again after its field.
-  abbrev pub Once : List (List ℕ × V) → Type 0
-  Once [] = Unit
-  Once (first ∷ rest) = (value_of first.0 rest ≡ none) × Once rest
 
 -- ---- Values. AnTT has no nested data types, so the values in a value are lists of their own kind.
 
@@ -120,9 +81,9 @@ abbrev pub put_value : Option Value → Option (List Value) → Option (List Val
 put_value none _ = none
 put_value (some it) rest = before (it ∷ []) rest
 
-abbrev pub put_field : List ℕ → Option Value → Option (List (List ℕ × Value)) → Option (List (List ℕ × Value))
-put_field _ none _ = none
-put_field key (some it) rest = before ((key, it) ∷ []) rest
+abbrev pub add_field : List ℕ → Option Value → Option (List (List ℕ × Value)) → Option (List (List ℕ × Value))
+add_field _ none _ = none
+add_field key (some it) rest = before ((key, it) ∷ []) rest
 
 -- The value that `parse` makes of a tree. A word other than null, true and false is a number, the nearest double.
 abbrev mutual
@@ -142,4 +103,4 @@ abbrev mutual
   pub fields_in : List (List ℕ) → Trees → Option (List (List ℕ × Value))
   fields_in [] _ = some []
   fields_in (_ ∷ _) nil = some []
-  fields_in (key ∷ names) (more tree rest) = put_field key (value_in tree) (fields_in names rest)
+  fields_in (key ∷ names) (more tree rest) = add_field key (value_in tree) (fields_in names rest)

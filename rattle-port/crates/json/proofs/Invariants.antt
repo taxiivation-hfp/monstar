@@ -1,20 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.core.specs.Traits.Cmp use list_cmp, nat_cmp
-from Rattle.json.crate.given use keep_last-given, tree-given, value-given
+from Rattle.json.crate.given use tree-given, value-given
 from Rattle.documents.specs use Tree, trees
-from Rattle.json.specs use ShowFields, ShowValues, as_array, as_object, before, fields, fields_in, keys, merged, place, value_in, values, values_in
-from Rattle.std.contracts use string-String-read-Hidden
-from Rattle.std.specs.Collections.BTree use entries, lookup
+from Rattle.json.specs use ShowFields, ShowValues, as_array, as_object, before, fields, fields_in, keys, value_in, values, values_in
 from RattleGenerated.Prelude use [], List, drop, ℕ, ◌++◌, ◌≡◌
-
-abbrev pub keep_last {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → keep_last-given {𝓁, _}
-keep_last = record {
-  loop-field = λ now.
-      (merged now.fields now.field-iterator ≡ merged [] now.args.given)
-      × ((key : List ℕ) → lookup (list_cmp nat_cmp key) (entries now.places) ≡ place key now.fields);
-}
 
 abbrev pub tree {𝓁} : tree-given {𝓁, _}
 tree = record {

@@ -78,12 +78,27 @@ level-added : (all after : List ℕ) (x : Float) (left rest : List Float) (value
 level-added all after x left rest value n next pushed same =
     grind (next, pushed, same, among-added all value n)
 
+length-more : (all : List ℕ) (value more : ℕ) → length (all ++ (value ∷ [])) + more ≡ length all + suc more
+length-more [] value more = omega
+length-more (_ ∷ all) value more = ap suc (length-more all value more)
+
+length-added : (all after : List ℕ) (x : Float) (left rest : List Float) (value : ℕ)
+    → left ≡ x ∷ rest
+    → after ≡ all ++ (value ∷ [])
+    → length after + length rest ≡ length all + length left
+length-added all after x left rest value next pushed =
+    ap (λ it. length it + length rest) pushed
+    ∙ length-more all value (length rest)
+    ∙ ap (λ it. length all + length it) (sym next)
+
 pub units-levels_of-loop-level-preserved {𝓁} : units-levels_of-loop-level-preserved-goal {𝓁}
 units-levels_of-loop-level-preserved known =
     let next : known.loop-level.level-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
       grind_qf (known.next.ensures.value, known.in-Some.is) in
     let pushed = known.push.ensures.value in
-    (grind (known.loop-level.invariant.0, next, pushed),
+    (length-added known.loop-level.all known.borrow-push.new known.in-Some.field-0.now known.loop-level.level-iterator
+        known.borrow-next.new known.level_of.result next pushed
+        ∙ known.loop-level.invariant.0,
       λ n small.
         level-added known.loop-level.all known.borrow-push.new known.in-Some.field-0.now known.loop-level.level-iterator
           known.borrow-next.new known.level_of.result n next pushed (known.level_of.ensures.value n small)

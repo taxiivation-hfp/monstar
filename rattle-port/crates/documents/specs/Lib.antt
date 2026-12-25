@@ -6,7 +6,9 @@ from native.List use drop, get_elem?, length, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
+pub mod FieldLaws
 pub mod Laws
 pub mod Steps
 
@@ -244,3 +246,38 @@ abbrev mutual
   pub all_fit : ℕ → Trees → Bool
   all_fit _ nil = true
   all_fit room (more t ts) = fits room t && all_fit room ts
+
+-- ---- The fields of an object that repeats a key
+
+abbrev pub later : Option ℕ → Option ℕ
+later none = none
+later (some at) = some (suc at)
+
+mod _ {V : Type 0} where
+  -- A key that is there keeps its place and gets the new value. Another goes to the end.
+  abbrev pub put_field : (field : List ℕ × V) → List (List ℕ × V) → List (List ℕ × V)
+  put_field field [] = field ∷ []
+  put_field field (first ∷ rest) = cond (same field.0 first.0) ((first.0, field.1) ∷ rest) (first ∷ put_field field rest)
+
+  abbrev pub merged : (so_far given : List (List ℕ × V)) → List (List ℕ × V)
+  merged so_far [] = so_far
+  merged so_far (field ∷ rest) = merged (put_field field so_far) rest
+
+  abbrev pub place_of : (key : List ℕ) → List (List ℕ × V) → Option ℕ
+  place_of key [] = none
+  place_of key (first ∷ rest) = cond (same key first.0) (some 0) (later (place_of key rest))
+
+  -- The value of the first field with the key
+  abbrev pub value_of : (key : List ℕ) → List (List ℕ × V) → Option V
+  value_of key [] = none
+  value_of key (first ∷ rest) = cond (same key first.0) (some first.1) (value_of key rest)
+
+  -- The value of the last field with the key, or else `so_far`
+  abbrev pub latest : (key : List ℕ) → (so_far : Option V) → List (List ℕ × V) → Option V
+  latest key so_far [] = so_far
+  latest key so_far (first ∷ rest) = latest key (cond (same key first.0) (some first.1) so_far) rest
+
+  -- No key comes again after its field.
+  abbrev pub Once : List (List ℕ × V) → Type 0
+  Once [] = Unit
+  Once (first ∷ rest) = (value_of first.0 rest ≡ none) × Once rest
