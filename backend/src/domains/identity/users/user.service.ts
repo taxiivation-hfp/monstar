@@ -2,6 +2,7 @@ import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
 
 import TagManager from '@domains/academics/units/tag.service';
+import { clearUnitLists } from '@infrastructure/cache/unitLists';
 import { destroyByUrl } from '@infrastructure/storage/cloudinary';
 import {
   Error400BadRequest,
@@ -201,6 +202,7 @@ class UserService {
 
     // The account's reviews went with it, so another unit may lead now
     await TagManager.updateMostReviewsTag(1);
+    await clearUnitLists();
   };
 
   /**
