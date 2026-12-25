@@ -4,13 +4,20 @@
  * compare-server.sh copies this into backend/src/domains, and vitest gives the app a MongoDB in memory. PORT_AT is the
  * port's address. It has made up its users and reviews. This gives them to the original with the same ids, and lets the
  * original's own sync write the units, and its own service their averages.
+ *
+ * Google, Cloudinary, Notion and Gemini are made up, with the same answers on both sides. The port reads them from the folder
+ * STUBS. In the original their libraries' last step is replaced, and whatever else wants to leave this computer fails.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import http from 'node:http';
+import https from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { Writable } from 'node:stream';
 
+import { v2 as cloudinary } from 'cloudinary';
+import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 
@@ -30,6 +37,26 @@ type Step = {
   by?: string;
 };
 
+/** A text, or a file with its name */
+type Field = [name: string, data: string | Buffer, fileName?: string];
+
+/** A `multipart/form-data` body, as a browser writes it */
+class Form {
+  type = 'multipart/form-data; boundary=----made-up';
+  data: Buffer;
+
+  constructor(fields: Field[], { type, isCut = false }: { type?: string; isCut?: boolean } = {}) {
+    this.type = type ?? this.type;
+    const quote = (text: string) => text.replaceAll('"', '%22');
+    const parts = fields.flatMap(([name, data, fileName]) => [
+      `------made-up\r\nContent-Disposition: form-data; name="${name}"${fileName === undefined ? '' : `; filename="${quote(fileName)}"\r\nContent-Type: image/png`}\r\n\r\n`,
+      data,
+      '\r\n',
+    ]);
+    this.data = Buffer.concat([...parts, ...(isCut ? [] : ['------made-up--\r\n'])].map((it) => Buffer.from(it as string)));
+  }
+}
+
 const send = (
   at: string,
   method: string,
@@ -37,12 +64,13 @@ const send = (
   { headers = {}, body }: { headers?: Record<string, string>; body?: unknown } = {}
 ) =>
   new Promise<Answer>((resolve, reject) => {
-    const text = body === undefined ? '' : JSON.stringify(body);
+    const text = body instanceof Form ? body.data : Buffer.from(body === undefined ? '' : JSON.stringify(body));
+    const type = body instanceof Form ? body.type : 'application/json';
     const sized = {
       ...headers,
       ...(body === undefined
         ? {}
-        : { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(text)) }),
+        : { 'Content-Type': type, 'Content-Length': String(text.length) }),
     };
     http
       .request(at + path, { method, headers: sized, agent: false }, (res) => {
@@ -72,13 +100,16 @@ const hex = (id: string | number) => BigInt(id).toString(16).padStart(24, '0');
 const oid = (id: string | number) => new mongoose.Types.ObjectId(hex(id));
 
 const IDS = new Set(['_id', 'id', 'unit', 'author', 'user', 'review', 'reviews', 'likedReviews', 'dislikedReviews', 'notifications', 'liker']);
-const TIMES = new Set(['createdAt', 'updatedAt', 'timestamp']);
+const TIMES = new Set(['createdAt', 'updatedAt', 'timestamp', 'generatedAt']);
 
 /** Knuth's generator, so that a seed always gives the same questions */
 const randomFrom = (seed: bigint) => (count: number) => {
   seed = BigInt.asUintN(64, seed * 6364136223846793005n + 1442695040888963407n);
   return Number((seed >> 33n) % BigInt(count));
 };
+
+/** Errors in a library's or JavaScript's own words */
+const LIBRARY = /validation failed|^Cast to|^Regular expression|^Cannot (read|destructure)/i;
 
 /** Differences that are known, by the text that names them */
 const EXPECTED: [RegExp, string][] = [
@@ -88,11 +119,79 @@ const EXPECTED: [RegExp, string][] = [
   [/^writing a review, status 400 vs 201 \(Cast to whole number failed at path "year"\)/, 'the port has no year such as -5 or 2025.5'],
   [/^renaming, status 400 vs 500 \(Username is required to update\)/, 'the original fails on a username that is not a text'],
   [/^odd cookies, status 403 vs 500 \(Invalid or expired refresh token\)/, 'cookie-parser makes an object of `j:{}`, which the original then fails to hash'],
+  [/^signing in, \.data\.googleID: port absent, original string$/, 'the original shows new users their own Google id once, since a document that was just made still has its hidden fields'],
+  [/^jobs of a table with other columns, .*\.(Scope|Notes): port (string|null|absent), original (absent|string)$/, 'the port only knows the columns that the site shows'],
+  [/^overviews, \.result\.error: port absent, original object$/, "the original's answer has its library's error"],
 ];
 
 it('answers like the original', { timeout: 1_800_000 }, async () => {
   const PORT_AT = process.env.PORT_AT!;
   const scrape = JSON.parse(readFileSync(process.env.UNITS!, 'utf8'));
+
+  // ---- The outside services
+  type Stubs = { notion?: any; gemini?: any; images?: any };
+  let stubs: Stubs = {};
+  const seen = { prompts: [] as string[], uploaded: [] as string[], destroyed: [] as string[] };
+  const setStubs = (change: Stubs) => {
+    stubs = { ...stubs, ...change };
+    writeFileSync(`${process.env.STUBS}/answers.json`, JSON.stringify(stubs));
+    process.env.GEMINI_API_KEY = stubs.gemini === null ? '' : 'made-up';
+  };
+  setStubs({ images: {}, gemini: {} });
+  /** What wanted to leave this computer in another way */
+  const strays: string[] = [];
+  const stop = (what: string) => {
+    strays.push(what);
+    return new Error(`Nothing may leave this computer: ${what}`);
+  };
+  https.request = ((...all: any[]) => {
+    throw stop(`https to ${all[0]?.host ?? all[0]}`);
+  }) as any;
+  https.get = https.request as any;
+  OAuth2Client.prototype.verifyIdToken = (async ({ idToken }: { idToken: any }) => {
+    if (typeof idToken !== 'string' || !idToken.startsWith('fake:')) throw new Error('The fake verifier only takes tokens of the form fake:EMAIL');
+    const text = idToken.slice(5);
+    const payload = text.startsWith('{') ? JSON.parse(text) : { email: text, sub: `fake-${text}` };
+    return { getPayload: () => payload };
+  }) as any;
+  cloudinary.uploader.destroy = (async (id: string, _: unknown, done?: () => void) => {
+    if (stubs.images.isDown) throw new Error('the fake image store is down');
+    seen.destroyed.push(id);
+    done?.();
+  }) as any;
+  cloudinary.uploader.upload_stream = ((options: { folder: string }, done: (error: unknown, stored?: unknown) => void) => {
+    const parts: Buffer[] = [];
+    return new Writable({
+      write: (part, _, next) => (parts.push(part), next()),
+      final: (next) => {
+        next();
+        const { folder } = options;
+        if (stubs.images.isDown) return done({ message: 'the fake image store is down', http_code: 500 });
+        if (Buffer.concat(parts).toString('latin1').startsWith('not an image')) return done({ message: 'Invalid image file', name: 'Error', http_code: 400 });
+        const public_id = `${folder}/made-${seen.uploaded.push(folder)}`;
+        done(undefined, { public_id, secure_url: `https://res.cloudinary.com/test/image/upload/v1/${public_id}.png` });
+      },
+    });
+  }) as any;
+  const fetchLocal = globalThis.fetch;
+  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
+  globalThis.fetch = async (input: any, init?: any) => {
+    const url = new URL(input.url ?? input);
+    if (url.hostname === '127.0.0.1') return fetchLocal(input, init);
+    if (url.href.startsWith('https://www.notion.so/api/v3/')) {
+      if (stubs.notion.fails) return json({}, stubs.notion.fails);
+      return json(url.pathname.endsWith('/loadPageChunk') ? stubs.notion.page : stubs.notion.rows);
+    }
+    if (url.hostname === 'generativelanguage.googleapis.com') {
+      seen.prompts.push(JSON.parse(init.body).contents[0].parts[0].text);
+      const { text, isCut, fails } = stubs.gemini;
+      if (fails) return json({ error: { code: 429, message: fails, status: 'RESOURCE_EXHAUSTED' } }, 429);
+      return json({ candidates: [{ content: { parts: text === undefined ? [] : [{ text }] }, finishReason: isCut ? 'MAX_TOKENS' : 'STOP' }] });
+    }
+    throw stop(url.href);
+  };
+  (await import('@domains/recruitment/jobs/notion.gateway')).default.PAGE_ID = 'sample';
+
   const app = global.app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   const APP_AT = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
@@ -188,6 +287,8 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       );
   };
 
+  /** How far the port's overviews are ahead, while its clock is */
+  let shifted = 0;
   const compare = (step: Step, at: string, key: string, port: any, original: any): void => {
     if (IDS.has(key) && typeof port === 'string' && typeof original === 'string' && /^\d+$/.test(port)) {
       const id = hex(port);
@@ -195,7 +296,8 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       if (id !== original && learnt.get(id) !== original) report(step, at, port, original);
     } else if (TIMES.has(key) && typeof port === 'string' && typeof original === 'string') {
       const [a, b] = [Date.parse(port), Date.parse(original)];
-      if (a !== b && !(a >= start && b >= start)) report(step, at, port, original);
+      const isShifted = key === 'generatedAt' && Math.abs(a - b - shifted) < 600_000;
+      if (a !== b && !isShifted && !(a >= start && b >= start)) report(step, at, port, original);
     } else if (Array.isArray(port) && Array.isArray(original)) {
       if (port.length !== original.length) report(step, `${at}.length`, port.length, original.length);
       for (let i = 0; i < Math.min(port.length, original.length); i++) compare(step, `${at}[]`, key, port[i], original[i]);
@@ -252,12 +354,18 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       compare(step, '', '', a.map(({ portId, ...it }) => ({ ...it, _id: portId })), b);
       return;
     }
-    if (typeof port.body?.message === 'string' && /validation failed|^Cast to|^Regular expression/i.test(original.body?.message)) {
+    if (typeof port.body?.message === 'string' && LIBRARY.test(original.body?.message)) {
       if (port.body.message !== original.body.message) report(step, '.message of its library', port.body.message, original.body.message);
       compare(step, '', '', { ...port.body, message: '' }, { ...original.body, message: '' });
       return;
     }
     compare(step, '', '', port.body, original.body);
+  };
+
+  /** Compares what both sides asked of the outside services. */
+  const compareSeen = async (kind: string) => {
+    const step: Step = { kind, path: 'what the outside services were asked' };
+    compare(step, 'asked', '', JSON.parse(readFileSync(`${process.env.STUBS}/seen.json`, 'utf8')), seen);
   };
 
   // ---- Sessions
@@ -278,20 +386,26 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       })
       .sort()
       .join('; ');
+  let lastPort: Answer;
   /** Asks both with the cookies that each side gave. */
-  const visit = async (method: string, path: string, port: string[], original: string[], { kind = 'sessions', csrf = true } = {}) => {
-    const step: Step = { kind, method, path: `/api/v2/users/${path}`, body: { port, original } };
+  const visit = async (method: string, path: string, port: string[], original: string[], { kind = 'sessions', csrf = true, body }: { kind?: string; csrf?: boolean; body?: unknown } = {}) => {
+    const step: Step = { kind, method, path: path.startsWith('/') ? path : `/api/v2/users/${path}`, body: body instanceof Form ? body.data.toString('latin1').slice(0, 200) : (body ?? { port, original }) };
     total.set(kind, (total.get(kind) ?? 0) + 1);
     const a = await send(PORT_AT, method, step.path, {
       headers: { Cookie: [...guestCookies, ...port].join('; '), ...(csrf ? { 'X-CSRF-Token': guestBody.csrfToken } : {}) },
+      body,
     });
     const b = await send(APP_AT, method, step.path, {
       headers: { Cookie: [...cookies, ...original].join('; '), ...(csrf ? { 'X-CSRF-Token': token } : {}) },
+      body,
     });
+    lastPort = a;
     if (hasContent(a) && hasContent(b)) filled.set(kind, (filled.get(kind) ?? 0) + 1);
     if (a.status !== b.status) report(step, `status ${a.status} vs ${b.status} (${a.body?.message ?? a.body?.error ?? ''})`, a.body, b.body);
     else {
-      compare(step, '', '', a.body, b.body);
+      const inOwnWords = typeof a.body?.message === 'string' && LIBRARY.test(b.body?.message);
+      if (inOwnWords && a.body.message !== b.body.message) report(step, '.message of its library', a.body.message, b.body.message);
+      compare(step, '', '', inOwnWords ? { ...a.body, message: '' } : a.body, inOwnWords ? { ...b.body, message: '' } : b.body);
       if (shapes(a) !== shapes(b)) report(step, 'the cookies that it sets', shapes(a), shapes(b));
     }
     return [a, b].map((answer) => ['access_token', 'refresh_token'].map((name) => answer.cookies.find((it) => it.startsWith(`${name}=`)) ?? ''));
@@ -546,6 +660,207 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     await ask({ kind: 'after removing a user', path: `/api/v2/reviews/user/{#${one}}` });
     await ask({ kind: 'after removing a user', path: '/api/v2/reviews', as: admin });
 
+    // ---- Signing in, with the same made-up tokens on both sides
+    type Person = { port: string[]; original: string[]; portId: string };
+    const people: Person[] = [];
+    const login = async (idToken: unknown): Promise<Person> => {
+      const [port, original] = await visit('POST', 'google/authenticate', [], [], { kind: 'signing in', body: { idToken } });
+      return { port, original, portId: lastPort.body?.data?._id };
+    };
+    const google = (payload: object) => `fake:${JSON.stringify(payload)}`;
+    const as = (person: Person, method: string, path: string, kind: string, body?: unknown) =>
+      visit(method, path, person.port, person.original, { kind, body });
+    const enter = async (payload: object) => {
+      const person = await login(google(payload));
+      for (const path of ['validate', 'me']) await as(person, 'GET', path, 'signing in');
+      people.push(person);
+      return person;
+    };
+    const newStudent = await enter({ email: 'wxyz0001@student.monash.edu', picture: 'https://example.com/a.png', sub: 'g1' });
+    await enter({ email: 'wxyz0001@student.monash.edu', picture: 'https://example.com/b.png', sub: 'g1' });
+    await enter({ email: 'wxyz0002@student.monash.edu', sub: 'g1' }); // Google's id finds the first account
+    await enter({ email: 'wxyz0001@student.monash.edu', sub: 'g2' });
+    await enter({ email: 'WXYZ0001@student.monash.edu', sub: 'g3' });
+    await enter({ email: 'jo.smith@monash.edu', sub: 'g4' });
+    await enter({ email: 'jo.brown@monash.edu', picture: '', sub: 'g5' });
+    await enter({ email: 'Jo.Green@monash.edu', picture: null, sub: 'g6' });
+    const boss = await enter({ email: users[0].email, sub: 'g7' });
+    for (const name of ['jo', 'Jo', 'wxyz0001', 'WXYZ0001']) await ask({ kind: 'a user', path: `/api/v2/users/${name}` });
+    for (const email of [
+      'x@gmail.com', 'abc0001@student.monash.edu', 'abcd001@student.monash.edu', 'abcd0001@monash.edu', 'a.b.c@monash.edu', 'jo@monash.edu', 'jo1.smith@monash.edu',
+      'abcd0001@student.monash.edu\n', ' abcd0001@student.monash.edu', 'abcd0001@student.monash.edu.au', 'abcd0001@STUDENT.monash.edu', 'abcd٠001@student.monash.edu', 'jo.smıth@monash.edu', '', null, undefined,
+    ])
+      await login(google({ email, sub: 'g9' }));
+    for (const token of [undefined, null, '', 'x', 5, {}, ['fake:x'], 'fake:']) await login(token);
+    for (const person of people.slice(0, 1)) {
+      const [port, original] = await as(person, 'POST', 'refresh', 'signing in'); // a later login ended this session
+      expect([port, original]).toEqual([['', ''], ['', '']]);
+    }
+    const newest = people.at(-2)!;
+    const [port, original] = await as(newest, 'POST', 'refresh', 'signing in');
+    await as({ ...newest, port, original }, 'GET', 'validate', 'signing in');
+    await as({ ...newest, port, original }, 'POST', 'logout', 'signing in');
+    await as({ ...newest, port, original }, 'POST', 'refresh', 'signing in');
+    const everyone = '/api/v2/users';
+    await as(boss, 'GET', everyone, 'signing in');
+
+    // ---- Pictures
+    const file = (name: string, data: string | Buffer, fileName = 'a.png'): Field => [name, data, fileName];
+    const picture = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), Buffer.alloc(200_000, 7)]);
+    const put = async (person: Person | null, body: unknown) => {
+      await visit('POST', 'upload-avatar', person?.port ?? [], person?.original ?? [], { kind: 'avatars', body });
+      await compareSeen('avatars');
+    };
+    await put(null, new Form([file('avatar', picture)]));
+    const owner = await login(google({ email: 'wxyz0001@student.monash.edu', sub: 'g1' }));
+    await put(owner, new Form([file('avatar', picture)]));
+    await as(owner, 'GET', 'validate', 'avatars');
+    await put(owner, new Form([['other', 'text'], file('avatar', 'a\r\n--b', 'my "photo";.png')]));
+    for (const body of [
+      new Form([]), new Form([['avatar', 'text']]), new Form([file('avatar', '', '')]), new Form([file('avatar', 'x', '')]), new Form([file('picture', 'x')]),
+      new Form([file('avatar', 'x'), file('avatar', 'y')]), new Form([file('avatar', 'x'), file('other', 'y')]), new Form([file('other', 'y'), file('avatar', 'x')]),
+      new Form([file('avatar', 'not an image')]), new Form([['a', 'b']], { isCut: true }), new Form([['a', 'b']], { type: 'multipart/form-data' }),
+      { avatar: 'x' }, undefined, new Form([file('avatar', '')]),
+    ])
+      await put(owner, body);
+    setStubs({ images: { isDown: true } });
+    await put(owner, new Form([file('avatar', picture)]));
+    await as(owner, 'GET', 'validate', 'avatars');
+    setStubs({ images: {} });
+
+    const setLogo = async (person: Person | null, body: unknown) => {
+      await visit('PUT', '/api/v2/jobs/logos', person?.port ?? [], person?.original ?? [], { kind: 'logos', body });
+      await compareSeen('logos');
+    };
+    const logo = file('logo', picture);
+    await visit('GET', '/api/v2/jobs/logos', [], [], { kind: 'refusals' });
+    await setLogo(null, new Form([['organisation', 'Acme'], logo]));
+    await setLogo(owner, new Form([['organisation', 'Acme'], logo]));
+    await setLogo(boss, new Form([['organisation', '  Acme '], logo]));
+    await setLogo(boss, new Form([logo, ['organisation', 'ACME']]));
+    for (const name of ['\ufeffÉcole\u00a0', '\u0085x', 'İstanbul', 'ΟΔΟΣ', '   ', 'a/b', '50%'])
+      await setLogo(boss, new Form([['organisation', name], logo]));
+    for (const body of [
+      new Form([logo]), new Form([['organisation', ''], logo]), new Form([['organisation', 'Acme']]), new Form([['organisation', 'Acme'], file('avatar', 'x')]),
+      new Form([['organisation', 'a'], ['organisation', 'b'], logo]), new Form([['organisation', 'Acme'], file('logo', 'not an image')]), { organisation: 'Acme' }, {},
+    ])
+      await setLogo(boss, body);
+    await visit('GET', '/api/v2/jobs/logos', [], [], { kind: 'logos' });
+    for (const name of ['acme', 'acme', '%C3%89COLE%20', 'x', 'a%2Fb', 'nobody'])
+      for (const person of [owner, boss]) {
+        await visit('DELETE', `/api/v2/jobs/logos/${name}`, person.port, person.original, { kind: 'logos' });
+        await compareSeen('logos');
+      }
+    await visit('GET', '/api/v2/jobs/logos', [], [], { kind: 'logos' });
+
+    // ---- Jobs, of a made-up page of Notion
+    const SCHEMA: Record<string, [string, string]> = {
+      title: ['title', 'Opportunity title'], org: ['text', 'Organisation'], stat: ['status', 'Status'], role: ['multi_select', 'Role Type'], link: ['url', 'Application Link'],
+      close: ['date', 'Close Date'], seen: ['date', 'Last Verified'], source: ['url', 'Source Link'], scope: ['text', 'Scope'], who: ['text', 'Eligibility'],
+      talk: ['text', 'Interview Window'], time: ['multi_select', 'Time Commitment'],
+    };
+    const pageOf = (schema: typeof SCHEMA, twice: boolean) => {
+      const wrap = (value: unknown) => (twice ? { value: { value, role: 'reader' } } : { value });
+      const columns = Object.fromEntries(Object.entries(schema).map(([key, [type, name]]) => [key, { type, name }]));
+      return {
+        recordMap: {
+          block: { text: wrap({ type: 'text' }), none: {}, view: wrap({ type: 'collection_view', collection_id: 'c1', view_ids: ['v1', 'v2'], space_id: 's1' }) },
+          collection: { c1: wrap({ schema: columns }) },
+        },
+      };
+    };
+    const day = (ahead: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date(Date.now() + ahead * DAY));
+    const date = (start: unknown) => [['‣', [['d', { type: 'date', start_date: start }]]]];
+    const CELLS: Record<string, unknown[]> = {
+      title: [[['Events '], ['officer', [['b']]]], [['Treasurer']], [[' A <b>"job"</b> & more ']], [], undefined],
+      org: [[['Example Robotics Club']], [['École']], undefined],
+      stat: [[['OPEN']], [['OPEN']], [['OPEN']], [['open']], [['CLOSED']], [['closed']], [['Opening Soon']], [['OPENING SOON']], [['Else']], [['']], undefined],
+      role: [[['Events, IT']], [['IT,  HR ']], [['it']], [['\ufeffIT\u00a0,\u0085HR']], [['IT,']], [['']], [['Marketing / Media']], [['Team']], undefined],
+      link: [[['https://example.com/apply']], [['']], undefined],
+      close: [...[-400, -2, -1, 0, 1, 2, 400].map((ahead) => date(day(ahead))), date('not a date'), date(null), [['‣']], undefined],
+      seen: [date(day(-3)), undefined], source: [[['https://example.com/source']], undefined], scope: [[['Two '], ['parts']], undefined], who: [[['Anyone']], undefined],
+      talk: [[['March']], undefined], time: [[['Casual,Volunteer']], undefined],
+    };
+    const rowsOf = (count: number, only: Record<string, unknown> = {}) => {
+      const ids = Array.from({ length: count }, (_, i) => `job-${i}-0a`);
+      const block = ids.map((id, i) => {
+        const properties = Object.fromEntries(Object.entries(CELLS).map(([key, all]) => [key, pick(all)]));
+        const record = random(12) ? { id, properties: { ...properties, ...only } } : { id };
+        return [id, i % 3 ? { value: { value: record, role: 'reader' } } : { value: record }];
+      });
+      return { ids, rows: { result: { reducerResults: { collection_group_results: { blockIds: ids } } }, recordMap: { block: Object.fromEntries(block) } } };
+    };
+    const showJobs = async (notion: unknown, ids: string[], kind = 'jobs') => {
+      setStubs({ notion });
+      await visit('POST', '/api/v2/jobs/refresh-cache', boss.port, boss.original, { kind: 'jobs' });
+      for (const path of ['', '/open', '/status/open', '/status/CLOSED', '/status/opening%20SOON', '/role-type/it', '/role-type/HR', '/role-type/marketing%20%2F%20media', ...ids.map((id) => `/${id}`)])
+        await visit('GET', `/api/v2/jobs${path}`, [], [], { kind });
+    };
+    for (let i = 0; i < 12; i++) {
+      const { ids, rows } = rowsOf(30);
+      await showJobs({ page: pageOf(SCHEMA, i % 2 === 1), rows }, ids.slice(0, 5));
+    }
+    const { ids: jobIds, rows: jobRows } = rowsOf(8);
+    const page = pageOf(SCHEMA, false);
+    for (const path of ['/status/x', '/status/%20open', '/role-type/x', '/role-type/', '/nobody', '/JOB-0-0A', '/open/x', '/status']) await visit('GET', `/api/v2/jobs${path}`, [], [], { kind: 'refusals' });
+    await visit('POST', '/api/v2/jobs/refresh-cache', [], [], { kind: 'refusals' });
+    const missing = structuredClone(jobRows);
+    delete (missing.recordMap.block as any)[jobIds[2]];
+    await showJobs({ page, rows: missing }, jobIds, 'jobs, one without its row');
+    await showJobs({ page, rows: rowsOf(0).rows }, [], 'jobs');
+    await showJobs({ page, rows: jobRows, fails: 500 }, jobIds.slice(0, 1), 'refusals');
+    await showJobs({ page: { recordMap: { block: { a: { value: { type: 'text' } } }, collection: {} } }, rows: jobRows }, [], 'refusals');
+    for (const [a, b] of [[{}, jobRows], [page, {}]]) await showJobs({ page: a, rows: b }, [], 'refusals');
+    const { scope: _, ...fewer } = SCHEMA;
+    await showJobs({ page: pageOf({ ...fewer, extra: ['text', 'Notes'] }, false), rows: jobRows }, jobIds, 'jobs of a table with other columns');
+    await showJobs({ page, rows: jobRows }, jobIds);
+
+    // ---- Overviews by Gemini
+    const kind = 'overviews';
+    const regenerate = async (code: string, body?: unknown) => {
+      await visit('POST', `/api/admin/${code}/ai-overview/regenerate`, [], [], { kind, body });
+      await compareSeen(kind);
+      await ask({ kind, path: `/api/v2/units/${code}?populateReviews=true` });
+    };
+    const [codeD, codeE, codeF] = [quiet[500], quiet[501], quiet[502]];
+    const reviewers: Person[] = [];
+    for (let i = 0; i < 17; i++) reviewers.push(await login(`fake:revw${1000 + i}@student.monash.edu`));
+    const TEXTS = [
+      'Fine.', `a \n\t b\u00a0\u0085c\ufeff d  `, 'x'.repeat(801), `${'y'.repeat(798)}😀z`, `${'y'.repeat(799)} z`, `${'y'.repeat(700)}${'  '.repeat(60)}`, `<b>"it's" & more</b>`, '\u200bzero\u200b', 'é'.repeat(800),
+    ];
+    const RATINGS: [string, number[], number[]][] = [
+      [codeD, [3, 3, 3, 3, 3, 3, 3, 4], [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5]], // 3.125, a tie that the double is
+      [codeE, Array.from({ length: 17 }, (_, i) => i % 6), Array.from({ length: 17 }, (_, i) => (i * 7 % 51) / 10)], // more than one prompt takes
+      [codeF, [4.4, 4.3], [1.1, 1.2]], // 4.35, which is less as a double
+      ...[[1.1, 1.2], [2.2, 2.3], [0, 0.1], [4.9, 5], [0.2, 0.3, 0.3], [4, 4.5], [2, 2.5, 2.5, 2.5]].map((some, i): [string, number[], number[]] => [quiet[700 + i], some, some]),
+    ];
+    let written = 0;
+    for (const [code, overall, others] of RATINGS)
+      for (const [i, overallRating] of overall.entries()) {
+        const body = { ...REVIEW, title: `<${i}> & "so"`, description: TEXTS[written++ % TEXTS.length], overallRating, contentRating: others[i], facultyRating: others.at(-1 - i), relevancyRating: overall.at(-1 - i), year: i % 5 ? 2025 : 0, grade: i % 3 ? 'HD' : null };
+        await as(reviewers[i], 'POST', `/api/v2/reviews/${code}/create`, 'writing a review', body);
+        await new Promise((resolve) => setTimeout(resolve, 2)); // or two may have the same time, and either order is right
+      }
+    setStubs({ gemini: { text: ' \ufeffStudents say <b>"so"</b>.\u0085\n' } });
+    for (const code of [codeD, codeE, codeF, codeF.toUpperCase(), quiet[600], 'abc9999']) await regenerate(code);
+    for (const body of [{ force: false }, { force: 0 }, { force: null }, { force: 'false' }, { force: true }, [], { delayMs: 5 }]) await regenerate(codeD, body);
+    for (const gemini of [{ text: 'Cut off', isCut: true }, {}, { text: '' }, { text: '  ' }, { fails: 'Quota exceeded' }, null, { text: 'Again' }]) {
+      setStubs({ gemini });
+      await regenerate(codeD);
+    }
+    const all = (body: object) => visit('POST', '/api/admin/ai-overview/regenerate', [], [], { kind, body: { delayMs: 0, ...body } }).then(() => compareSeen(kind));
+    await all({});
+    await all({});
+    for (const [days, force] of [[119, false], [121, false], [0, true]] as const) {
+      setClock(days * DAY);
+      shifted = days * DAY;
+      const back = { $dateSubtract: { startDate: '$aiOverview.generatedAt', unit: 'day', amount: days } };
+      await of('units').updateMany({ 'aiOverview.generatedAt': { $type: 'date' } }, [{ $set: { 'aiOverview.generatedAt': back } }]);
+      await regenerate(codeD, { force });
+      await all({ force });
+      setClock(0);
+    }
+    await visit('GET', '/api/admin/invalidate-cache', [], [], { kind });
   } catch (error) {
     failure = error;
   }
@@ -557,6 +872,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
   lines.push(`Both sides hold ${held[0]} units, ${held[1]} users and ${held[2]} reviews.`);
   for (const [kind, count] of total)
     lines.push(`${count} questions, ${filled.get(kind) ?? 0} answered by both with something in it: ${kind}`);
+  lines.push(...new Set(strays.map((it) => `\nWANTED TO LEAVE THIS COMPUTER: ${it}`)));
   if (failure) lines.push(`\nSTOPPED HALFWAY: ${failure}`);
   lines.push(...new Set(loose.map((it) => `\nThe original left a rejection unhandled: ${it}`)));
   let unexpected = 0;
@@ -568,6 +884,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
   lines.push(`\n${unexpected} kinds of unexpected differences`);
   writeFileSync(process.env.COMPARE_OUT!, `${lines.join('\n')}\n`);
   expect(failure).toBeUndefined();
+  expect(strays).toEqual([]);
   // Nobody has a notification before the first reaction.
   for (const kind of total.keys()) if (!['refusals', 'notifications', 'odd cookies'].includes(kind)) expect(filled.get(kind) ?? 0, kind).toBeGreaterThan(0);
 });
