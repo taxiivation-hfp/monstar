@@ -2,23 +2,92 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
-from Rattle.periods.specs use same
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.periods.crate.needs use
+    full_name-loop-at-preserved-goal, full_name-returns-then-eq-goal, insert-loop-at-preserved-goal,
+    rank-loop-at-preserved-goal, rank-returns-then-eq-goal, short_name-loop-at-preserved-goal,
+    short_name-returns-then-eq-goal
+from Rattle.periods.specs use is_before, same, table
 from Rattle.periods.specs.Laws use names-bound
+from Rattle.periods.specs.Steps use
+    full-hit, full-next, minus-known, minus-new, minus-none, put-next, rank-hit, rank-next, row-at, short-hit, short-next
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
     ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
-from native.List use drop_of_length-le
+from native.List use drop_of_length-le, get_elem?
 from std.List use append-nil, append_assoc, map
-from std.Path use ap, sym, ◌∙◌
+from std.Path use ap, subst, sym, ◌∙◌
 
--- `==` on slices is the spec's `same`.
-pub eq-is-same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same xs ys
-eq-is-same [] [] = refl
-eq-is-same [] (y ∷ ys) = refl
-eq-is-same (x ∷ xs) [] = refl
-eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
+-- `==` on a `str` compares, and asks whether the two came out equal. That is the spec's `same`.
+pub text-is-same : (xs ys : List ℕ) → text_eq xs ys ≡ same xs ys
+text-is-same [] [] = refl
+text-is-same [] (y ∷ ys) = refl
+text-is-same (x ∷ xs) [] = refl
+text-is-same (x ∷ xs) (y ∷ ys) = grind (text-is-same xs ys)
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, eq-is-same, names-bound, take_next)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, minus-known, minus-new,
+    minus-none, names-bound, take_next, text-is-same)
+
+-- ---- The table. A tactic would open all its 46 rows, so these are written out.
+
+pub short_name-loop-at-preserved {𝓁} : short_name-loop-at-preserved-goal {𝓁}
+short_name-loop-at-preserved known =
+    short-next table known.args.name.now known.loop-at.at known.at.result
+      (row-at known.element-value.is λ row. (row.0.now, row.1.now))
+      (sym (text-is-same known.element-value.value.0.now known.args.name.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is)
+      known.at.is
+    ∙ known.loop-at.invariant
+
+pub short_name-returns-then-eq {𝓁} : short_name-returns-then-eq-goal {𝓁}
+short_name-returns-then-eq known =
+    sym (short-hit table known.args.name.now known.loop-at.at
+      (row-at known.element-value.is λ row. (row.0.now, row.1.now))
+      (sym (text-is-same known.element-value.value.0.now known.args.name.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is))
+    ∙ known.loop-at.invariant
+
+pub full_name-loop-at-preserved {𝓁} : full_name-loop-at-preserved-goal {𝓁}
+full_name-loop-at-preserved known =
+    full-next table known.args.name.now known.loop-at.at known.at.result
+      (row-at known.element-value.is λ row. (row.0.now, row.1.now))
+      (sym (text-is-same known.element-value.value.1.now known.args.name.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is)
+      known.at.is
+    ∙ known.loop-at.invariant
+
+pub full_name-returns-then-eq {𝓁} : full_name-returns-then-eq-goal {𝓁}
+full_name-returns-then-eq known =
+    sym (full-hit table known.args.name.now known.loop-at.at
+      (row-at known.element-value.is λ row. (row.0.now, row.1.now))
+      (sym (text-is-same known.element-value.value.1.now known.args.name.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is))
+    ∙ known.loop-at.invariant
+
+pub rank-loop-at-preserved {𝓁} : rank-loop-at-preserved-goal {𝓁}
+rank-loop-at-preserved known = (
+    omega only (known.at.is, known.loop-at-test.is, known.len.ensures.value),
+    rank-next table known.args.short.now known.loop-at.at known.at.result
+      (row-at known.element-value.is λ row. (row.0.now, row.1.now))
+      (sym (text-is-same known.element-value.value.1.now known.args.short.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is)
+      known.at.is
+    ∙ known.loop-at.invariant.1)
+
+pub rank-returns-then-eq {𝓁} : rank-returns-then-eq-goal {𝓁}
+rank-returns-then-eq known =
+    rank-hit table known.args.short.now known.loop-at.at
+      (row-at known.element-value.is λ row. (row.0.now, row.1.now))
+      (sym (text-is-same known.element-value.value.1.now known.args.short.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is)
+    ∙ known.loop-at.invariant.1
+
+-- `is_before` looks both names up in the table, so this step takes it as any order.
+pub insert-loop-at-preserved {𝓁} : insert-loop-at-preserved-goal {𝓁}
+insert-loop-at-preserved known =
+    let here : get_elem? known.args.sorted.old known.loop-at.at ≡ Some known.element-value.value =
+      subst (λ names. get_elem? names known.loop-at.at ≡ Some known.element-value.value) known.deref.ensures.value
+        known.element-value.is in
+    (omega only (known.at.is, known.if-at-len.is, known.len.ensures.value),
+      known.loop-at.invariant.1,
+      put-next is_before known.args.name.now known.args.sorted.old known.loop-at.at known.at.result here
+        (ap (is_before known.args.name.now) (sym known.as_str.ensures.value)
+          ∙ sym known.is_before.ensures.value ∙ known.if-not-is_before.is)
+        known.at.is
+      ∙ known.loop-at.invariant.2)

@@ -1,8 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.periods.crate.given use short_name-given, full_name-given, rank-given, contains-given, insert-given, short_period_names-given
-from Rattle.periods.specs use distinct, full_in, insert as put_in, is_before, member, rank_in, short_in, short_name as short_of, sort_onto, table
+from Rattle.periods.crate.given use
+    contains-given, distinct-given, full_name-given, insert-given, rank-given, short_name-given, short_period_names-given
+from Rattle.periods.specs use distinct as once_each, full_in, insert as put_in, is_before, member, rank_in, short_in, short_name as short_of, sort_onto, table
+from Rattle.periods.specs.Steps use minus
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -47,7 +49,12 @@ insert = record {
 abbrev pub short_period_names {𝓁} : short_period_names-given {𝓁, _}
 short_period_names = record {
   loop-period = λ now.
-      (now.once ≡ distinct now.periods.now)
+      (now.once ≡ once_each now.periods.now)
       × (sort_onto is_before now.sorted (map short_of now.period-iterator)
           ≡ sort_onto is_before [] (map short_of now.once));
+}
+
+abbrev pub distinct {𝓁} : distinct-given {𝓁, _}
+distinct = record {
+  loop-name = λ now. now.kept ++ minus now.kept (once_each now.name-iterator) ≡ once_each now.names.now;
 }

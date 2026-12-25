@@ -1,0 +1,178 @@
+-- What the loops of src/ rest on. `rows` stands for the table: these steps never look inside it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.periods.specs use full_in, insert, member, rank_in, same, short_in, without
+from Rattle.periods.specs.Laws use same-eq
+from native.Bool use eqb
+from native.List use drop, get_elem?, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub row-at : {A B : Type 0} {rows : List A} {at : ℕ} {row : A}
+    → get_elem? rows at ≡ some row
+    → (f : A → B)
+    → get_elem? (map f rows) at ≡ some (f row)
+row-at {rows = []} here f = absurd (grind only (here))
+row-at {rows = first ∷ rest} {at = zero} here f = grind only (here)
+row-at {rows = first ∷ rest} {at = suc at} here f = row-at {rows = rest} {at = at} here f
+
+mod _ {A : Type 0} where
+  drop-at : (xs : List A) (i : ℕ) {x : A} → get_elem? xs i ≡ some x → drop i xs ≡ x ∷ drop (suc i) xs
+  drop-at [] i h = absurd (grind only (h))
+  drop-at (y ∷ ys) zero h = grind only (h)
+  drop-at (y ∷ ys) (suc i) h = drop-at ys i h
+
+  take-at : (xs : List A) (i : ℕ) {x : A} → get_elem? xs i ≡ some x → take (suc i) xs ≡ take i xs ++ [ x ]
+  take-at [] i h = absurd (grind only (h))
+  take-at (y ∷ ys) zero h = grind only (h)
+  take-at (y ∷ ys) (suc i) h = ap (λ rest. y ∷ rest) (take-at ys i h)
+
+  -- The rest of a list one place further on, for a loop's next counter.
+  past : (xs : List A) (at next : ℕ) {x : A}
+      → get_elem? xs at ≡ some x → next ≡ at + 1 → drop at xs ≡ x ∷ drop next xs
+  past xs at next {x} here e =
+      let same_place : suc at ≡ next = omega only (e) in
+      drop-at xs at here ∙ ap (λ n. x ∷ drop n xs) same_place
+
+-- ---- The table
+
+pub short-next : (rows : List (List ℕ × List ℕ)) (name : List ℕ) (at next : ℕ) {row : List ℕ × List ℕ}
+    → get_elem? rows at ≡ some row
+    → same row.0 name ≡ false
+    → next ≡ at + 1
+    → short_in (drop next rows) name ≡ short_in (drop at rows) name
+short-next rows name at next {row} here miss e =
+    sym (ap (λ rest. short_in rest name) (past rows at next here e)
+      ∙ ap (λ b. cond b row.1 (short_in (drop next rows) name)) miss)
+
+pub short-hit : (rows : List (List ℕ × List ℕ)) (name : List ℕ) (at : ℕ) {row : List ℕ × List ℕ}
+    → get_elem? rows at ≡ some row
+    → same row.0 name ≡ true
+    → short_in (drop at rows) name ≡ row.1
+short-hit rows name at {row} here hit =
+    ap (λ rest. short_in rest name) (drop-at rows at here)
+    ∙ ap (λ b. cond b row.1 (short_in (drop (suc at) rows) name)) hit
+
+pub full-next : (rows : List (List ℕ × List ℕ)) (name : List ℕ) (at next : ℕ) {row : List ℕ × List ℕ}
+    → get_elem? rows at ≡ some row
+    → same row.1 name ≡ false
+    → next ≡ at + 1
+    → full_in (drop next rows) name ≡ full_in (drop at rows) name
+full-next rows name at next {row} here miss e =
+    sym (ap (λ rest. full_in rest name) (past rows at next here e)
+      ∙ ap (λ b. cond b row.0 (full_in (drop next rows) name)) miss)
+
+pub full-hit : (rows : List (List ℕ × List ℕ)) (name : List ℕ) (at : ℕ) {row : List ℕ × List ℕ}
+    → get_elem? rows at ≡ some row
+    → same row.1 name ≡ true
+    → full_in (drop at rows) name ≡ row.0
+full-hit rows name at {row} here hit =
+    ap (λ rest. full_in rest name) (drop-at rows at here)
+    ∙ ap (λ b. cond b row.0 (full_in (drop (suc at) rows) name)) hit
+
+pub rank-next : (rows : List (List ℕ × List ℕ)) (name : List ℕ) (at next : ℕ) {row : List ℕ × List ℕ}
+    → get_elem? rows at ≡ some row
+    → same row.1 name ≡ false
+    → next ≡ at + 1
+    → next + rank_in (drop next rows) name ≡ at + rank_in (drop at rows) name
+rank-next rows name at next {row} here miss e =
+    let step : rank_in (drop at rows) name ≡ suc (rank_in (drop next rows) name) =
+      ap (λ rest. rank_in rest name) (past rows at next here e)
+      ∙ ap (λ b. cond b 0 (suc (rank_in (drop next rows) name))) miss in
+    omega only (step, e)
+
+pub rank-hit : (rows : List (List ℕ × List ℕ)) (name : List ℕ) (at : ℕ) {row : List ℕ × List ℕ}
+    → get_elem? rows at ≡ some row
+    → same row.1 name ≡ true
+    → at ≡ at + rank_in (drop at rows) name
+rank-hit rows name at {row} here hit =
+    let none_ahead : rank_in (drop at rows) name ≡ 0 =
+      ap (λ rest. rank_in rest name) (drop-at rows at here)
+      ∙ ap (λ b. cond b 0 (suc (rank_in (drop (suc at) rows) name))) hit in
+    omega only (none_ahead)
+
+-- ---- Inserting
+
+pub put-next : (before : List ℕ → List ℕ → Bool) (name : List ℕ) (xs : List (List ℕ)) (at next : ℕ) {x : List ℕ}
+    → get_elem? xs at ≡ some x
+    → before name x ≡ false
+    → next ≡ at + 1
+    → take next xs ++ insert before name (drop next xs) ≡ take at xs ++ insert before name (drop at xs)
+put-next before name xs at next {x} here miss e =
+    let same_place : next ≡ suc at = omega only (e) in
+    let rest = insert before name (drop next xs) in
+    ap (λ n. take n xs ++ rest) same_place
+    ∙ ap (λ front. front ++ rest) (take-at xs at here)
+    ∙ append_assoc (take at xs) [ x ] rest
+    ∙ sym (ap (λ later. take at xs ++ later)
+        (ap (insert before name) (past xs at next here e)
+          ∙ ap (λ b. cond b (name ∷ x ∷ drop next xs) (x ∷ rest)) miss))
+
+-- ---- Each name once
+
+-- What is left of `names` without those in `kept`.
+abbrev pub minus : List (List ℕ) → List (List ℕ) → List (List ℕ)
+minus kept [] = []
+minus kept (x ∷ xs) = cond (member x kept) (minus kept xs) (x ∷ minus kept xs)
+
+pub minus-none : (names : List (List ℕ)) → minus [] names ≡ names
+minus-none [] = refl
+minus-none (x ∷ xs) = ap (x ∷◌) (minus-none xs)
+
+same-sym : (xs ys : List ℕ) → same xs ys ≡ same ys xs
+same-sym [] [] = refl
+same-sym [] (y ∷ ys) = refl
+same-sym (x ∷ xs) [] = refl
+same-sym (x ∷ xs) (y ∷ ys) =
+    let heads : eqb x y ≡ eqb y x = grind in
+    ap (◌&& same xs ys) heads ∙ ap (eqb y x &&◌) (same-sym xs ys)
+
+or-false : (a : Bool) → (a || false) ≡ a
+or-false true = refl
+or-false false = refl
+
+or-true : (a : Bool) → (a || true) ≡ true
+or-true true = refl
+or-true false = refl
+
+or-assoc : (a b c : Bool) → (a || (b || c)) ≡ ((a || b) || c)
+or-assoc true b c = refl
+or-assoc false b c = refl
+
+member-more : (d x : List ℕ) (kept : List (List ℕ)) → member d (kept ++ [ x ]) ≡ (member d kept || same x d)
+member-more d x [] = or-false (same x d)
+member-more d x (k ∷ ks) =
+    ap (same k d ||◌) (member-more d x ks) ∙ or-assoc (same k d) (member d ks) (same x d)
+
+pub minus-known : (kept : List (List ℕ)) (x : List ℕ) (names : List (List ℕ))
+    → member x kept ≡ true
+    → minus kept (without x names) ≡ minus kept names
+minus-known kept x [] h = refl
+minus-known kept x (d ∷ ds) h = go (same d x) refl (minus-known kept x ds h)
+  where
+    go : (b : Bool) → same d x ≡ b
+        → minus kept (without x ds) ≡ minus kept ds
+        → minus kept (cond b (without x ds) (d ∷ without x ds)) ≡ minus kept (d ∷ ds)
+    go true e later =
+        let known : member d kept ≡ true = ap (λ name. member name kept) (same-eq d x e) ∙ h in
+        later ∙ sym (ap (λ b. cond b (minus kept ds) (d ∷ minus kept ds)) known)
+    go false e later = ap (λ rest. cond (member d kept) rest (d ∷ rest)) later
+
+pub minus-new : (kept : List (List ℕ)) (x : List ℕ) (names : List (List ℕ))
+    → minus (kept ++ [ x ]) names ≡ minus kept (without x names)
+minus-new kept x [] = refl
+minus-new kept x (d ∷ ds) = go (same d x) refl (minus-new kept x ds)
+  where
+    go : (b : Bool) → same d x ≡ b
+        → minus (kept ++ [ x ]) ds ≡ minus kept (without x ds)
+        → minus (kept ++ [ x ]) (d ∷ ds) ≡ minus kept (cond b (without x ds) (d ∷ without x ds))
+    go true e later =
+        let known : member d (kept ++ [ x ]) ≡ true =
+          member-more d x kept ∙ ap (member d kept ||◌) (same-sym x d ∙ e) ∙ or-true (member d kept) in
+        ap (λ b. cond b (minus (kept ++ [ x ]) ds) (d ∷ minus (kept ++ [ x ]) ds)) known ∙ later
+    go false e later =
+        let known : member d (kept ++ [ x ]) ≡ member d kept =
+          member-more d x kept ∙ ap (member d kept ||◌) (same-sym x d ∙ e) ∙ or-false (member d kept) in
+        ap (λ b. cond b (minus (kept ++ [ x ]) ds) (d ∷ minus (kept ++ [ x ]) ds)) known
+        ∙ ap (λ rest. cond (member d kept) rest (d ∷ rest)) later
