@@ -1,0 +1,33 @@
+name: Reviews lab
+on:
+  push:
+    branches: [fix/reviews-lab]
+permissions:
+  contents: read
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mongo:
+        image: mongo:8
+        ports: ['27017:27017']
+    env:
+      MONGODB_CONN_STRING: mongodb://127.0.0.1:27017/monstar
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: Rollout with the real mongosh commands
+        run: docker exec -i ${{ job.services.mongo.id }} mongosh --quiet rollout < lab-rollout.js
+      - name: Boot the model against duplicates
+        run: npx tsx src/lab-boot.ts
+      - name: Seed script
+        run: npm run seed && docker exec ${{ job.services.mongo.id }} mongosh --quiet monstar --eval 'print(JSON.stringify(db.reviews.getIndexes()), db.reviews.countDocuments())'

@@ -1,0 +1,12 @@
+import './bootstrap';
+import mongoose from 'mongoose';
+const { dbConnect } = await import('@infrastructure/database/mongodb');
+const { Review } = await import('@domains/academics/reviews');
+await dbConnect();
+const [author, unit] = [new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId()];
+await Review.collection.insertMany([{ author, unit }, { author, unit }]);
+await Review.init();
+console.log('after boot, expect only _id_:', (await Review.collection.indexes()).map((i) => i.name));
+await Review.createIndexes().then(() => console.log('UNEXPECTED build'), (e) => console.log('explicit build with duplicates:', e.code));
+await mongoose.connection.dropDatabase();
+await mongoose.disconnect();
