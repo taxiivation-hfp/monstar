@@ -2,12 +2,13 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.requisites.specs use
     after, before, cut, digits, has_code, is_digit, is_space, less, number, onto, replace_or, same, scan, starts,
-    trim_back, unless_blank
+    topic, trim_back, unless_blank
 from Rattle.requisites.specs.Laws use cut-some
 from native.Bool use eqb, eqb-eq-false_iff, ltb
 from native.List use drop, drop-drop, drop-take, get_elem?, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
-from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from text.TextBytes use bytes
 from std.Logic use ◌≢◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -272,3 +273,22 @@ back-none text zero (suc end) h = absurd (omega h)
 back-none text (suc start) zero h = refl
 back-none [] (suc start) (suc end) h = refl
 back-none (y ∷ ys) (suc start) (suc end) h = back-none ys start end (omega h)
+
+-- ---- Messages
+
+pub topic-is : (title : List ℕ)
+    → topic title
+      ≡ cond (same title (bytes "Prohibited unit")) 1
+          (cond (same title (bytes "Have not enrolled in a unit") || same title (bytes "Have not completed enough units")) 2
+            (cond (same title (bytes "Have not passed enough units")) 3
+              (cond (same title (bytes "Missing corequisites")) 4
+                (cond
+                  (same title (bytes "Not enough passed credit points")
+                    || same title (bytes "Not enough enrolled credit points"))
+                  5 (cond (same title (bytes "Permission is required for this unit")) 6 0)))))
+unfolding topic
+topic-is title = refl
+
+pub map-append : {A B : Type 0} (f : A → B) (xs ys : List A) → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append f [] ys = refl
+map-append f (x ∷ xs) ys = ap (f x ∷◌) (map-append f xs ys)

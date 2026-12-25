@@ -8,11 +8,13 @@ from Rattle.requisites.crate.needs use
     scan-named_units-index-then-starts_with_code-requires-goal, scan-named_units-loop-i-preserved-goal,
     scan-named_units-overflow_add-i-goal, scan-trim-loop-end-init-goal, scan-trim-loop-end-preserved-goal,
     scan-trim-returns-goal
-from Rattle.requisites.specs use after, starts
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.requisites.specs use after, same, starts
 from Rattle.requisites.specs.Steps use
     back-none, back-other, back-space, code-between, code-fits, cut-first, cut-last, cut-second, digits-none, digits-other,
     digits-step, digits-zero, drop-before, glue-cut, glue-end, glue-onto, has-hit, has-miss, less-end-left, number-digits,
-    replace-first, replace-second, replace-short, replace-third, same-length, scan-hit, scan-miss, take-before
+    replace-first, replace-second, replace-short, replace-third, same-length, scan-hit, scan-miss, take-before,
+    map-append, topic-is
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -22,8 +24,15 @@ from native.List use drop_of_length-le, length-drop, take-append-drop, take_of_l
 from std.List use append-nil, append_assoc, map
 from std.Path use ap, sym, ◌∙◌
 
+-- `==` on slices is the spec's `same`.
+pub eq-is-same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same xs ys
+eq-is-same [] [] = refl
+eq-is-same [] (y ∷ ys) = refl
+eq-is-same (x ∷ xs) [] = refl
+eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
+
 pub ruleset default_tactic = (auto, append-nil, append_assoc, cut-first, cut-last, cut-second, digits-none, digits-other,
-    digits-step, digits-zero, drop_next, drop_of_length-le, glue-cut, glue-end, glue-onto, less-end-left, number-digits,
+    digits-step, digits-zero, drop_next, drop_of_length-le, eq-is-same, map-append, topic-is, glue-cut, glue-end, glue-onto, less-end-left, number-digits,
     replace-first, replace-second, replace-short, replace-third, same-length, take-append-drop, take_next,
     take_of_length-le)
 

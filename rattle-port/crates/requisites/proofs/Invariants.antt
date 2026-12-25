@@ -3,17 +3,20 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.requisites.crate.given use
     codes-insert-given, codes-less-given, codes-prohibitions-given, codes-same-given, codes-sorted_units-given,
+    refine-given,
     scan-colon-given, scan-copy-given, scan-cut-given, scan-has_code-given, scan-named_units-given, scan-number-given,
     scan-replace_or-given, scan-trim-given, scan-unit_list-given
 from Rattle.requisites.specs use
-    arrange, before, cut, digits, gather, has_code, insert, less, named_units, number, place, prohibitions, replace_or,
-    same, scan, trim_all, trim_back, trim_front, unit_list, units_among
+    arrange, asks, before, cut, digits, gather, has_code, insert, less, named_units, needed, number, place, points,
+    prohibited, prohibitions, replace_or, same, scan, together, trim_all, trim_back, trim_front, unit_list, units_among
 from Rattle.requisites.specs.Steps use glue
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
     ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from std.List use map
+use Rattle.requisites.types as types
 
 abbrev pub scan-copy {𝓁} : scan-copy-given {𝓁, _}
 scan-copy = record {
@@ -121,4 +124,19 @@ codes-prohibitions = record {
       ≡ prohibitions now.unit.now (now.monplan.now ++ now.handbook.now);
   loop-code-2 = λ now.
       gather now.unit.now now.code-iterator now.all ≡ prohibitions now.unit.now (now.monplan.now ++ now.handbook.now);
+}
+
+abbrev messages : List types.Rule → List (List ℕ × List ℕ)
+messages rules = map (λ (r : types.Rule). (r.title, r.description)) rules
+
+abbrev pub refine {𝓁} : refine-given {𝓁, _}
+refine = record {
+  loop-rule = λ now.
+      (now.all.prohibitions ++ prohibited (messages now.rule-iterator) ≡ prohibited (messages now.rules.now))
+      × (map (λ (g : types.Group). (g.num_req, g.units)) now.all.prerequisites ++ needed (messages now.rule-iterator)
+          ≡ needed (messages now.rules.now))
+      × (map (λ (g : types.Group). (g.num_req, g.units)) now.all.corequisites ++ together (messages now.rule-iterator)
+          ≡ together (messages now.rules.now))
+      × (points now.all.cp_required (messages now.rule-iterator) ≡ points 0 (messages now.rules.now))
+      × ((now.all.permission || asks (messages now.rule-iterator)) ≡ asks (messages now.rules.now));
 }

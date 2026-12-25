@@ -5,6 +5,8 @@
 
 #![targets("x86_64-linux")]
 
+ghost { from std.List use map };
+
 pub mod codes;
 pub mod scan;
 
@@ -72,6 +74,7 @@ pub struct RuleBox {
 pub fn group_from(text: &[u8]) -> Option<Group>
     ensures needed { (g : types.Group) → result ≡ Some g → g.num_req ≡ specs.number (specs.before text.now) }
     ensures listed { (g : types.Group) → result ≡ Some g → g.units ≡ specs.unit_list (specs.before (specs.after text.now)) }
+    ensures found { (g : types.Group) → result ≡ Some g → length (specs.before text.now) < length text.now }
     ensures missing { result ≡ None → length (specs.before text.now) ≡ length text.now }
 {
     let at = colon(text);
@@ -83,38 +86,66 @@ pub fn group_from(text: &[u8]) -> Option<Group>
     Some(Group { num_req: number(&text[..at]), units: unit_list(&rest[..end]) })
 }
 
+/// What a message's title says that its description is about: 1 prohibited units, 2 a list of which one is needed,
+/// 3 a counted list of units to have passed, 4 the same for corequisites, 5 credit points, 6 permission, 0 none of these.
+#[total]
+fn topic(title: &[u8]) -> u8
+    ensures { result ≡ specs.topic title.now }
+{
+    if title == b"Prohibited unit" {
+        1
+    } else if title == b"Have not enrolled in a unit" || title == b"Have not completed enough units" {
+        2
+    } else if title == b"Have not passed enough units" {
+        3
+    } else if title == b"Missing corequisites" {
+        4
+    } else if title == b"Not enough passed credit points" || title == b"Not enough enrolled credit points" {
+        5
+    } else if title == b"Permission is required for this unit" {
+        6
+    } else {
+        0
+    }
+}
+
 /// `refineRequisites` for one unit. A title that it doesn't know changes nothing.
-// TODO: contract
-pub fn refine(rules: &[Rule]) -> Requisites {
+#[total]
+pub fn refine(rules: &[Rule]) -> Requisites
+    ensures prohibited {
+        result.prohibitions ≡ specs.prohibited (map (λ (r : types.Rule). (r.title, r.description)) rules.now)
+    }
+    ensures needed {
+        map (λ (g : types.Group). (g.num_req, g.units)) result.prerequisites
+            ≡ specs.needed (map (λ (r : types.Rule). (r.title, r.description)) rules.now)
+    }
+    ensures together {
+        map (λ (g : types.Group). (g.num_req, g.units)) result.corequisites
+            ≡ specs.together (map (λ (r : types.Rule). (r.title, r.description)) rules.now)
+    }
+    ensures points { result.cp_required ≡ specs.points 0 (map (λ (r : types.Rule). (r.title, r.description)) rules.now) }
+    ensures permission { result.permission ≡ specs.asks (map (λ (r : types.Rule). (r.title, r.description)) rules.now) }
+{
     let mut all = nothing();
     for rule in rules {
-        let title: &[u8] = &rule.title;
-        match title {
-            b"Prohibited unit" => {
-                for code in named_units(&rule.description) {
-                    all.prohibitions.push(code);
-                }
+        let about = topic(&rule.title);
+        if about == 1 {
+            let mut codes = named_units(&rule.description);
+            all.prohibitions.append(&mut codes);
+        } else if about == 2 {
+            all.prerequisites.push(Group { num_req: 1, units: named_units(&rule.description) });
+        } else if about == 3 {
+            if let Some(group) = group_from(&rule.description) {
+                all.prerequisites.push(group);
             }
-            b"Have not enrolled in a unit" | b"Have not completed enough units" => {
-                all.prerequisites.push(Group { num_req: 1, units: named_units(&rule.description) });
+        } else if about == 4 {
+            if let Some(group) = group_from(&rule.description) {
+                all.corequisites.push(group);
             }
-            b"Have not passed enough units" => {
-                if let Some(group) = group_from(&rule.description) {
-                    all.prerequisites.push(group);
-                }
-            }
-            b"Missing corequisites" => {
-                if let Some(group) = group_from(&rule.description) {
-                    all.corequisites.push(group);
-                }
-            }
-            b"Not enough passed credit points" | b"Not enough enrolled credit points" => {
-                all.cp_required = number(&rule.description);
-            }
-            b"Permission is required for this unit" => {
-                all.permission = true;
-            }
-            _ => {}
+        } else if about == 5 {
+            all.cp_required = number(&rule.description);
+        } else if about == 6 {
+            all.permission = true;
         }
     }
     all

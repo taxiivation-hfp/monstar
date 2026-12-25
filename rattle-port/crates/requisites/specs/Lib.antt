@@ -4,6 +4,7 @@ from native.Bool use eqb, leb, ltb
 from native.List use length, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from text.TextBytes use bytes
 
 pub mod Laws
 pub mod Steps
@@ -168,6 +169,55 @@ arrange (c ∷ cs) into = arrange cs (place c into)
 abbrev pub units_among : List (List ℕ) → List (List ℕ)
 units_among [] = []
 units_among (c ∷ cs) = cond (has_code c) (c ∷ units_among cs) (units_among cs)
+
+-- MonPlan's messages, each its title and its description. A title says what the description is about.
+-- Not an `abbrev`, so that a proof about a loop doesn't look at every title.
+pub topic : List ℕ → ℕ
+topic title =
+    cond (same title (bytes "Prohibited unit")) 1
+      (cond (same title (bytes "Have not enrolled in a unit") || same title (bytes "Have not completed enough units")) 2
+        (cond (same title (bytes "Have not passed enough units")) 3
+          (cond (same title (bytes "Missing corequisites")) 4
+            (cond
+              (same title (bytes "Not enough passed credit points") || same title (bytes "Not enough enrolled credit points"))
+              5 (cond (same title (bytes "Permission is required for this unit")) 6 0)))))
+
+abbrev pub Message : Type 0
+Message = List ℕ × List ℕ
+
+-- "N of: A, B or C", or nothing if there is no colon
+abbrev pub counted : List ℕ → List (ℕ × List (List ℕ))
+counted text = cond (ltb (length (before text)) (length text)) [ (number (before text), unit_list (before (after text))) ] []
+
+abbrev pub prohibited_by : ℕ → List ℕ → List (List ℕ)
+prohibited_by about text = cond (eqb about 1) (named_units text) []
+
+abbrev pub needed_by : ℕ → List ℕ → List (ℕ × List (List ℕ))
+needed_by about text = cond (eqb about 2) [ (1, named_units text) ] (cond (eqb about 3) (counted text) [])
+
+abbrev pub together_by : ℕ → List ℕ → List (ℕ × List (List ℕ))
+together_by about text = cond (eqb about 4) (counted text) []
+
+abbrev pub prohibited : List Message → List (List ℕ)
+prohibited [] = []
+prohibited (m ∷ ms) = prohibited_by (topic m.0) m.1 ++ prohibited ms
+
+abbrev pub needed : List Message → List (ℕ × List (List ℕ))
+needed [] = []
+needed (m ∷ ms) = needed_by (topic m.0) m.1 ++ needed ms
+
+abbrev pub together : List Message → List (ℕ × List (List ℕ))
+together [] = []
+together (m ∷ ms) = together_by (topic m.0) m.1 ++ together ms
+
+-- The last message about credit points counts.
+abbrev pub points : ℕ → List Message → ℕ
+points last [] = last
+points last (m ∷ ms) = points (cond (eqb (topic m.0) 5) (number m.1) last) ms
+
+abbrev pub asks : List Message → Bool
+asks [] = false
+asks (m ∷ ms) = eqb (topic m.0) 6 || asks ms
 
 -- The handbook's nested boxes. No clause in src/ names what follows: it only models `requisite_groups`.
 mutual
