@@ -1,1 +1,136 @@
 -- What the loops of src/ rest on.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.documents.specs use
+    State, Tree, Trees, branch, follow, front, is_word_byte, label, more, move, nil, only, quote, run, trees, word
+from Rattle.quotes.specs use quoted
+from native.List use drop, drop-drop, drop-nil, drop_of_length-le, get_elem?, length, length-drop, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One step of `parse`
+
+run-skip : (skip : ℕ) (s : State) (text : List ℕ) → skip ≤ length text → run skip s text ≡ run 0 s (drop skip text)
+run-skip zero s text h = refl
+run-skip (suc skip) s [] h = absurd (omega h)
+run-skip (suc skip) s (x ∷ xs) h = run-skip skip s xs (omega h)
+
+run-far : (skip : ℕ) (s : State) (text : List ℕ) → length text < skip → run skip s text ≡ none
+run-far zero s text h = absurd (omega h)
+run-far (suc skip) s [] h = refl
+run-far (suc skip) s (x ∷ xs) h = run-far skip s xs (omega h)
+
+one-on : (text : List ℕ) (n : ℕ) (s after : State)
+    → move s text ≡ some (after, n)
+    → 1 ≤ n
+    → n ≤ length text
+    → run 0 s text ≡ run 0 after (drop n text)
+one-on [] n s after e low high = absurd (omega (low, high))
+one-on (x ∷ xs) zero s after e low high = absurd (omega low)
+one-on (x ∷ xs) (suc n) s after e low high =
+    ap (λ it. follow it (λ skip next. run skip next xs)) e ∙ run-skip n after xs (omega high)
+
+one-off : (text : List ℕ) (s : State) → move s text ≡ none → 0 < length text → run 0 s text ≡ none
+one-off [] s e h = absurd (omega h)
+one-off (x ∷ xs) s e h = ap (λ it. follow it (λ skip next. run skip next xs)) e
+
+one-still : (text : List ℕ) (s after : State) → move s text ≡ some (after, 0) → 0 < length text → run 0 s text ≡ none
+one-still [] s after e h = absurd (omega h)
+one-still (x ∷ xs) s after e h = ap (λ it. follow it (λ skip next. run skip next xs)) e
+
+one-far : (text : List ℕ) (n : ℕ) (s after : State)
+    → move s text ≡ some (after, n)
+    → 0 < length text
+    → length text < n
+    → run 0 s text ≡ none
+one-far [] n s after e h far = absurd (omega h)
+one-far (x ∷ xs) zero s after e h far = absurd (omega far)
+one-far (x ∷ xs) (suc n) s after e h far =
+    ap (λ it. follow it (λ skip next. run skip next xs)) e ∙ run-far n after xs (omega far)
+
+pub step-on : (text : List ℕ) (i n : ℕ) (s after : State)
+    → move s (drop i text) ≡ some (after, n)
+    → 1 ≤ n
+    → n ≤ length text - i
+    → run 0 s (drop i text) ≡ run 0 after (drop (i + n) text)
+step-on text i n s after e low high =
+    let l = length-drop i text in
+    one-on (drop i text) n s after e low (omega (l, high)) ∙ ap (run 0 after) (drop-drop n i text)
+
+pub step-off : (text : List ℕ) (i : ℕ) (s : State)
+    → move s (drop i text) ≡ none
+    → i < length text
+    → run 0 s (drop i text) ≡ none
+step-off text i s e h = let l = length-drop i text in one-off (drop i text) s e (omega (l, h))
+
+pub step-still : (text : List ℕ) (i : ℕ) (s after : State)
+    → move s (drop i text) ≡ some (after, 0)
+    → i < length text
+    → run 0 s (drop i text) ≡ none
+step-still text i s after e h = let l = length-drop i text in one-still (drop i text) s after e (omega (l, h))
+
+pub step-far : (text : List ℕ) (i n : ℕ) (s after : State)
+    → move s (drop i text) ≡ some (after, n)
+    → i < length text
+    → length text - i < n
+    → run 0 s (drop i text) ≡ none
+step-far text i n s after e h far =
+    let l = length-drop i text in one-far (drop i text) n s after e (omega (l, h)) (omega (l, far))
+
+pub only-one : (items : List Tree) → length items ≡ 1 → only items ≡ get_elem? items 0
+only-one [] h = absurd (omega h)
+only-one (t ∷ []) h = refl
+only-one (t ∷ t' ∷ ts) h = absurd (omega h)
+
+pub not-one : (items : List Tree) → (length items ≡ 1 → ⊥) → only items ≡ none
+not-one [] h = refl
+not-one (t ∷ []) h = absurd (h refl)
+not-one (t ∷ t' ∷ ts) h = refl
+
+-- ---- Words
+
+pub take-front : (text : List ℕ) → take (length (front text)) text ≡ front text
+take-front [] = refl
+take-front (x ∷ xs) = go (is_word_byte x) (take-front xs)
+  where
+    go : (b : Bool) → take (length (front xs)) xs ≡ front xs
+        → take (length (cond b (x ∷ front xs) [])) (x ∷ xs) ≡ cond b (x ∷ front xs) []
+    go true h = ap (x ∷◌) h
+    go false h = refl
+
+-- ---- Keys
+
+pub label-array : (keys : List (List ℕ)) → label false keys ≡ []
+label-array keys = refl
+
+pub label-none : (keys : List (List ℕ)) (i : ℕ) → length keys ≤ i → label true (drop i keys) ≡ []
+label-none keys i h = ap (label true) (drop_of_length-le keys h)
+
+pub label-some : (keys : List (List ℕ)) (i : ℕ) {k : List ℕ}
+    → get_elem? keys i ≡ some k
+    → label true (drop i keys) ≡ quoted k ++ [ 58 ]
+label-some [] i h = absurd (grind only (h))
+label-some (k ∷ keys) zero h = grind only (h)
+label-some (k ∷ keys) (suc i) h = label-some keys i h
+
+-- ---- Going into a value ends, because what is inside is smaller.
+
+abbrev mutual
+  pub size : Tree → ℕ
+  size (word _) = 1
+  size (quote _) = 1
+  size (branch _ _ inner) = suc (size_in inner)
+
+  pub size_in : Trees → ℕ
+  size_in nil = 0
+  size_in (more t ts) = size t + size_in ts
+
+or_a_word : Option Tree → Tree
+or_a_word (some t) = t
+or_a_word none = word []
+
+pub item-smaller : (items : List Tree) (i : ℕ) (t : Tree) → get_elem? items i ≡ some t → size t ≤ size_in (trees items)
+item-smaller [] i t e = absurd (grind only (e))
+item-smaller (x ∷ xs) zero t e = subst (λ it. size it ≤ size_in (trees (x ∷ xs))) (ap or_a_word e) omega
+item-smaller (x ∷ xs) (suc i) t e = let later = item-smaller xs i t e in omega later

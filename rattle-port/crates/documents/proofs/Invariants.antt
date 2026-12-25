@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.documents.crate.given use append-given, front-given, is_number-given, parse-given, write-given
+from Rattle.documents.specs use Tree, base, front as front_of, inside, led, reach, run, trees, write as written
+from Rattle.documents.specs.Steps use size, size_in
+from RattleGenerated.Prelude use [], List, cond, drop, eqb, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleOwnership.References use MutValue, RefValue
+
+abbrev pub Tree-impl-Drop-drop-size : Tree → ℕ
+Tree-impl-Drop-drop-size = size
+
+abbrev pub append {𝓁} : append-given {𝓁, _}
+append = record {
+  loop-byte = λ now. now.out.old ++ now.byte-iterator ≡ now.args.out.old ++ now.args.bytes.now;
+}
+
+abbrev pub write-size : RefValue Tree → MutValue (List ℕ) → ℕ
+write-size tree _ = size tree.now
+
+abbrev pub write {𝓁} : write-given {𝓁, _}
+write = record {
+  loop-item = λ now.
+      (now.out.old
+          ++ (cond (eqb now.i 0) (inside now.is_object.now (drop now.i now.keys.now) (trees now.item-iterator))
+                (led now.is_object.now (drop now.i now.keys.now) (trees now.item-iterator))
+              ++ [ cond now.is_object.now 125 93 ])
+        ≡ now.args.out.old ++ written now.args.tree.now)
+      × (now.i + length now.item-iterator ≡ length now.items.now)
+      × (size_in (trees now.item-iterator) < size now.args.tree.now);
+}
+
+abbrev pub front {𝓁} : front-given {𝓁, _}
+front = record {
+  loop-i = λ now.
+      (now.i ≤ length now.text.now)
+      × (now.i + length (front_of (drop now.i now.text.now)) ≡ length (front_of now.text.now));
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub is_number {𝓁} : is_number-given {𝓁, _}
+is_number = record {
+  loop-byte = λ now. reach now.state now.byte-iterator ≡ reach 0 now.args.text.now;
+}
+
+abbrev pub parse {𝓁} : parse-given {𝓁, _}
+parse = record {
+  loop-i = λ now.
+      (now.i ≤ length now.text.now) × (run 0 now.state (drop now.i now.text.now) ≡ run 0 base now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}

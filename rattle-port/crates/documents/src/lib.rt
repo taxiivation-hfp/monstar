@@ -1,0 +1,389 @@
+//! Whole values of JSON: `write` turns one into text and `parse` reads it back.
+//!
+//! Null, true, false and numbers stay as they were written, so what a number means is the caller's to say. Keys keep their
+//! order, also if one comes twice.
+
+#![targets("x86_64-linux")]
+
+use core::marker::Model;
+
+#[derive(Drop)]
+#[total]
+pub enum Tree {
+    /// Null, true, false or a number
+    Word(Vec<u8>),
+    Text(Vec<u8>),
+    /// An array or an object. An object has a key for each value, and an array has none.
+    Branch { is_object: bool, keys: Vec<Vec<u8>>, items: Vec<Tree> },
+}
+
+impl Model for Tree {
+    ghost Value = { specs.Tree };
+    ghost Word = { specs.word };
+    ghost Text = { specs.quote };
+    ghost Branch = { λ is_object keys items. specs.branch is_object keys (specs.trees items) };
+    ghost any = { specs.word [] };
+}
+
+/// An array or object that isn't closed yet.
+#[derive(Drop)]
+struct Frame {
+    is_object: bool,
+    keys: Vec<Vec<u8>>,
+    items: Vec<Tree>,
+}
+
+impl Model for Frame {
+    ghost Value = { specs.Frame };
+    ghost Frame = { λ is_object keys items. (is_object, (keys, items)) };
+}
+
+/// How far the reading is. `specs.State` says what each mode expects.
+#[derive(Drop)]
+struct State {
+    mode: u8,
+    top: Frame,
+    /// The frames around it, from the outermost on
+    under: Vec<Frame>,
+}
+
+impl Model for State {
+    ghost Value = { specs.State };
+    ghost State = { λ mode top under. (mode, (top, under)) };
+}
+
+// ---- Writing
+
+#[total]
+fn append(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    for &byte in bytes {
+        out.push(byte);
+    }
+}
+
+#[total]
+pub fn write(tree: &Tree, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.write tree.now }
+{
+    match tree {
+        Tree::Word(text) => append(out, text.as_slice()),
+        Tree::Text(text) => quotes::write(text.as_slice(), out),
+        Tree::Branch { is_object, keys, items } => {
+            out.push(if *is_object { 123 } else { 91 });
+            let mut i = 0;
+            for item in items {
+                if i > 0 {
+                    out.push(44);
+                }
+                if *is_object && i < keys.len() {
+                    quotes::write(keys[i].as_slice(), out);
+                    out.push(58);
+                }
+                write(item, out);
+                i += 1;
+            }
+            out.push(if *is_object { 125 } else { 93 });
+        }
+    }
+}
+
+// ---- Words
+
+#[total]
+fn is_digit(byte: u8) -> bool
+    ensures { result ≡ specs.is_digit byte }
+{
+    48 <= byte && byte <= 57
+}
+
+#[total]
+fn is_space(byte: u8) -> bool
+    ensures { result ≡ specs.is_space byte }
+{
+    byte == 32 || byte == 10 || byte == 13 || byte == 9
+}
+
+#[total]
+fn is_word_byte(byte: u8) -> bool
+    ensures { result ≡ specs.is_word_byte byte }
+{
+    is_digit(byte)
+        || (97 <= byte && byte <= 122)
+        || (65 <= byte && byte <= 90)
+        || byte == 45
+        || byte == 43
+        || byte == 46
+}
+
+/// How many bytes at the start of a text can be a word's.
+#[total]
+fn front(text: &[u8]) -> usize
+    ensures size { result ≡ length (specs.front text.now) }
+    ensures inside { result ≤ length text.now }
+{
+    let mut i = 0;
+    while i < text.len() {
+        if !is_word_byte(text[i]) {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// Where a number is after one more byte. `specs.next` names the places.
+#[total]
+fn next(state: u8, byte: u8) -> u8
+    ensures { result ≡ specs.next state byte }
+{
+    if is_digit(byte) {
+        if state < 2 {
+            if byte == 48 { 2 } else { 3 }
+        } else if state == 3 {
+            3
+        } else if state == 4 || state == 5 {
+            5
+        } else if 6 <= state && state <= 8 {
+            8
+        } else {
+            9
+        }
+    } else if byte == 45 {
+        if state == 0 {
+            1
+        } else if state == 6 {
+            7
+        } else {
+            9
+        }
+    } else if byte == 43 {
+        if state == 6 { 7 } else { 9 }
+    } else if byte == 46 {
+        if state == 2 || state == 3 { 4 } else { 9 }
+    } else if byte == 101 || byte == 69 {
+        if state == 2 || state == 3 || state == 5 { 6 } else { 9 }
+    } else {
+        9
+    }
+}
+
+#[total]
+fn is_number(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_number text.now }
+{
+    let mut state = 0;
+    for &byte in text {
+        state = next(state, byte);
+    }
+    state == 2 || state == 3 || state == 5 || state == 8
+}
+
+#[total]
+fn is_word(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_word text.now }
+{
+    text == b"null".as_slice() || text == b"true".as_slice() || text == b"false".as_slice() || is_number(text)
+}
+
+// ---- Reading
+
+#[total]
+fn empty(is_object: bool) -> Frame
+    ensures { result ≡ specs.empty is_object }
+{
+    Frame { is_object, keys: Vec::new(), items: Vec::new() }
+}
+
+#[total]
+fn put(top: Frame, tree: Tree) -> Frame
+    ensures { result ≡ specs.put tree top }
+{
+    let Frame { is_object, keys, mut items } = top;
+    items.push(tree);
+    Frame { is_object, keys, items }
+}
+
+#[total]
+fn name(top: Frame, key: Vec<u8>) -> Frame
+    ensures { result ≡ specs.name key top }
+{
+    let Frame { is_object, mut keys, items } = top;
+    keys.push(key);
+    Frame { is_object, keys, items }
+}
+
+/// Opens an array or an object. No more than 128 may be open.
+#[total]
+fn begin(is_object: bool, top: Frame, under: Vec<Frame>) -> Option<(State, usize)>
+    ensures { result ≡ specs.begin is_object top under }
+{
+    if under.len() >= 128 {
+        return None;
+    }
+    let mut around = under;
+    around.push(top);
+    Some((State { mode: if is_object { 2 } else { 1 }, top: empty(is_object), under: around }, 1))
+}
+
+/// Closes the innermost one.
+#[total]
+fn end(top: Frame, under: Vec<Frame>) -> Option<(State, usize)>
+    ensures { result ≡ specs.end top under }
+{
+    let mut around = under;
+    match around.pop() {
+        Some(last) => {
+            let Frame { is_object, keys, items } = top;
+            Some((State { mode: 5, top: put(last, Tree::Branch { is_object, keys, items }), under: around }, 1))
+        }
+        None => None,
+    }
+}
+
+/// Reads what is next in the text: a mark, a string, a word or a space. Gives the size of it too.
+#[total]
+fn advance(state: State, text: &[u8]) -> Option<(State, usize)>
+    ensures { result ≡ specs.move state text.now }
+{
+    let State { mode, top, under } = state;
+    if text.len() == 0 {
+        return None;
+    }
+    let byte = text[0];
+    if is_space(byte) {
+        return Some((State { mode, top, under }, 1));
+    }
+    if mode < 4 && byte == 34 {
+        let Some(piece) = quotes::read(&text[1..]) else { return None };
+        let size = piece.size + 1;
+        if mode < 2 {
+            return Some((State { mode: 5, top: put(top, Tree::Text(piece.bytes)), under }, size));
+        }
+        return Some((State { mode: 4, top: name(top, piece.bytes), under }, size));
+    }
+    if mode < 2 {
+        if byte == 91 {
+            return begin(false, top, under);
+        }
+        if byte == 123 {
+            return begin(true, top, under);
+        }
+        if byte == 93 && mode == 1 {
+            return end(top, under);
+        }
+        let size = front(text);
+        let mut word = Vec::new();
+        append(&mut word, &text[..size]);
+        if !is_word(word.as_slice()) {
+            return None;
+        }
+        return Some((State { mode: 5, top: put(top, Tree::Word(word)), under }, size));
+    }
+    if mode < 4 {
+        if byte == 125 && mode == 2 {
+            return end(top, under);
+        }
+        return None;
+    }
+    if mode == 4 {
+        if byte == 58 {
+            return Some((State { mode: 0, top, under }, 1));
+        }
+        return None;
+    }
+    if byte == 44 {
+        let mode = if top.is_object { 3 } else { 0 };
+        return Some((State { mode, top, under }, 1));
+    }
+    if byte == (if top.is_object { 125 } else { 93 }) {
+        return end(top, under);
+    }
+    None
+}
+
+#[total]
+fn finish(state: State) -> Option<Tree>
+    ensures { result ≡ specs.finish state }
+{
+    let State { mode, top, under } = state;
+    let Frame { is_object: _, keys: _, items } = top;
+    if mode != 5 || under.len() > 0 || items.len() != 1 {
+        return None;
+    }
+    let mut all = items;
+    all.pop()
+}
+
+/// Reads the one value of a text, or says at which byte it goes wrong.
+///
+/// The law `parse-written` in `specs/Laws.antt` says that this gives back what `write` wrote.
+#[total]
+pub fn parse(text: &[u8]) -> Result<Tree, usize>
+    ensures { specs.parse text.now ≡ elim result [ | Ok tree ↦ Some tree | Err _ ↦ None ] }
+{
+    let mut state = State { mode: 0, top: empty(false), under: Vec::new() };
+    let mut i = 0;
+    while i < text.len() {
+        match advance(state, &text[i..]) {
+            Some((after, size)) => {
+                if size == 0 || size > text.len() - i {
+                    return Err(i);
+                }
+                state = after;
+                i += size;
+            }
+            None => return Err(i),
+        }
+    }
+    match finish(state) {
+        Some(tree) => Ok(tree),
+        None => Err(i),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `write` makes of what `parse` reads
+    fn again(text: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        if let Ok(tree) = parse(text) {
+            write(&tree, &mut out);
+        }
+        out
+    }
+
+    fn fails_at(text: &[u8], at: usize) -> bool {
+        match parse(text) {
+            Ok(_) => false,
+            Err(place) => place == at,
+        }
+    }
+
+    #[test]
+    fn round_trips() {
+        let text = b"{\"b\":[1,-2.5e+3,true,false,null],\"a\":{\"\":\"x\\n\"},\"c\":[],\"d\":{},\"d\":0}".as_slice();
+        assert!(again(text).as_slice() == text);
+        assert!(again(b" { \"a\" : [ 1 , 2 ] }\r\n\t").as_slice() == b"{\"a\":[1,2]}".as_slice());
+        assert!(again(b"\"x\"").as_slice() == b"\"x\"".as_slice());
+    }
+
+    #[test]
+    fn refuses() {
+        assert!(fails_at(b"", 0));
+        assert!(fails_at(b"[1,]", 3));
+        assert!(fails_at(b"[1 2]", 3));
+        assert!(fails_at(b"1,2", 3));
+        assert!(fails_at(b"1]", 1));
+        assert!(fails_at(b"[1}", 2));
+        assert!(fails_at(b"{\"a\":1,}", 7));
+        assert!(fails_at(b"{\"a\"}", 4));
+        assert!(fails_at(b"[", 1));
+        assert!(fails_at(b"01", 0));
+        assert!(fails_at(b"1.", 0));
+        assert!(fails_at(b"tru", 0));
+    }
+}

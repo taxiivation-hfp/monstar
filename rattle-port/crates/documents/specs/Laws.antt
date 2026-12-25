@@ -1,5 +1,5 @@
 -- Parsing gives back the value that was written.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
 from Rattle.documents.specs use
     Frame, State, Step, Tree, Trees, all_fit, all_well, all_word, back, begin, branch, closed, closer, count, empty, end, fits, front, has_keys,
     inside, is_space, is_word, is_word_byte, key, behind, label, led, more, move, name, nil, opener, parse, put, quote, run, follow,
