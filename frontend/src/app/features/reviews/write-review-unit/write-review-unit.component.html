@@ -41,7 +41,7 @@
     ></p-toast>
 
     <!-- The navigation buttons on the outside are only shown if the viewport type
-         is desktop or laptop. -->
+    is desktop or laptop. -->
     @if (viewportType === 'desktop' || viewportType === 'laptop') {
       <!-- ! Navigation buttons -->
       @if (stateIndex > 0) {
@@ -65,20 +65,22 @@
       }
     } @else {
       <div class="mobile-nav-container">
-        <p-button
-          *ngIf="stateIndex > 0"
-          label="Back"
-          icon="pi pi-angle-left"
-          class="back-button"
-          (click)="prevState()"
-        />
-        <p-button
-          *ngIf="stateIndex < stateList.length - 1"
-          label="Next"
-          icon="pi pi-angle-right"
-          class="next-button"
-          (click)="nextState()"
-        />
+        @if (stateIndex > 0) {
+          <p-button
+            label="Back"
+            icon="pi pi-angle-left"
+            class="back-button"
+            (click)="prevState()"
+          />
+        }
+        @if (stateIndex < stateList.length - 1) {
+          <p-button
+            label="Next"
+            icon="pi pi-angle-right"
+            class="next-button"
+            (click)="nextState()"
+          />
+        }
       </div>
     }
 

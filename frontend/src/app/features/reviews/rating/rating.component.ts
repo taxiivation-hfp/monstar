@@ -1,9 +1,8 @@
-import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
 
 @Component({
   selector: 'app-rating',
-  imports: [CommonModule],
+  imports: [],
   templateUrl: './rating.component.html',
   styleUrl: './rating.component.scss',
 })

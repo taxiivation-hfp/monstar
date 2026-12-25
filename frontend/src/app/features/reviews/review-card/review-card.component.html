@@ -102,7 +102,7 @@
               <!-- Stars -->
               <div class="d-flex justify-content-center">
                 <div class="stars-overall">
-                  <ng-container *ngFor="let star of [1, 2, 3, 4, 5]">
+                  @for (star of [1, 2, 3, 4, 5]; track star) {
                     <i
                       class="bi"
                       [ngClass]="{
@@ -114,7 +114,7 @@
                         'bi-star': Math.ceil(review.overallRating) < star,
                       }"
                     ></i>
-                  </ng-container>
+                  }
                 </div>
               </div>
             </div>

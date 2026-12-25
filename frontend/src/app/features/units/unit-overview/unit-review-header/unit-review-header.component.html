@@ -34,7 +34,7 @@
             {{ unit.avgOverallRating | number: '1.1-1' }} <span>out of 5</span>
           </h2>
           <div class="stars">
-            <ng-container *ngFor="let star of [1, 2, 3, 4, 5]">
+            @for (star of [1, 2, 3, 4, 5]; track star) {
               <i
                 class="bi"
                 [ngClass]="{
@@ -45,18 +45,18 @@
                   'bi-star': Math.ceil(unit.avgOverallRating) < star,
                 }"
               ></i>
-            </ng-container>
+            }
           </div>
           <p class="review-count">
-            <ng-container *ngIf="unit.reviews.length > 1; else oneOrNone">
+            @if (unit.reviews.length > 1) {
               {{ unit.reviews.length }} reviews
-            </ng-container>
-            <ng-template #oneOrNone>
-              <ng-container *ngIf="unit.reviews.length === 1; else noReviews">
+            } @else {
+              @if (unit.reviews.length === 1) {
                 1 review
-              </ng-container>
-              <ng-template #noReviews>No reviews</ng-template>
-            </ng-template>
+              } @else {
+                No reviews
+              }
+            }
           </p>
         </div>
       </div>
