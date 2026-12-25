@@ -405,46 +405,25 @@ export class NetworkAwarePreloadStrategy implements PreloadingStrategy {
 
 ## Route Animations
 
-```typescript
-// app.routes.ts
-export const routes: Routes = [
-  { path: 'home', component: Home, data: { animation: 'HomePage' } },
-  { path: 'about', component: About, data: { animation: 'AboutPage' } },
-];
+The app has no `provideAnimations()`, so `[@trigger]` bindings throw. Use the browser's view transitions (developer preview in Angular 21) and CSS.
 
-// app.component.ts
-@Component({
-  imports: [RouterOutlet],
-  template: `
-    <div [@routeAnimations]="getRouteAnimationData()">
-      <router-outlet />
-    </div>
-  `,
-  animations: [
-    trigger('routeAnimations', [
-      transition('HomePage <=> AboutPage', [
-        style({ position: 'relative' }),
-        query(':enter, :leave', [
-          style({
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: '100%',
-          }),
-        ]),
-        query(':enter', [style({ left: '-100%' })]),
-        query(':leave', animateChild()),
-        group([
-          query(':leave', [animate('300ms ease-out', style({ left: '100%' }))]),
-          query(':enter', [animate('300ms ease-out', style({ left: '0%' }))]),
-        ]),
-      ]),
-    ]),
-  ],
-})
-export class AppMain {
-  getRouteAnimationData() {
-    return this.route.firstChild?.snapshot.data['animation'];
+```typescript
+// app.config.ts
+provideRouter(routes, withViewTransitions());
+```
+
+```scss
+// Global styles, not a component's
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 300ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none;
   }
 }
 ```
