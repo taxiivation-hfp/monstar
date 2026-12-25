@@ -47,7 +47,8 @@ export class WriteReviewUnitComponent {
   @ViewChild('semesterInput') semesterInput?: Dropdown;
   @ViewChild('yearInput') yearInput?: Dropdown;
   @ViewChild('descriptionInput') descriptionInput?: ElementRef;
-  @ViewChild('submitReviewButton') submitReviewButton?: ElementRef;
+  @ViewChild('submitReviewButton', { read: ElementRef })
+  submitReviewButton?: ElementRef<HTMLElement>;
 
   @Input({ required: true }) unit: IUnit | undefined;
 
@@ -191,7 +192,9 @@ export class WriteReviewUnitComponent {
           }
           break;
         case 'submit':
-          this.submitReviewButton?.nativeElement.focus();
+          this.submitReviewButton?.nativeElement
+            .querySelector('button')
+            ?.focus();
           break;
       }
     }, 500);
