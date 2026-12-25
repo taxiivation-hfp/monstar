@@ -8,16 +8,23 @@ export interface CatalogueResponse {
     name: string;
     creditPoints: number;
     offerings?: Record<string, string[]>;
-    prerequisites?: { need: number; units: string[] }[];
-    corequisites?: { need: number; units: string[] }[];
+    prerequisites?: GroupResponse[];
+    corequisites?: GroupResponse[];
     prohibitions?: string[];
     cpRequired?: number;
     permission?: true;
+    written?: true;
     discontinued?: true;
     /** Average of the students' ratings, left out when nobody has rated it */
     rating?: number;
     reviews?: number;
   }[];
+}
+
+interface GroupResponse {
+  need: number;
+  units: string[];
+  loosened?: true;
 }
 
 /** "Pass `need` of these units" */
@@ -30,6 +37,8 @@ export interface Group {
   prefixes: readonly string[];
   /** Part of the group could not be read, so it cannot be ruled out */
   unclear: boolean;
+  /** The handbook asks for more than this, so meeting it may not be enough */
+  loosened: boolean;
 }
 
 export interface Unit {
@@ -43,6 +52,8 @@ export interface Unit {
   prohibitions: ReadonlySet<string>;
   cpRequired: number;
   permission: boolean;
+  /** The handbook has rules for it that are only text */
+  written: boolean;
   /** No longer in the handbook */
   gone: boolean;
   /** Out of 5, with the number of reviews. Both left out without reviews. */
@@ -70,6 +81,7 @@ const ELECTIVE_UNIT: Unit = {
   prohibitions: new Set(),
   cpRequired: 0,
   permission: false,
+  written: false,
   gone: false,
 };
 
@@ -83,7 +95,7 @@ const readCode = (text: string) => {
 };
 
 const readGroup = (
-  { need, units }: { need: number; units: string[] },
+  { need, units, loosened }: GroupResponse,
   owner: string
 ): Group => {
   const codes = new Set<string>();
@@ -98,7 +110,14 @@ const readGroup = (
   }
   // One unit lists itself as its corequisite
   const own = codes.delete(owner) ? 1 : 0;
-  return { owner, need: need - own, codes, prefixes: [...prefixes], unclear };
+  return {
+    owner,
+    need: need - own,
+    codes,
+    prefixes: [...prefixes],
+    unclear,
+    loosened: !!loosened,
+  };
 };
 
 export const readCatalogue = (
@@ -135,6 +154,7 @@ export const readCatalogue = (
       ),
       cpRequired: raw.cpRequired ?? 0,
       permission: !!raw.permission,
+      written: !!raw.written,
       gone: !!raw.discontinued,
       rating: raw.rating,
       reviews: raw.reviews,

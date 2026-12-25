@@ -7,7 +7,10 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
+import { catchError, from, of, startWith, switchMap } from 'rxjs';
+import { requestWrittenRules } from '../catalogue-request';
 import { Unit } from '../engine/catalogue';
 import { countsTowards, ELECTIVE } from '../engine/catalogue';
 import { Item, Place } from '../engine/edit';
@@ -110,6 +113,7 @@ export class UnitPanelComponent {
       return {
         before,
         need: group.need,
+        loosened: group.loosened,
         met: have.size >= group.need,
         have: [...have],
         late: [...late],
@@ -119,6 +123,22 @@ export class UnitPanelComponent {
       };
     });
   });
+
+  private none: string[] = [];
+  /** Empty until they are here. If they fail to load, the link is still there. */
+  written = toSignal(
+    toObservable(this.unit).pipe(
+      switchMap((unit) =>
+        unit?.written
+          ? from(requestWrittenRules(unit.code)).pipe(
+              catchError(() => of(this.none)),
+              startWith(this.none)
+            )
+          : of(this.none)
+      )
+    ),
+    { initialValue: this.none }
+  );
 
   /** Why it is here, and the units that would do as well */
   choice = computed(() => {

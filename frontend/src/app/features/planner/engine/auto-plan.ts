@@ -249,6 +249,10 @@ const spareUnits = (units: Unit[], goal: Goal, catalogue: Catalogue) => {
       unit.cpRequired,
       unit.creditPoints,
       unit.permission,
+      unit.written,
+      [...unit.prerequisites, ...unit.corequisites].map(
+        ({ loosened }) => loosened
+      ),
       semestersBefore(unit, goal, catalogue),
       slots.map(
         (slot) =>
@@ -488,8 +492,10 @@ const build = (goal: Goal, catalogue: Catalogue, scope: Scope) => {
     // Checks the unit brings along wherever it goes
     const always =
       Number(unit.permission) +
+      Number(unit.written) +
       [...unit.prerequisites, ...unit.corequisites].filter(
-        (group) => undecidable(group, catalogue, doneCodes) === 'gone'
+        (group) =>
+          group.loosened || undecidable(group, catalogue, doneCodes) === 'gone'
       ).length;
     const wait = semestersBefore(unit, goal, catalogue);
     for (const { slot, literal } of choices) {
@@ -559,7 +565,8 @@ const build = (goal: Goal, catalogue: Catalogue, scope: Scope) => {
               reaches(`${key}|maybe`, need, credits(slot, 'maybe')),
               not(ruleLiteral(rule)),
             ]);
-          if (needSure > 0) {
+          // A loosened group is a check already, met or not
+          if (needSure > 0 && !group.loosened) {
             check ??= newCheck();
             solver.addClause([
               not(literal),

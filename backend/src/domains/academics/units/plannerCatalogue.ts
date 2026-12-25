@@ -5,6 +5,8 @@ import Unit from './unit.model';
 interface RequisiteGroup {
   need: number;
   units: string[];
+  /** The handbook asks for more than this */
+  loosened?: true;
 }
 
 /** One unit as the course planner reads it. Empty fields are left out. */
@@ -19,6 +21,8 @@ export interface PlannerUnit {
   prohibitions?: string[];
   cpRequired?: number;
   permission?: true;
+  /** Has rules that are only text, see `fetchWrittenRules` */
+  written?: true;
   discontinued?: true;
   /** Average of the students' ratings. Left out when there are no reviews. */
   rating?: number;
@@ -58,12 +62,19 @@ type PlannerFields = Pick<
 > & { reviewCount: number };
 
 const toGroups = (
-  groups?: { NumReq?: number | null; units?: string[] | null }[] | null
+  groups?:
+    | {
+        NumReq?: number | null;
+        units?: string[] | null;
+        loosened?: boolean | null;
+      }[]
+    | null
 ) =>
   groups?.length
-    ? groups.map(({ NumReq, units }) => ({
+    ? groups.map(({ NumReq, units, loosened }) => ({
         need: NumReq ?? 1,
         units: units ?? [],
+        loosened: loosened || undefined,
       }))
     : undefined;
 
@@ -108,6 +119,7 @@ export const fetchPlannerCatalogue = async (): Promise<PlannerCatalogue> => {
         : undefined,
       cpRequired: unit.requisites?.cpRequired || undefined,
       permission: unit.requisites?.permission || undefined,
+      written: unit.requisites?.written?.length ? true : undefined,
       discontinued: unit.discontinued || undefined,
       ...(unit.reviewCount &&
         unit.avgOverallRating && {
@@ -116,4 +128,19 @@ export const fetchPlannerCatalogue = async (): Promise<PlannerCatalogue> => {
         }),
     })),
   };
+};
+
+/**
+ * The rules of a unit that are only text. `undefined` if there is no such unit.
+ */
+export const fetchWrittenRules = async (
+  unitCode: string
+): Promise<string[] | undefined> => {
+  const unit = await Unit.findOne(
+    { unitCode: unitCode.toLowerCase() },
+    'requisites.written'
+  )
+    .lean()
+    .exec();
+  return unit ? (unit.requisites?.written ?? []) : undefined;
 };
