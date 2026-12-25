@@ -7,10 +7,13 @@
   <span class="shimmer" aria-hidden="true"></span>
   <div class="container-fluid d-flex justify-content-center position-relative">
     <!-- Sidebar button (mobile only; the rail has its own toggle on desktop) -->
-    <div
-      class="hamburger-menu position-absolute start-0 ml-2"
+    <button
+      #hamburger
       type="button"
-      (click)="sidebarExpanded.set(true)"
+      class="hamburger-menu position-absolute start-0 ml-2"
+      aria-label="Menu"
+      [attr.aria-expanded]="sidebarExpanded()"
+      (click)="toggleSidebar()"
       [style.color]="hamburgColor"
     >
       <i
@@ -19,7 +22,7 @@
         tooltipPosition="right"
         tooltipStyleClass="ml-2 mt-1"
       ></i>
-    </div>
+    </button>
 
     <!-- Website Name, also redirects to the home page -->
     <a
@@ -39,9 +42,10 @@
 
       <!-- Profile -->
       @if (state) {
-        <div
-          class="profile mr-2"
+        <button
           type="button"
+          class="profile mr-2"
+          [attr.aria-label]="state.user ? 'Profile' : 'Sign in'"
           [style.visibility]="sessionChecked() ? null : 'hidden'"
           (click)="clickedProfileIcon()"
         >
@@ -56,6 +60,7 @@
               <p-avatar
                 [image]="state.user.profileImg"
                 shape="circle"
+                ariaLabel="Profile"
               ></p-avatar>
               <span class="online-badge"></span>
             </div>
@@ -69,7 +74,7 @@
               [style.color]="profileColor"
             ></i>
           }
-        </div>
+        </button>
       }
     </div>
   </div>
@@ -77,13 +82,17 @@
 
 <!-- ! Sidebar rail -->
 @if (sidebarExpanded()) {
-  <div class="sidebar-backdrop" (click)="sidebarExpanded.set(false)"></div>
+  <div class="sidebar-backdrop" (click)="closeSidebar()"></div>
 }
 
 <aside class="sidebar-rail" [class.expanded]="sidebarExpanded()">
   <!-- Toggle + Title -->
-  <a
+  <button
+    #railToggle
     pRipple
+    type="button"
+    aria-label="MonSTAR menu"
+    [attr.aria-expanded]="sidebarExpanded()"
     (click)="toggleSidebar()"
     class="rail-item rail-toggle text-700 hover:surface-100 transition-duration-150 transition-colors p-ripple prevent-select"
     pTooltip="Sidebar (CTRL + S)"
@@ -98,14 +107,16 @@
       ></i>
     </span>
     <span class="rail-label sidebar-title font-semibold text-2xl">MonSTAR</span>
-  </a>
+  </button>
 
   <!-- User Profile -->
   <hr class="mx-2 border-top-1 border-none surface-border" />
-  <a
+  <button
     pRipple
     [style.visibility]="sessionChecked() ? null : 'hidden'"
     (click)="sidebarExpanded.set(false); clickedProfileIcon()"
+    type="button"
+    (click)="closeSidebar(); clickedProfileIcon()"
     class="rail-item text-700 hover:surface-100 transition-duration-150 transition-colors p-ripple"
     [pTooltip]="state?.user?.username || 'Login (Guest)'"
     tooltipPosition="right"
@@ -117,22 +128,23 @@
           state?.user?.profileImg ||
           'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSWwfGUCDwrZZK12xVpCOqngxSpn0BDpq6ewQ&s'
         "
-        alt="Profile Picture"
+        alt=""
         class="avatar"
       />
     </span>
     <span class="rail-label font-bold">{{
       state?.user?.username || 'Login (Guest)'
     }}</span>
-  </a>
+  </button>
   <hr class="mx-2 border-top-1 border-none surface-border" />
 
   <!-- MAIN LINKS -->
-  <nav class="rail-links">
+  <nav class="rail-links" aria-label="Pages">
     @for (link of railLinks; track link.route) {
       <a
         pRipple
-        (click)="navigateTo(link.route)"
+        [routerLink]="link.route"
+        (click)="leaveRail()"
         class="rail-item text-700 hover:surface-100 transition-duration-150 transition-colors p-ripple"
         [pTooltip]="link.label"
         tooltipPosition="right"
