@@ -34,7 +34,7 @@ const open = async (path, m) => {
   p.on('console', (c) => c.type() === 'error' && !/Failed to load resource|google/i.test(c.text()) && p.errs.push('console ' + c.text().slice(0, 200)));
   await p.route((u) => u.hostname !== '127.0.0.1', async (r) => {
     const u = new URL(r.request().url());
-    if (u.hostname.startsWith('fonts.')) { if (!fonts.has(u.href)) { const a = await r.fetch(); fonts.set(u.href, { status: a.status(), headers: a.headers(), body: await a.body() }); } return r.fulfill(fonts.get(u.href)); }
+    if (u.hostname.startsWith('fonts.')) { if (!fonts.has(u.href)) { const a = await r.fetch({ maxRetries: 5 }); fonts.set(u.href, { status: a.status(), headers: a.headers(), body: await a.body() }); } return r.fulfill(fonts.get(u.href)); }
     if (u.hostname === 'accounts.google.com') return r.fulfill({ contentType: 'text/javascript', body: "window.google={accounts:{id:{initialize(){},renderButton(e){e.innerHTML='<div role=\"button\"></div>'},prompt(){}}}}" });
     if (u.hostname === 'api.github.com') return r.fulfill({ json: ['wombat', 'quokka', 'platypus'].map((login, i) => ({ login, type: 'User', contributions: 90 - i * 25, avatar_url: BASE + '/stub/a.svg', html_url: 'https://example.com' })), headers: { 'access-control-allow-origin': '*' } });
     if (r.request().resourceType() === 'image') return r.fulfill({ contentType: 'image/svg+xml', headers: { 'access-control-allow-origin': '*' }, body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="#557"/></svg>' });

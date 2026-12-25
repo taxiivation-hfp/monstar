@@ -22,3 +22,5 @@ for (const f of readdirSync(a).filter((f) => f.endsWith('.png'))) {
 writeFileSync(join(out, 'compare.json'), JSON.stringify(rows));
 console.log(`width ${w}: ${rows.length} pairs, ${rows.filter((r) => !r.missing && !r.any).length} identical, ${rows.filter((r) => r.seen).length} with visible difference`);
 for (const r of rows.sort((p, q) => (q.pct ?? 100) - (p.pct ?? 100))) if (r.missing || r.any) console.log([r.name, r.missing ? 'MISSING' : `${r.pct}%`, `any ${r.any}`, `>16 ${r.seen}`, `max ${r.max}`, r.size, r.box].join('  '));
+// A comparison with holes is not a pass
+if (!rows.length || rows.some((r) => r.missing)) process.exitCode = 1;

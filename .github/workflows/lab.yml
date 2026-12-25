@@ -1,68 +1,52 @@
-name: Angular lab
+name: Angular lab recipe
 on: { push: { branches: ['angular-lab*'] } }
-permissions: { contents: read, actions: read }
+permissions: { contents: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
-env: { NG_CLI_ANALYTICS: 'false' }
-# One job: check out the work branch, run lab/step.sh (npm steps), build, test, shoot, compare with the main shots of an earlier run
+env: { NG_CLI_ANALYTICS: 'false', MAIN: f1296880 }
 jobs:
-  lab:
+  # The whole recipe from current main, each major built, linted and tested
+  recipe:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with: { path: lab }
-      - id: j
-        run: |
-          mkdir -p "$RUNNER_TEMP/out"; echo "OUT=$RUNNER_TEMP/out" >> "$GITHUB_ENV"
-          echo "ref=$(jq -r .ref lab/lab/job.json)" >> "$GITHUB_OUTPUT"; echo "base=$(jq -r .baseRun lab/lab/job.json)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with: { path: app, ref: "${{ steps.j.outputs.ref }}", fetch-depth: 1 }
+      - run: git clone -q --filter=blob:none https://github.com/wiredmonash/monstar app && git -C app checkout -q -b up $MAIN
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
-      - name: step
-        working-directory: app/frontend
+      - working-directory: app/frontend
         run: |
           git config --global user.name lab; git config --global user.email lab@example.invalid
-          base=$(git rev-parse HEAD); set +e
-          bash -ex "$GITHUB_WORKSPACE/lab/lab/step.sh" > "$OUT/step.log" 2>&1; code=$?
-          git add -A .; git diff --cached --quiet || git commit -qm "rest"; git format-patch -o "$OUT/patches" "$base" >/dev/null
-          tail -40 "$OUT/step.log"; exit $code
-      - name: build
-        working-directory: app/frontend
-        run: |
-          npm ci --no-audit --no-fund
-          (npm audit --json || true) > "$OUT/audit.json"; (npm audit --omit=dev --json || true) > "$OUT/audit-prod.json"
-          for i in 1 2 3; do rm -rf .angular dist; /usr/bin/time -f "%e s %M KB" -a -o "$OUT/time.txt" npx ng build > "$OUT/build.log" 2>&1 || { cat "$OUT/build.log"; exit 1; }; done
-          d=$(dirname "$(find dist -name index.html | head -1)"); cp -r "$d" "$OUT/dist"; node ../../lab/lab/size.mjs "$d" | tee "$OUT/size.json"
-          cat "$OUT/time.txt"; jq -c .metadata.vulnerabilities "$OUT/audit.json" "$OUT/audit-prod.json"; du -sm node_modules | tee "$OUT/modules.txt"
-      - name: bundle stats, this and main
-        if: "!cancelled()"
-        run: |
-          set +e
-          (cd app/frontend && npx ng build --stats-json > /dev/null 2>&1; cp "$(find dist -name stats.json | head -1)" "$OUT/stats-after.json")
-          ls -l "$OUT"/stats-*.json
-      - name: lint and test
-        if: "!cancelled()"
-        working-directory: app/frontend
-        run: |
-          set +e; npm run lint > "$OUT/lint.log" 2>&1; echo "lint $?" | tee "$OUT/checks.txt"
-          npm test -- --watch=false --browsers=ChromeHeadless > "$OUT/test.log" 2>&1; echo "test $?" | tee -a "$OUT/checks.txt"; tail -15 "$OUT/test.log"
-      - uses: actions/download-artifact@v5
-        with: { path: base, pattern: 'shots-*', run-id: "${{ steps.j.outputs.base }}", github-token: "${{ github.token }}" }
-      - name: shots
-        working-directory: lab/lab
-        run: |
-          npm i --no-save --no-audit --no-fund playwright-core@1.56.0 pngjs@7.0.0
-          curl -sf "https://raw.githubusercontent.com/wiredmonash/monstar/ebade7e739e8bb9e119514bc2b9d72a586e417c9/vercel.json" -o vercel.json
-          only=$(jq -r '.only // ""' job.json)
-          for w in 390 768 1440; do o="$OUT/shots-$w"; mkdir -p "$o"; node shots.mjs "$OUT/dist" "$o/after" $w "$only" > "$o/run.txt" 2>&1 & done; wait
-          for w in 390 768 1440; do o="$OUT/shots-$w"; node compare.mjs "$GITHUB_WORKSPACE/base/shots-$w/before" "$o/after" "$o/diff" $w | tee "$o/report.txt"; rm -rf "$o/after/"*.png.tmp; done
-      - name: same shots with the accepted differences undone
-        if: "!cancelled()"
-        working-directory: lab/lab
-        run: |
-          for w in 390 768 1440; do o="$OUT/undo-$w"; mkdir -p "$o"; UNDO=1 node shots.mjs "$OUT/dist" "$o/after" $w 'unit|switch' > "$o/run.txt" 2>&1 & done; wait
-          for w in 390 768 1440; do o="$OUT/undo-$w"; node compare.mjs "$GITHUB_WORKSPACE/base/shots-$w/before" "$o/after" "$o/diff" $w | grep -v MISSING | tee "$o/report.txt"; done
+          export OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"; echo "OUT=$OUT" >> "$GITHUB_ENV"; set +e
+          bash -ex "$GITHUB_WORKSPACE/lab/lab/recipe/upgrade.sh" > "$OUT/step.log" 2>&1; code=$?
+          git format-patch --binary -o "$OUT/patches" $MAIN > /dev/null; git log --oneline $MAIN.. ; cat "$OUT/majors.txt"; tail -40 "$OUT/step.log"
+          [ $code = 0 ] && ! grep -E 'build [1-9]|lint [1-9]|test [1-9]' "$OUT/majors.txt"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: lab, path: "${{ runner.temp }}/out" }
+        with: { name: recipe, path: "${{ runner.temp }}/out" }
+  # Screenshots of current main, to compare the branch with
+  main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: lab }
+      - run: git clone -q --filter=blob:none https://github.com/wiredmonash/monstar app && git -C app checkout -q $MAIN
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - working-directory: app/frontend
+        run: |
+          export OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"; echo "OUT=$OUT" >> "$GITHUB_ENV"
+          npm ci --no-audit --no-fund; (npm audit --json || true) > "$OUT/audit.json"; (npm audit --omit=dev --json || true) > "$OUT/audit-prod.json"
+          npx ng build --stats-json > "$OUT/build.log"; d=$(dirname "$(find dist -name index.html | head -1)"); node ../../lab/lab/size.mjs "$d" | tee "$OUT/size.json"
+          cp "$(find dist -name stats.json | head -1)" "$OUT/stats-before.json"; cp -r "$d" "$OUT/dist"; du -sm node_modules | tee "$OUT/modules.txt"
+          cp ../vercel.json ../../lab/lab/vercel.json
+      - working-directory: lab/lab
+        run: |
+          npm i --no-save --no-audit --no-fund playwright-core@1.56.0 pngjs@7.0.0
+          # Twice, so a screen that is not stable shows itself
+          for t in before again; do for w in 390 768 1440; do mkdir -p "$OUT/shots-$w"; node shots.mjs "$OUT/dist" "$OUT/shots-$w/$t" $w > "$OUT/shots-$w/$t.txt" 2>&1 & done; wait; done
+          bad=0; for w in 390 768 1440; do o="$OUT/shots-$w"; node compare.mjs "$o/before" "$o/again" "$o/diff" $w | tee "$o/report.txt"; [ ${PIPESTATUS[0]} = 0 ] || bad=1; ls "$o/before" | wc -l; done; exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: main, path: "${{ runner.temp }}/out" }
