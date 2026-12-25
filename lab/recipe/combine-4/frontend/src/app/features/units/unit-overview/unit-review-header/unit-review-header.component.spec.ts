@@ -1,0 +1,87 @@
+import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { WriteReviewUnitComponent } from '@features/reviews/write-review-unit/write-review-unit.component';
+import { UserService } from '@features/users/user.service';
+import { of } from 'rxjs';
+import { GetUnitService } from '../../get-unit.service';
+import { IUnitDeeplyPopulated } from '../../unit.schema';
+import { UnitReviewHeaderComponent } from './unit-review-header.component';
+
+describe('UnitReviewHeaderComponent sort list', () => {
+  let fixture: ComponentFixture<UnitReviewHeaderComponent>;
+  let sorts: string[];
+
+  const settle = async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  };
+
+  const openSortList = async () => {
+    const buttons: HTMLElement[] = Array.from(
+      fixture.nativeElement.querySelectorAll('p-button')
+    );
+    buttons.find((b) => b.textContent?.trim() === 'Sort')!.click();
+    await settle();
+  };
+
+  const options = () =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>('app-sort-list [role=option]')
+    );
+
+  const selected = () =>
+    options()
+      .filter((o) => o.getAttribute('aria-selected') === 'true')
+      .map((o) => o.textContent?.trim());
+
+  const pick = async (name: string) => {
+    options()
+      .find((o) => o.textContent?.trim() === name)!
+      .click();
+    await settle();
+  };
+
+  beforeEach(async () => {
+    TestBed.configureTestingModule({
+      imports: [UnitReviewHeaderComponent],
+      providers: [
+        provideRouter([]),
+        { provide: UserService, useValue: { currentUser$: of(null) } },
+        { provide: GetUnitService, useValue: { hasMapData: () => of(true) } },
+      ],
+    });
+    TestBed.overrideComponent(UnitReviewHeaderComponent, {
+      remove: { imports: [WriteReviewUnitComponent] },
+      add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+    });
+    fixture = TestBed.createComponent(UnitReviewHeaderComponent);
+    fixture.componentRef.setInput('unit', {
+      unitCode: 'fit1045',
+      name: 'Introduction to programming',
+      avgOverallRating: 4,
+      avgContentRating: 4,
+      avgFacultyRating: 4,
+      avgRelevancyRating: 4,
+      reviews: [],
+    } as unknown as IUnitDeeplyPopulated);
+    sorts = [];
+    fixture.componentInstance.sortBy.subscribe((sort) => sorts.push(sort));
+    await settle();
+  });
+
+  it('opens on the order the page starts in', async () => {
+    await openSortList();
+
+    expect(selected()).toEqual(['Most Likes']);
+  });
+
+  it('sorts by the picked option and marks it', async () => {
+    await openSortList();
+    await pick('Recent');
+
+    expect(sorts).toEqual(['recent']);
+    expect(fixture.componentInstance.selectedSort).toBe('recent');
+  });
+});

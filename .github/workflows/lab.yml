@@ -6,6 +6,7 @@ env: { NG_CLI_ANALYTICS: 'false', MAIN: f1296880 }
 jobs:
   # The whole recipe from current main, each major built, linted and tested
   recipe:
+    if: "!contains(github.event.head_commit.message, 'planner only')"
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -36,6 +37,7 @@ jobs:
         with: { name: recipe, path: "${{ runner.temp }}/out" }
   # Current main and the branch in one job: build times, sizes, audit, tests and every screen
   compare:
+    if: "!contains(github.event.head_commit.message, 'planner only')"
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -72,7 +74,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: compare, path: "${{ runner.temp }}/out" }
-  # The planner (#576) merges first: what its page looks like on main and on the branch
+  # The planner arrives with #608 (combine/4-planner): its pages on main and on the branch
   planner:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -83,25 +85,37 @@ jobs:
         with: { path: after, ref: feat/angular-21, fetch-depth: 0 }
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
+      - run: mkdir -p "$RUNNER_TEMP/out"; echo "OUT=$RUNNER_TEMP/out" >> "$GITHUB_ENV"
       - name: merge the planner into both
+        env: { PLANNER: af5fbee3661923eb6143cdfd6b8aa6bdae8e70ab }
         run: |
           git config --global user.name lab; git config --global user.email lab@example.invalid
+          recipe="$GITHUB_WORKSPACE/lab/lab/recipe"
           git clone -q after before; git -C before fetch -q https://github.com/wiredmonash/monstar main; git -C before checkout -q $MAIN
           cp before/vercel.json lab/lab/vercel.json
-          for s in before after; do git -C $s fetch -q https://github.com/taxiivation-hfp/monstar feat/planner; git -C $s merge -q --no-edit FETCH_HEAD; done
-          cd after/frontend; node "$GITHUB_WORKSPACE/lab/lab/recipe/primeng-codemod.mjs"; (cd .. && git apply "$GITHUB_WORKSPACE/lab/lab/recipe/5-planner.patch"); git diff
-          bash "$GITHUB_WORKSPACE/lab/lab/recipe/check-theme.sh"
-      - name: build, lint and test
+          for s in before after; do git -C $s fetch -q https://github.com/taxiivation-hfp/monstar combine/4-planner; [ "$(git -C $s rev-parse FETCH_HEAD)" = $PLANNER ]; done
+          git -C before merge -q --no-edit $PLANNER
+          git -C after merge -q --no-edit $PLANNER || cp -r "$recipe/combine-4/." after/
+          cp "$recipe/combine-4/frontend/src/app/features/units/unit-list/unit-list.component.spec.ts" after/frontend/src/app/features/units/unit-list/
+          ! grep -rnE '^(<<<<<<<|>>>>>>>) ' after/frontend/src
+          (cd after/frontend; node "$recipe/primeng-codemod.mjs"); git -C after apply "$recipe/5-planner.patch"
+          (cd after/frontend; bash "$recipe/check-theme.sh"); git -C after add -A; git -C after commit -qm merged; git -C after diff $PLANNER --stat | tail -1
+      - name: build
+        id: build
         run: |
-          export OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"; echo "OUT=$OUT" >> "$GITHUB_ENV"
           for s in before after; do (cd $s/frontend; npm ci --no-audit --no-fund; npx ng build > "$OUT/build-$s.log" 2>&1 || { cat "$OUT/build-$s.log"; exit 1; }); cp -r "$(dirname "$(find $s/frontend/dist -name index.html | head -1)")" "$OUT/dist-$s"; done
-          cd after/frontend; set +e; npm run lint > "$OUT/lint.log" 2>&1; l=$?; npm test -- --watch=false --browsers=ChromeHeadless > "$OUT/test.log" 2>&1; t=$?; tail -15 "$OUT/test.log"; echo "lint $l test $t"; exit $((l + t))
+      - name: lint and test
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        working-directory: after/frontend
+        run: |
+          set +e; npm run lint > "$OUT/lint.log" 2>&1; l=$?; npx prettier --check . > "$OUT/format.log" 2>&1; f=$?
+          npm test -- --watch=false --browsers=ChromeHeadless > "$OUT/test.log" 2>&1; t=$?; tail -15 "$OUT/test.log"; echo "lint $l format $f test $t"; exit $((l + f + t))
       - name: shots
-        if: "!cancelled()"
+        if: "!cancelled() && steps.build.outcome == 'success'"
         working-directory: lab/lab
         run: |
           npm i --no-save --no-audit --no-fund playwright-core@1.56.0 pngjs@7.0.0
-          for s in before after; do for w in 390 768 1440; do mkdir -p "$OUT/shots-$w"; node shots.mjs "$OUT/dist-$s" "$OUT/shots-$w/$s" $w '^planner' > "$OUT/shots-$w/$s.txt" 2>&1 & done; wait; done
+          for s in before after; do for w in 390 768 1440; do mkdir -p "$OUT/shots-$w"; node shots.mjs "$OUT/dist-$s" "$OUT/shots-$w/$s" $w '^(planner|about|unit$|unit-sort-open|list$|list-loading|list-semester-open|list-tooltip)' > "$OUT/shots-$w/$s.txt" 2>&1 & done; wait; done
           cat "$OUT"/shots-*/*.txt; bad=0; for w in 390 768 1440; do o="$OUT/shots-$w"; node compare.mjs "$o/before" "$o/after" "$o/diff" $w | tee "$o/report.txt"; [ ${PIPESTATUS[0]} = 0 ] || bad=1; done; exit $bad
       - uses: actions/upload-artifact@v4
         if: always()

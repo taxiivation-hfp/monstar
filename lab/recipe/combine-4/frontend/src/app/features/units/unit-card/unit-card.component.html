@@ -1,0 +1,116 @@
+<div class="card-container">
+  @if (unit) {
+    <!-- === Unit Card === -->
+    <a class="hover-card" [routerLink]="['/unit', unit.unitCode]">
+      <!-- PrimeNG's card and chip as plain markup: as components they took
+           most of the time that drawing the unit list took -->
+      <div class="unit-card p-card p-component">
+        <div class="p-card-body">
+          <div class="p-card-content card-content">
+            <div class="content-top">
+              <div class="unit-card-top">
+                <!-- ! Unit code -->
+                <p class="unit-code">
+                  {{ unit.unitCode ? (unit.unitCode | uppercase) : 'N/A' }}
+                </p>
+
+                <!-- ! Rating stars -->
+                <div
+                  class="stars"
+                  role="img"
+                  [attr.aria-label]="unit.avgOverallRating.toFixed(1) + ' / 5'"
+                >
+                  @for (star of stars; track $index) {
+                    <i class="bi bi-{{ star }}"></i>
+                  }
+                </div>
+              </div>
+
+              <!-- ! Unit name -->
+              <p
+                class="unit-name"
+                [pTooltip]="unit.name && unit.name.length > 60 ? unit.name : ''"
+                tooltipPosition="bottom"
+              >
+                {{ unit.name || 'No Title' | truncate: 60 }}
+              </p>
+
+              <!-- No. of reviews -->
+              <p class="reviews">{{ getReviewsText() }}</p>
+            </div>
+
+            <!-- Bottom chips -->
+            <div class="chips-tags">
+              <div class="chips">
+                <div #locationsRow class="chips-row">
+                  @for (
+                    location of locationChipsOverflow
+                      ? visibleLocations
+                      : locations;
+                    track $index
+                  ) {
+                    <span class="p-chip p-component location mr-1"
+                      ><span class="p-chip-label">{{ location }}</span></span
+                    >
+                  }
+                  @if (locationChipsOverflow) {
+                    <span
+                      class="p-chip p-component mr-1"
+                      [pTooltip]="locations.slice(1).join('\n')"
+                      tooltipPosition="bottom"
+                      ><span class="p-chip-label"
+                        >+{{ locations.length - 1 }}</span
+                      ></span
+                    >
+                  }
+                </div>
+
+                <div
+                  #periodsRow
+                  class="chips-row mt-2"
+                  [class.single-line]="periodChipsOverflow"
+                >
+                  @for (
+                    period of periodChipsOverflow
+                      ? visiblePeriods
+                      : teachingPeriods;
+                    track $index
+                  ) {
+                    <span
+                      class="p-chip p-component period mr-1"
+                      [class.none]="period === noOfferingsLabel"
+                      [pTooltip]="getOriginalPeriodName(period)"
+                      showDelay="500"
+                      tooltipPosition="bottom"
+                      ><span class="p-chip-label">{{ period }}</span></span
+                    >
+                  }
+                  @if (periodChipsOverflow && teachingPeriods.length > 2) {
+                    <span
+                      class="p-chip p-component more mr-1"
+                      [pTooltip]="getPeriodNamesTooltip()"
+                      tooltipPosition="bottom"
+                      ><span class="p-chip-label"
+                        >+{{ teachingPeriods.length - 2 }}</span
+                      ></span
+                    >
+                  }
+                </div>
+              </div>
+              <div class="tags">
+                @for (tag of unit.tags; track $index) {
+                  <p-tag
+                    [value]="tagMapping[tag].name"
+                    [severity]="tagMapping[tag].severity"
+                    [icon]="tagMapping[tag].icon"
+                    [style]="{ 'font-size': '0.7rem' }"
+                  />
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </a>
+  }
+</div>

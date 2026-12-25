@@ -1,5 +1,27 @@
+diff --git a/frontend/src/app/features/planner/planner.component.html b/frontend/src/app/features/planner/planner.component.html
+index 01a0366..c55b2d4 100644
+--- a/frontend/src/app/features/planner/planner.component.html
++++ b/frontend/src/app/features/planner/planner.component.html
+@@ -149,6 +149,9 @@
+         placeholder="Any campus"
+         ariaLabel="Campuses"
+         appendTo="body"
++        [autofocusFilter]="true"
++        [autoOptionFocus]="true"
++        [focusOnHover]="false"
+         [maxSelectedLabels]="2"
+         selectedItemsLabel="{0} campuses"
+       ></p-multiselect>
+@@ -176,6 +179,7 @@
+         placeholder="Add units"
+         ariaLabel="Add units by code or name, or paste a list"
+         [autoOptionFocus]="true"
++        [focusOnHover]="false"
+         [delay]="80"
+         [disabled]="!store.catalogue()"
+         appendTo="body"
 diff --git a/frontend/src/app/features/planner/planner.component.scss b/frontend/src/app/features/planner/planner.component.scss
-index 7f3f1e85..696e5563 100644
+index 7f3f1e8..696e556 100644
 --- a/frontend/src/app/features/planner/planner.component.scss
 +++ b/frontend/src/app/features/planner/planner.component.scss
 @@ -56,18 +56,16 @@
@@ -55,25 +77,3 @@ index 7f3f1e85..696e5563 100644
    }
  }
  
-diff --git a/frontend/src/app/features/planner/planner.component.html b/frontend/src/app/features/planner/planner.component.html
-index 6cac8173..67a9dfa0 100644
---- a/frontend/src/app/features/planner/planner.component.html
-+++ b/frontend/src/app/features/planner/planner.component.html
-@@ -149,6 +149,9 @@
-         placeholder="Any campus"
-         ariaLabel="Campuses"
-         appendTo="body"
-+        [autofocusFilter]="true"
-+        [autoOptionFocus]="true"
-+        [focusOnHover]="false"
-         [maxSelectedLabels]="2"
-         selectedItemsLabel="{0} campuses"
-       ></p-multiSelect>
-@@ -176,6 +179,7 @@
-         placeholder="Add units"
-         ariaLabel="Add units by code or name, or paste a list"
-         [autoOptionFocus]="true"
-+        [focusOnHover]="false"
-         [delay]="80"
-         [disabled]="!store.catalogue()"
-         appendTo="body"

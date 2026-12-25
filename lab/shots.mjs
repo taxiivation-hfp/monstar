@@ -63,7 +63,7 @@ const scenes = [
   ['list-switch-on', '/list', '', async (p) => { await click(p, S.sw, 0); await click(p, S.sw, 2); }, 1],
   ['list-page-2', '/list', '', async (p) => { await click(p, ':is(.p-paginator-page)', 1); await L(p, 'p-paginator').scrollIntoViewIfNeeded(); await p.waitForTimeout(600); }, 1],
   ['list-rows-open', '/list', '', async (p) => { await L(p, 'p-paginator').scrollIntoViewIfNeeded(); await click(p, 'p-paginator ' + S.select); }, 1],
-  ['list-tooltip', '/list', '', async (p) => { await L(p, 'app-unit-card p-chip').filter({ hasText: '+3' }).first().hover({ timeout: 4000 }); await p.waitForTimeout(900); }, 1],
+  ['list-tooltip', '/list', '', async (p) => { await L(p, 'app-unit-card :is(p-chip,span.p-chip)').filter({ hasText: '+3' }).first().hover({ timeout: 4000 }); await p.waitForTimeout(900); }, 1],
   ['list-card-hover', '/list', '', async (p) => { await L(p, 'app-unit-card .unit-code').first().hover(); await p.waitForTimeout(600); }, 1],
   ['list-focus', '/list', '', async (p) => { await p.keyboard.press('Control+k'); await p.waitForTimeout(500); }, 1],
   ['unit', '/unit/fit1008', ''], ['unit-in', '/unit/fit1008', 'in'], ['unit-loading', '/unit/fit1008', 'slow'], ['unit-empty', '/unit/fit1008', 'in,empty'],

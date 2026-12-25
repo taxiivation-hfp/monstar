@@ -14,6 +14,7 @@ const html = [
   [/(<\/?)p-multiSelect\b/g, '$1p-multiselect'],
   [/\bp-toolbar-group-(start|center|end)\b/g, 'p-toolbar-$1'],
   [/\bp-text-secondary\b/g, 'text-color-secondary'],
+  [/\bp-chip-text\b/g, 'p-chip-label'],
 ];
 // <p-accordionTab header="x"> becomes a panel with its own header and content
 const accordion = (t) => {
@@ -37,7 +38,13 @@ const ts = [
   [/(?<=\bconfirmPopup\.)accept\(/g, 'onAccept('],
   [/(?<=\bconfirmPopup\.)reject\(/g, 'onReject('],
 ];
+const multiselect = [
+  [/p-multiselect-panel\b/g, 'p-multiselect-overlay'],
+  [/p-multiselect-items\b/g, 'p-multiselect-list'],
+  [/p-multiselect-item(?=-group\b|\b)/g, 'p-multiselect-option'],
+];
 const scss = [
+  ...multiselect,
   [/(?<![\w-])p-dropdown(?![\w-])/g, 'p-select'],
   [/p-dropdown-trigger\b/g, 'p-select-dropdown'],
   [/p-dropdown-panel\b/g, 'p-select-overlay'],
@@ -63,7 +70,7 @@ const run = (file) => {
     if (/from 'primeng\/(tag|toast|api)'/.test(old)) next = next.replace(/(?<=severity: )'warning'|(?<=return )'warning'/g, "'warn'");
   } else if (kind === '.scss') next = swap(old, scss);
   if (file.endsWith('.spec.ts'))
-    next = next.replace(/\.p-confirm-popup\b/g, '.p-confirmpopup').replace(/\.p-menuitem-link\b/g, '.p-menu-item-link');
+    next = swap(next, multiselect).replace(/\.p-confirm-popup\b/g, '.p-confirmpopup').replace(/\.p-menuitem-link\b/g, '.p-menu-item-link');
   if (next !== old) {
     writeFileSync(file, next);
     console.log(file);
