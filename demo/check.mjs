@@ -77,8 +77,11 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
 
   await check('home', async () => {
     await go('');
-    // The carousel keeps hidden copies at both ends
-    const card = page.locator('app-unit-card').locator('visible=true').first();
+    // The carousel keeps hidden copies at both ends, and phones do not show it
+    const card =
+      size === 'phone'
+        ? page.locator('.see-more-button-row button')
+        : page.locator('app-unit-card').locator('visible=true').first();
     await card.waitFor();
     expect(
       /noindex/.test(
@@ -228,7 +231,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   await check('write a review', async () => {
     await go('unit/fit3171');
     await page.locator('app-review-card .review-card').first().waitFor();
-    await page.getByRole('button', { name: 'Review', exact: true }).click();
+    await page.locator('.actions button', { hasText: 'Review' }).click();
     const next = async () => {
       if (size === 'desktop') await page.locator('.right-nav button').click();
       else await page.locator('.next-button button').click();
