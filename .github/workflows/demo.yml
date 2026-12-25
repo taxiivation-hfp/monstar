@@ -48,3 +48,23 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v5
+
+  check:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install --no-save --no-package-lock --prefix demo playwright@1
+      - run: npx --prefix demo playwright install --with-deps chromium
+      - run: node demo/check.mjs
+        env:
+          DEMO_URL: ${{ needs.deploy.outputs.url }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: demo-shots
+          path: demo/shots

@@ -67,6 +67,13 @@ async function reply(method: string, url: URL, body: unknown) {
   // Long enough to see the loading states
   await new Promise((resolve) => setTimeout(resolve, 150));
   const path = decodeURIComponent(url.pathname.replace(API, ''));
+
+  // For checking error states, from the console:
+  // sessionStorage.setItem('demo-fail', 'GET /units/fit') fails what matches
+  const failing = sessionStorage.getItem('demo-fail');
+  if (failing && new RegExp(failing).test(`${method} ${path}`))
+    return { status: 500, body: { message: 'Internal Server Error' } };
+
   const result = await answer(method, path, url.searchParams, body);
   // Through JSON, as over a network: no shared objects, and dates are text
   return {
