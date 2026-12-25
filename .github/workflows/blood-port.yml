@@ -22,6 +22,7 @@ jobs:
     env:
       BLOOD_VERSION: 0.0.22
       BLOOD_TOOLCHAIN: local
+      FIXTURES: ../backend/src/shared/testing/fixtures
       BLOOD_PKG_CACHE: ${{ github.workspace }}/.blood-pkgs
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +74,13 @@ jobs:
           tail -3 canary.log
           grep -q ' failed=1 ' canary.log
 
+      # users.json looks like real people, so the job never seeds it.
+      - name: Make up the users
+        if: ${{ !cancelled() }}
+        run: |
+          python3 ci/made_up_users.py make "$FIXTURES" "$RUNNER_TEMP/fixtures"
+          python3 ci/made_up_users.py check "$FIXTURES" "$RUNNER_TEMP/fixtures"
+
       - name: List units over HTTP
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -84,7 +92,7 @@ jobs:
         run: |
           set -o pipefail
           blood build -o "$RUNNER_TEMP/monstar" 2>&1 | tee build.log | tail -c 60000
-          "$RUNNER_TEMP/monstar" seed ../backend/src/shared/testing/fixtures 2>&1 | tee serve.log
+          "$RUNNER_TEMP/monstar" seed "$RUNNER_TEMP/fixtures" 2>&1 | tee serve.log
           "$RUNNER_TEMP/monstar" >> serve.log 2>&1 & pid=$!
           trap 'kill $pid; tail -20 serve.log' EXIT
           sleep 2
@@ -124,15 +132,24 @@ jobs:
           got=$(curl -s -o /dev/null -w "%{http_code}" -X POST --data-binary @big.bin "$base/api/v2/jobs/refresh-cache" || true)
           echo "$got (want 413) 200 kB body" | tee -a http.log; [ "$got" = 413 ]
           # Screenshots with every other host blocked.
-          mkdir -p shots
+          mkdir -p shots pages
           for page in home: list:list unit:unit/fit2095 map:map/fit2095 auth:auth changelog:changelog; do
+            curl -fsS -o "pages/${page%%:*}.html" "$base/${page#*:}"
             google-chrome --headless=new --hide-scrollbars --window-size=1280,900 --virtual-time-budget=3000 \
               --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" \
               --screenshot="shots/${page%%:*}.png" "http://127.0.0.1:$PORT/${page#*:}" 2>/dev/null || true
           done
 
+      # A screenshot can't be searched, so its page's HTML is.
+      - name: No original user in the output
+        id: private
+        if: ${{ !cancelled() }}
+        run: |
+          shopt -s nullglob
+          python3 ci/made_up_users.py check "$FIXTURES" *.log pages shots "$RUNNER_TEMP"/monstar.db*
+
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() && steps.private.outcome == 'success' }}
         with:
           name: logs
           path: |
