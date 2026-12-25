@@ -1,0 +1,92 @@
+-- Not checked by any tool yet.
+-- What `identity` promises. Text is a list of bytes: 46 is `.` and 64 is `@`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from native.List use length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+pub mod Laws
+
+abbrev pub is_letter : ℕ → Bool
+is_letter byte = (leb 97 byte && leb byte 122) || (leb 65 byte && leb byte 90)
+
+abbrev pub is_digit : ℕ → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (y ∷ ys) = false
+same (x ∷ xs) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+-- `@student.monash.edu`
+abbrev pub student_domain : List ℕ
+student_domain =
+    64 ∷ 115 ∷ 116 ∷ 117 ∷ 100 ∷ 101 ∷ 110 ∷ 116 ∷ 46 ∷ 109 ∷ 111 ∷ 110 ∷ 97 ∷ 115 ∷ 104 ∷ 46 ∷ 101 ∷ 100 ∷ 117 ∷ []
+
+-- `monash.edu`
+abbrev pub staff_domain : List ℕ
+staff_domain = 109 ∷ 111 ∷ 110 ∷ 97 ∷ 115 ∷ 104 ∷ 46 ∷ 101 ∷ 100 ∷ 117 ∷ []
+
+-- `count` bytes of a class, and then `next`.
+abbrev pub exactly : ℕ → (ℕ → Bool) → (List ℕ → Bool) → List ℕ → Bool
+exactly zero is_in next text = next text
+exactly (suc count) is_in next [] = false
+exactly (suc count) is_in next (x ∷ xs) = is_in x && exactly count is_in next xs
+
+abbrev pub is_student : List ℕ → Bool
+is_student email = exactly 4 is_letter (exactly 4 is_digit (same student_domain)) email
+
+-- Letters up to the byte `stop`, and then `next`.
+abbrev pub letters : ℕ → (List ℕ → Bool) → List ℕ → Bool
+letters stop next [] = false
+letters stop next (x ∷ xs) = cond (is_letter x) (letters stop next xs) (eqb x stop && next xs)
+
+abbrev pub word : ℕ → (List ℕ → Bool) → List ℕ → Bool
+word stop next [] = false
+word stop next (x ∷ xs) = is_letter x && letters stop next xs
+
+abbrev pub is_staff : List ℕ → Bool
+is_staff email = word 46 (word 64 (same staff_domain)) email
+
+-- `text.split(stop)[0]`
+abbrev pub until : ℕ → List ℕ → List ℕ
+until stop [] = []
+until stop (x ∷ xs) = cond (eqb x stop) [] (x ∷ until stop xs)
+
+abbrev pub default_username : List ℕ → List ℕ
+default_username email = cond (is_staff email) (until 46 email) (take 8 email)
+
+abbrev pub is_space : ℕ → Bool
+is_space byte = eqb byte 32 || (leb 9 byte && leb byte 13)
+
+abbrev pub trim_start : List ℕ → List ℕ
+trim_start [] = []
+trim_start (x ∷ xs) = cond (is_space x) (trim_start xs) (x ∷ xs)
+
+abbrev pub is_blank : List ℕ → Bool
+is_blank [] = true
+is_blank (x ∷ xs) = is_space x && is_blank xs
+
+abbrev pub trim_end : List ℕ → List ℕ
+trim_end [] = []
+trim_end (x ∷ xs) = cond (is_blank (x ∷ xs)) [] (x ∷ trim_end xs)
+
+abbrev pub trimmed : List ℕ → List ℕ
+trimmed text = trim_end (trim_start text)
+
+abbrev pub is_username : List ℕ → Bool
+is_username text = leb 3 (length (trimmed text)) && leb (length (trimmed text)) 20
+
+abbrev pub refresh_expiry : ℕ → ℕ
+refresh_expiry now_ms = now_ms + 15552000000
+
+abbrev pub access_expiry : ℕ → ℕ
+access_expiry now_ms = now_ms / 1000 + 900
+
+abbrev pub is_live : ℕ → ℕ → Bool
+is_live expiry now = ltb now expiry
+
+abbrev pub may_change : List ℕ → Bool → List ℕ → Bool
+may_change requester is_admin target = is_admin || same requester target

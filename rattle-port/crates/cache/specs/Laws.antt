@@ -1,0 +1,147 @@
+-- Not checked by any tool yet.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.cache.specs use
+    after_byte, any_suffix, build_key, date_key, day_number, days_of_months, days_of_years, family,
+    glob, has_passed, has_star, is_date, is_empty, is_expired, is_leap, joined, joined_rest,
+    month_length, year_length
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb
+from native.Nat use sub-add_cancel
+from native.List use length
+from std.Bool use Bool, and-eq-true_iff, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Every key of a prefix is the prefix, a colon and the rest.
+pub key_has_prefix : (prefix : List ℕ) (segments : List (List ℕ)) (date : List ℕ)
+    → build_key prefix segments date ≡ prefix ++ (58 ∷ (joined segments ++ joined_rest (date ∷ [])))
+key_has_prefix prefix segments date = refl
+
+suffix_self : (matches : List ℕ → Bool) (key : List ℕ) → matches key ≡ true → any_suffix matches key ≡ true
+suffix_self matches [] h = h
+suffix_self matches (x ∷ xs) h = ap (λ b. b || any_suffix matches xs) h
+
+or_right : (a b : Bool) → b ≡ true → (a || b) ≡ true
+or_right true b h = refl
+or_right false b h = h
+
+star_takes_all : (key : List ℕ) → any_suffix (glob []) key ≡ true
+star_takes_all [] = refl
+star_takes_all (x ∷ xs) = star_takes_all xs
+
+star_step : (matches : List ℕ → Bool) (x : ℕ) (xs : List ℕ) → matches xs ≡ true → any_suffix matches (x ∷ xs) ≡ true
+star_step matches x xs h = or_right (matches (x ∷ xs)) (any_suffix matches xs) (suffix_self matches xs h)
+
+eqb_self : (n : ℕ) → eqb n n ≡ true
+eqb_self n = (eqb-eq-true_iff n n).1 refl
+
+-- A byte of a pattern matches itself, also if it is a star.
+byte_step : (star : Bool) (c : ℕ) (matches : List ℕ → Bool) (xs : List ℕ) → matches xs ≡ true
+    → cond star (any_suffix matches (c ∷ xs)) (after_byte c matches (c ∷ xs)) ≡ true
+byte_step true c matches xs h = star_step matches c xs h
+byte_step false c matches xs h = ap (λ b. b && matches xs) (eqb_self c) ∙ h
+
+-- `jobs:*` lists whatever starts with `jobs:`.
+pub family_matches : (prefix rest : List ℕ) → glob (family prefix) (prefix ++ (58 ∷ rest)) ≡ true
+family_matches [] rest = star_takes_all rest
+family_matches (c ∷ prefix) rest =
+    byte_step (eqb c 42) c (glob (family prefix)) (prefix ++ (58 ∷ rest)) (family_matches prefix rest)
+
+-- So invalidating a prefix deletes every key that was built with it.
+pub family_matches_keys : (prefix : List ℕ) (segments : List (List ℕ)) (date : List ℕ)
+    → glob (family prefix) (build_key prefix segments date) ≡ true
+family_matches_keys prefix segments date = family_matches prefix (joined segments ++ joined_rest (date ∷ []))
+
+-- A key deletes itself.
+pub glob_self : (key : List ℕ) → glob key key ≡ true
+glob_self [] = refl
+glob_self (c ∷ key) = byte_step (eqb c 42) c (glob key) key (glob_self key)
+
+-- A pattern with no star matches nothing else, so `invalidate` needs no case for plain keys.
+pub no_star : (pattern key : List ℕ) → has_star pattern ≡ false → glob pattern key ≡ true → pattern ≡ key
+no_star [] [] plain h = refl
+no_star [] (x ∷ xs) plain h = grind
+no_star (c ∷ pattern) [] plain h = grind
+no_star (c ∷ pattern) (x ∷ xs) plain h = grind (no_star pattern xs)
+
+pub expired_iff : (deadline now : ℕ) → (is_expired deadline now ≡ true) ↔ (deadline ≤ now)
+expired_iff deadline now = leb-eq-true_iff deadline now
+
+pub fresh_at_first : (now ttl : ℕ) → 0 < ttl → is_expired (now + ttl) now ≡ false
+fresh_at_first now ttl h = grind
+
+pub stays_expired : (deadline now later : ℕ) → now ≤ later → is_expired deadline now ≡ true → is_expired deadline later ≡ true
+stays_expired deadline now later order h = grind
+
+-- A job is still open on its close date.
+pub open_on_close_date : (day : ℕ) → has_passed day day ≡ false
+open_on_close_date day = grind
+
+pub date_key_length : (year month day : ℕ) → length (date_key year month day) ≡ 10
+date_key_length year month day = refl
+
+pub month_length_bounds : (leap : Bool) (month : ℕ) → (28 ≤ month_length leap month) × (month_length leap month ≤ 31)
+month_length_bounds true month = grind
+month_length_bounds false month = grind
+
+pub twelve_months : (leap : Bool) → days_of_months leap 12 ≡ year_length leap
+twelve_months true = refl
+twelve_months false = refl
+
+months_grow : (leap : Bool) (m k : ℕ) → days_of_months leap m ≤ days_of_months leap (k + m)
+months_grow leap m zero = omega
+months_grow leap m (suc k) = grind (months_grow leap m k)
+
+years_grow : (y k : ℕ) → days_of_years y ≤ days_of_years (k + y)
+years_grow y zero = omega
+years_grow y (suc k) = grind (years_grow y k)
+
+months_upto : (leap : Bool) (m n : ℕ) → m ≤ n → days_of_months leap m ≤ days_of_months leap n
+months_upto leap m n h = grind (months_grow leap m (n - m), ap (days_of_months leap) (sub-add_cancel h))
+
+years_upto : (y z : ℕ) → y ≤ z → days_of_years y ≤ days_of_years z
+years_upto y z h = grind (years_grow y (z - y), ap days_of_years (sub-add_cancel h))
+
+date_facts : (year month day : ℕ) → is_date year month day ≡ true
+    → (1970 ≤ year) × (1 ≤ month) × (month ≤ 12) × (1 ≤ day) × (day ≤ month_length (is_leap year) month)
+date_facts year month day h =
+    let a = (and-eq-true_iff _ _).0 h in
+    let b = (and-eq-true_iff _ _).0 a.1 in
+    let c = (and-eq-true_iff _ _).0 b.1 in
+    let d = (and-eq-true_iff _ _).0 c.1 in
+    ((leb-eq-true_iff _ _).0 a.0, (leb-eq-true_iff _ _).0 b.0, (leb-eq-true_iff _ _).0 c.0,
+      (leb-eq-true_iff _ _).0 d.0, (leb-eq-true_iff _ _).0 d.1)
+
+in_month : (leap : Bool) (month day n : ℕ) → 1 ≤ month → day ≤ month_length leap month → month ≤ n
+    → days_of_months leap (month - 1) + day ≤ days_of_months leap n
+in_month leap zero day n low short high = absurd omega
+in_month leap (suc m) day n low short high =
+    let start : days_of_months leap (suc m - 1) ≡ days_of_months leap m = ap (days_of_months leap) omega in
+    omega (start, short, months_upto leap (suc m) n high)
+
+-- Day numbers order dates as a calendar does: by year, then month, then day. So comparing them in
+-- `has_close_date_passed` is comparing dates.
+pub later_day : (year month day day' : ℕ) → 1 ≤ day → day < day' → day_number year month day < day_number year month day'
+later_day year month day day' low h = omega
+
+pub later_month : (year month day month' day' : ℕ)
+    → is_date year month day ≡ true
+    → is_date year month' day' ≡ true
+    → month < month'
+    → day_number year month day < day_number year month' day'
+later_month year month day month' day' h h' order =
+    let f = date_facts year month day h in
+    let ends = in_month (is_leap year) month day (month' - 1) f.1 f.4 omega in
+    omega (ends, f.3)
+
+pub later_year : (year month day year' month' day' : ℕ)
+    → is_date year month day ≡ true
+    → is_date year' month' day' ≡ true
+    → year < year'
+    → day_number year month day < day_number year' month' day'
+later_year year month day year' month' day' h h' order =
+    let f = date_facts year month day h in
+    let ends = in_month (is_leap year) month day 12 f.1 f.4 f.2 in
+    let leap : is_leap (1970 + (year - 1970)) ≡ is_leap year = ap is_leap (omega (f.0)) in
+    let next = years_upto (suc (year - 1970)) (year' - 1970) (omega (f.0, order)) in
+    omega (ends, f.3, twelve_months (is_leap year), ap year_length leap, next)

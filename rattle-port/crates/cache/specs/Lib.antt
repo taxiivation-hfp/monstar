@@ -1,0 +1,85 @@
+-- Not checked by any tool yet.
+-- What `cache` promises. Text is a list of bytes: 58 is `:`, 45 is `-`, 42 is `*` and 48 is `0`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub mod Laws
+
+abbrev pub joined_rest : List (List ℕ) → List ℕ
+joined_rest [] = []
+joined_rest (segment ∷ rest) = 58 ∷ (segment ++ joined_rest rest)
+
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (segment ∷ rest) = segment ++ joined_rest rest
+
+abbrev pub build_key : List ℕ → List (List ℕ) → List ℕ → List ℕ
+build_key prefix segments date = joined (prefix ∷ joined segments ∷ date ∷ [])
+
+abbrev pub family : List ℕ → List ℕ
+family prefix = prefix ++ (58 ∷ 42 ∷ [])
+
+-- Whether `matches` accepts what is left after dropping some number of bytes, or none.
+abbrev pub any_suffix : (List ℕ → Bool) → List ℕ → Bool
+any_suffix matches [] = matches []
+any_suffix matches (x ∷ xs) = matches (x ∷ xs) || any_suffix matches xs
+
+abbrev pub after_byte : ℕ → (List ℕ → Bool) → List ℕ → Bool
+after_byte byte matches [] = false
+after_byte byte matches (x ∷ xs) = eqb byte x && matches xs
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (x ∷ xs) = false
+
+abbrev pub glob : List ℕ → List ℕ → Bool
+glob [] key = is_empty key
+glob (c ∷ rest) key = cond (eqb c 42) (any_suffix (glob rest) key) (after_byte c (glob rest) key)
+
+abbrev pub has_star : List ℕ → Bool
+has_star [] = false
+has_star (c ∷ rest) = eqb c 42 || has_star rest
+
+abbrev pub is_leap : ℕ → Bool
+is_leap year = eqb (year % 4) 0 && (not (eqb (year % 100) 0) || eqb (year % 400) 0)
+
+abbrev pub year_length : Bool → ℕ
+year_length leap = cond leap 366 365
+
+abbrev pub month_length : Bool → ℕ → ℕ
+month_length leap month =
+    cond (eqb month 2) (cond leap 29 28)
+      (cond (eqb month 4 || (eqb month 6 || (eqb month 9 || eqb month 11))) 30 31)
+
+-- The days of the first `months` months of a year.
+abbrev pub days_of_months : Bool → ℕ → ℕ
+days_of_months leap zero = 0
+days_of_months leap (suc months) = days_of_months leap months + month_length leap (suc months)
+
+-- The days of the first `years` years from 1970.
+abbrev pub days_of_years : ℕ → ℕ
+days_of_years zero = 0
+days_of_years (suc years) = days_of_years years + year_length (is_leap (1970 + years))
+
+abbrev pub is_date : ℕ → ℕ → ℕ → Bool
+is_date year month day =
+    leb 1970 year && (leb 1 month && (leb month 12 && (leb 1 day && leb day (month_length (is_leap year) month))))
+
+abbrev pub day_number : ℕ → ℕ → ℕ → ℕ
+day_number year month day = days_of_years (year - 1970) + (days_of_months (is_leap year) (month - 1) + (day - 1))
+
+abbrev pub digit : ℕ → ℕ
+digit n = 48 + n % 10
+
+abbrev pub date_key : ℕ → ℕ → ℕ → List ℕ
+date_key year month day =
+    digit (year / 1000) ∷ digit (year / 100) ∷ digit (year / 10) ∷ digit year
+      ∷ 45 ∷ digit (month / 10) ∷ digit month ∷ 45 ∷ digit (day / 10) ∷ digit day ∷ []
+
+abbrev pub has_passed : ℕ → ℕ → Bool
+has_passed close today = ltb close today
+
+abbrev pub is_expired : ℕ → ℕ → Bool
+is_expired deadline now = leb deadline now

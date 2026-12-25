@@ -1,0 +1,181 @@
+-- Not checked by any tool yet.
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.identity.specs use
+    access_expiry, default_username, exactly, is_blank, is_digit, is_letter, is_live, is_space,
+    is_staff, is_student, letters, may_change, refresh_expiry, same, staff_domain, student_domain,
+    trim_end, trim_start, trimmed, until, word
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb, ltb-eq-true_iff
+from native.List use length, length-take, take
+from std.Bool use Bool, and-eq-true_iff, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+same_length : (xs ys : List ℕ) → same xs ys ≡ true → length ys ≡ length xs
+same_length [] [] h = refl
+same_length [] (y ∷ ys) h = grind
+same_length (x ∷ xs) [] h = grind
+same_length (x ∷ xs) (y ∷ ys) h = ap suc (same_length xs ys ((and-eq-true_iff _ _).0 h).1)
+
+plus : ℕ → ℕ → ℕ
+plus zero k = k
+plus (suc n) k = suc (plus n k)
+
+exactly_length : (n k : ℕ) (is_in : ℕ → Bool) (next : List ℕ → Bool)
+    → ((text : List ℕ) → next text ≡ true → length text ≡ k)
+    → (text : List ℕ)
+    → exactly n is_in next text ≡ true
+    → length text ≡ plus n k
+unfolding plus
+exactly_length zero k is_in next rest text h = rest text h
+exactly_length (suc n) k is_in next rest [] h = grind
+exactly_length (suc n) k is_in next rest (x ∷ xs) h =
+    ap suc (exactly_length n k is_in next rest xs ((and-eq-true_iff _ _).0 h).1)
+
+-- Four letters, four digits and the 19 bytes of the domain.
+pub student_length : (email : List ℕ) → is_student email ≡ true → length email ≡ 27
+unfolding plus
+student_length email h =
+    exactly_length 4 23 is_letter (exactly 4 is_digit (same student_domain))
+      (exactly_length 4 19 is_digit (same student_domain) (same_length student_domain)) email h
+
+digit_ends_letters : (next f : List ℕ → Bool) (text : List ℕ)
+    → exactly 4 is_digit f text ≡ true
+    → letters 46 next text ≡ false
+digit_ends_letters next f [] h = refl
+digit_ends_letters next f (x ∷ xs) h = grind (((and-eq-true_iff _ _).0 h).0)
+
+letters_pass : (n : ℕ) (next f : List ℕ → Bool)
+    → ((text : List ℕ) → f text ≡ true → letters 46 next text ≡ false)
+    → (text : List ℕ)
+    → exactly n is_letter f text ≡ true
+    → letters 46 next text ≡ false
+letters_pass zero next f rest text h = rest text h
+letters_pass (suc n) next f rest [] h = refl
+letters_pass (suc n) next f rest (x ∷ xs) h =
+    let both = (and-eq-true_iff _ _).0 h in
+    ap (λ b. cond b (letters 46 next xs) (eqb x 46 && next xs)) both.0 ∙ letters_pass n next f rest xs both.1
+
+and_false : (a b : Bool) → b ≡ false → (a && b) ≡ false
+and_false true b h = h
+and_false false b h = refl
+
+-- No address is both. So `googleAuthenticate` could test for either first.
+pub student_not_staff : (email : List ℕ) → is_student email ≡ true → is_staff email ≡ false
+student_not_staff [] h = refl
+student_not_staff (x ∷ xs) h =
+    let next = word 64 (same staff_domain) in
+    let digits = same student_domain in
+    and_false (is_letter x) (letters 46 next xs)
+      (letters_pass 3 next (exactly 4 is_digit digits) (digit_ends_letters next digits) xs
+        ((and-eq-true_iff _ _).0 h).1)
+
+until_pass : (n k : ℕ) (is_in : ℕ → Bool) (f : List ℕ → Bool)
+    → ((x : ℕ) → is_in x ≡ true → eqb x 64 ≡ false)
+    → ((text : List ℕ) → f text ≡ true → until 64 text ≡ take k text)
+    → (text : List ℕ)
+    → exactly n is_in f text ≡ true
+    → until 64 text ≡ take (plus n k) text
+unfolding plus
+until_pass zero k is_in f no_at rest text h = rest text h
+until_pass (suc n) k is_in f no_at rest [] h = refl
+until_pass (suc n) k is_in f no_at rest (x ∷ xs) h =
+    let both = (and-eq-true_iff _ _).0 h in
+    ap (λ b. cond b [] (x ∷ until 64 xs)) (no_at x both.0)
+      ∙ ap (x ∷◌) (until_pass n k is_in f no_at rest xs both.1)
+
+until_at : (text : List ℕ) → same student_domain text ≡ true → until 64 text ≡ take 0 text
+until_at [] h = refl
+until_at (x ∷ xs) h = grind (((and-eq-true_iff _ _).0 h).0)
+
+-- The two rules of the original agree on students: what is before the `@` in `googleAuthenticate`,
+-- and the first eight characters in the model's `save` hook.
+pub student_username : (email : List ℕ) → is_student email ≡ true → until 64 email ≡ take 8 email
+unfolding plus
+student_username email h =
+    until_pass 4 4 is_letter (exactly 4 is_digit (same student_domain)) (λ x e. grind)
+      (until_pass 4 0 is_digit (same student_domain) (λ x e. grind) until_at) email h
+
+pub student_default : (email : List ℕ) → is_student email ≡ true → default_username email ≡ until 64 email
+student_default email h =
+    ap (λ b. cond b (until 46 email) (take 8 email)) (student_not_staff email h) ∙ sym (student_username email h)
+
+pub student_username_length : (email : List ℕ) → is_student email ≡ true → length (default_username email) ≡ 8
+student_username_length email h =
+    ap length (student_default email h ∙ student_username email h)
+      ∙ length-take 8 email
+      ∙ ap (min 8) (student_length email h)
+
+blank_end : (text : List ℕ) → is_blank (trim_end text) ≡ is_blank text
+blank_end [] = refl
+blank_end (x ∷ xs) = go (is_blank (x ∷ xs)) refl
+  where
+    go : (b : Bool) → is_blank (x ∷ xs) ≡ b → is_blank (cond b [] (x ∷ trim_end xs)) ≡ b
+    go true e = refl
+    go false e = ap (is_space x &&◌) (blank_end xs) ∙ e
+
+trim_end_twice : (text : List ℕ) → trim_end (trim_end text) ≡ trim_end text
+trim_end_twice [] = refl
+trim_end_twice (x ∷ xs) = go (is_blank (x ∷ xs)) refl
+  where
+    go : (b : Bool) → is_blank (x ∷ xs) ≡ b → trim_end (cond b [] (x ∷ trim_end xs)) ≡ cond b [] (x ∷ trim_end xs)
+    go true e = refl
+    go false e =
+        ap (λ b. cond b [] (x ∷ trim_end (trim_end xs))) (ap (is_space x &&◌) (blank_end xs) ∙ e)
+          ∙ ap (x ∷◌) (trim_end_twice xs)
+
+starts_trimmed : (text : List ℕ) → trim_start (trim_end (trim_start text)) ≡ trim_end (trim_start text)
+starts_trimmed [] = refl
+starts_trimmed (x ∷ xs) = go (is_space x) refl
+  where
+    go : (b : Bool) → is_space x ≡ b
+        → trim_start (trim_end (cond b (trim_start xs) (x ∷ xs))) ≡ trim_end (cond b (trim_start xs) (x ∷ xs))
+    go true e = starts_trimmed xs
+    go false e =
+        let kept : trim_end (x ∷ xs) ≡ x ∷ trim_end xs =
+          ap (λ b. cond (b && is_blank xs) [] (x ∷ trim_end xs)) e in
+        ap trim_start kept ∙ ap (λ b. cond b (trim_start (trim_end xs)) (x ∷ trim_end xs)) e ∙ sym kept
+
+pub trim_twice : (text : List ℕ) → trimmed (trimmed text) ≡ trimmed text
+trim_twice text = ap trim_end (starts_trimmed text) ∙ trim_end_twice (trim_start text)
+
+trim_start_shortens : (text : List ℕ) → length (trim_start text) ≤ length text
+trim_start_shortens [] = omega
+trim_start_shortens (x ∷ xs) = grind (trim_start_shortens xs)
+
+trim_end_shortens : (text : List ℕ) → length (trim_end text) ≤ length text
+trim_end_shortens [] = omega
+trim_end_shortens (x ∷ xs) = grind (trim_end_shortens xs)
+
+pub trim_shortens : (text : List ℕ) → length (trimmed text) ≤ length text
+trim_shortens text = omega (trim_end_shortens (trim_start text), trim_start_shortens text)
+
+pub live_until : (now later : ℕ) → (is_live (refresh_expiry now) later ≡ true) ↔ (later < now + 15552000000)
+live_until now later = ltb-eq-true_iff later (now + 15552000000)
+
+-- `access_expiry` is in seconds.
+pub refresh_outlives_access : (now : ℕ) → access_expiry now * 1000 ≤ refresh_expiry now
+refresh_outlives_access now = omega
+
+same_self : (id : List ℕ) → same id id ≡ true
+same_self [] = refl
+same_self (x ∷ xs) = ap (◌&& same xs xs) ((eqb-eq-true_iff x x).1 refl) ∙ same_self xs
+
+same_sound : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same_sound [] [] h = refl
+same_sound [] (y ∷ ys) h = grind
+same_sound (x ∷ xs) [] h = grind
+same_sound (x ∷ xs) (y ∷ ys) h =
+    let both = (and-eq-true_iff _ _).0 h in
+    ap (◌∷ xs) ((eqb-eq-true_iff x y).0 both.0) ∙ ap (y ∷◌) (same_sound xs ys both.1)
+
+pub owner_may_change : (id : List ℕ) (is_admin : Bool) → may_change id is_admin id ≡ true
+owner_may_change id true = refl
+owner_may_change id false = same_self id
+
+pub admin_may_change : (id target : List ℕ) → may_change id true target ≡ true
+admin_may_change id target = refl
+
+-- Without admin rights, only the owner may.
+pub only_owner : (id target : List ℕ) → may_change id false target ≡ true → id ≡ target
+only_owner id target h = same_sound id target h

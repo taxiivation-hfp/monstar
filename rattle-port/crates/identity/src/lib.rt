@@ -1,0 +1,263 @@
+// Not checked by any tool yet.
+//! Rules on emails, usernames, tokens and accounts, from `user.service.ts`, `token.service.ts` and
+//! `user.model.ts`. Signing, hashing and random tokens aren't here, as Rattle has no cryptography.
+//!
+//! Text is bytes. So a username's length counts bytes and not UTF-16 units, and only ASCII spaces
+//! are trimmed, where JavaScript's `trim` also takes others, such as U+00A0.
+
+#![targets("x86_64-linux")]
+
+const STUDENT_DOMAIN: [u8; 19] = *b"@student.monash.edu";
+const STAFF_DOMAIN: [u8; 10] = *b"monash.edu";
+
+/// `ACCESS_TOKEN_EXPIRY`. The original gives it to `jwt.sign` as text, which counts as milliseconds.
+pub const ACCESS_TOKEN_MS: u64 = 900000;
+/// `REFRESH_TOKEN_EXPIRY`, 180 days
+pub const REFRESH_TOKEN_MS: u64 = 15552000000;
+
+#[total]
+fn is_letter(byte: u8) -> bool
+    ensures { result ≡ specs.is_letter byte }
+{
+    (b'a' <= byte && byte <= b'z') || (b'A' <= byte && byte <= b'Z')
+}
+
+#[total]
+fn is_digit(byte: u8) -> bool
+    ensures { result ≡ specs.is_digit byte }
+{
+    b'0' <= byte && byte <= b'9'
+}
+
+/// `STUDENT_EMAIL_REGEX`: `/^[a-zA-Z]{4}\d{4}@student\.monash\.edu$/`
+#[total]
+pub fn is_student_email(email: &[u8]) -> bool
+    ensures { result ≡ specs.is_student email.now }
+{
+    if email.len() != 27 {
+        return false;
+    }
+    let mut i = 0;
+    while i < 27 {
+        let fits = if i < 4 {
+            is_letter(email[i])
+        } else if i < 8 {
+            is_digit(email[i])
+        } else {
+            email[i] == STUDENT_DOMAIN[i - 8]
+        };
+        if !fits {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The end of the letters that start at `from`.
+#[total]
+fn letters_end(text: &[u8], from: usize) -> usize
+    requires { from ≤ length text.now }
+    ensures { (from ≤ result) × (result ≤ length text.now) }
+{
+    let mut end = from;
+    while end < text.len() && is_letter(text[end]) {
+        end += 1;
+    }
+    end
+}
+
+/// `STAFF_EMAIL_REGEX`: `/^[a-zA-Z]+\.[a-zA-Z]+@monash\.edu$/`
+#[total]
+pub fn is_staff_email(email: &[u8]) -> bool
+    ensures { result ≡ specs.is_staff email.now }
+{
+    let dot = letters_end(email, 0);
+    if dot == 0 || dot == email.len() || email[dot] != b'.' {
+        return false;
+    }
+    let at = letters_end(email, dot + 1);
+    if at == dot + 1 || at == email.len() || email[at] != b'@' {
+        return false;
+    }
+    if email.len() - at != 11 {
+        return false;
+    }
+    let mut i = 0;
+    while i < 10 {
+        if email[at + 1 + i] != STAFF_DOMAIN[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The username of a new account: the authcate of a student, the first name of a staff member, and
+/// else the first eight bytes, as the model's `save` hook has it.
+#[total]
+pub fn default_username(email: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.default_username email.now }
+{
+    if is_staff_email(email) {
+        &email[0..letters_end(email, 0)]
+    } else if email.len() < 8 {
+        email
+    } else {
+        &email[0..8]
+    }
+}
+
+#[total]
+fn is_space(byte: u8) -> bool
+    ensures { result ≡ specs.is_space byte }
+{
+    byte == 32 || (9 <= byte && byte <= 13)
+}
+
+#[total]
+pub fn trim(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.trimmed text.now }
+{
+    let mut start = 0;
+    while start < text.len() && is_space(text[start]) {
+        start += 1;
+    }
+    let mut end = text.len();
+    while end > start && is_space(text[end - 1]) {
+        end -= 1;
+    }
+    &text[start..end]
+}
+
+/// Whether `updateUser` takes this username, before it looks for a user who has it.
+#[total]
+pub fn is_username(username: &[u8]) -> bool
+    ensures { result ≡ specs.is_username username.now }
+{
+    let length = trim(username).len();
+    3 <= length && length <= 20
+}
+
+/// When a refresh token that is made now expires, in milliseconds since the epoch.
+#[total]
+pub fn refresh_token_expiry(now_ms: u64) -> u64
+    requires { now_ms < 2 ^ 63 }
+    ensures { result ≡ specs.refresh_expiry now_ms }
+{
+    now_ms + REFRESH_TOKEN_MS
+}
+
+/// The `exp` claim of an access token, in seconds since the epoch.
+#[total]
+pub fn access_token_expiry(now_ms: u64) -> u64
+    ensures { result ≡ specs.access_expiry now_ms }
+{
+    now_ms / 1000 + ACCESS_TOKEN_MS / 1000
+}
+
+/// Both kinds of token end at their expiry, and not after it.
+#[total]
+pub fn is_live(expiry: u64, now: u64) -> bool
+    ensures { result ≡ specs.is_live expiry now }
+{
+    now < expiry
+}
+
+/// Who may update or delete an account: its owner or an admin.
+#[total]
+pub fn may_change_account(requester: &[u8], is_admin: bool, target: &[u8]) -> bool
+    ensures { result ≡ specs.may_change requester.now is_admin target.now }
+{
+    if is_admin {
+        return true;
+    }
+    if requester.len() != target.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < requester.len() {
+        if requester[i] != target[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn student_emails() {
+        assert!(is_student_email(b"jdoe1234@student.monash.edu"));
+        assert!(is_student_email(b"JDoe1234@student.monash.edu"));
+        for bad in [
+            "jdoe1234@monash.edu",
+            "jdoe123@student.monash.edu",
+            "jdoe12345@student.monash.edu",
+            "jdo31234@student.monash.edu",
+            "jdoe1234@student-monash.edu",
+            "jdoe1234@student.monash.edu ",
+            "jdoe1234@Student.monash.edu",
+            "selfdel@student.monash.edu",
+            "",
+        ] {
+            assert!(!is_student_email(bad.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn staff_emails() {
+        assert!(is_staff_email(b"john.doe@monash.edu"));
+        for bad in [
+            "john@monash.edu",
+            ".doe@monash.edu",
+            "john.@monash.edu",
+            "john.q.doe@monash.edu",
+            "john.doe@student.monash.edu",
+            "john.doe@monash.edu.au",
+            "john.doe@monash.ed",
+            "john.doe2@monash.edu",
+            "john.doe",
+            "john",
+            "",
+        ] {
+            assert!(!is_staff_email(bad.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn default_usernames() {
+        assert!(default_username(b"jdoe1234@student.monash.edu") == b"jdoe1234");
+        assert!(default_username(b"john.doe@monash.edu") == b"john");
+        assert!(default_username(b"someone.else@gmail.com") == b"someone.");
+        assert!(default_username(b"a@b.c") == b"a@b.c");
+    }
+
+    #[test]
+    fn usernames() {
+        assert!(trim(b" \tab c\n") == b"ab c");
+        assert!(trim(b"   ") == b"");
+        assert!(!is_username(b" ab  "));
+        assert!(is_username(b" abc "));
+        assert!(is_username(b"12345678901234567890"));
+        assert!(!is_username(b"123456789012345678901"));
+    }
+
+    #[test]
+    fn tokens() {
+        assert!(refresh_token_expiry(0) == 180 * 24 * 60 * 60 * 1000);
+        assert!(access_token_expiry(5999) == 905);
+        assert!(is_live(905, 904) && !is_live(905, 905));
+    }
+
+    #[test]
+    fn accounts() {
+        assert!(may_change_account(b"a1", false, b"a1"));
+        assert!(may_change_account(b"a1", true, b"b2"));
+        assert!(!may_change_account(b"a1", false, b"b2"));
+        assert!(!may_change_account(b"a1", false, b"a12"));
+    }
+}
