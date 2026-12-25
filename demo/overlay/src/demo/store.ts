@@ -1,4 +1,5 @@
 import { IReview } from '@features/reviews/review.schema';
+import { Grade } from '@features/units/enums';
 import { IUnit } from '@features/units/unit.schema';
 import { seed } from './seed';
 
@@ -20,6 +21,7 @@ export type DemoReview = Omit<
   unit: string;
   createdAt: string;
   updatedAt: string;
+  grade: Grade | null;
 };
 
 export interface DemoNotification {

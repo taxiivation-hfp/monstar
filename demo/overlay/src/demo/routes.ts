@@ -7,6 +7,7 @@ import {
   REQUIRED_BY_FIELDS,
   USER_REVIEW_UNIT_FIELDS,
 } from './backend/fields.generated';
+import { countGrades } from './backend/gradeCounts';
 import { INVISIBLE, NEEDED_INVISIBLE } from './backend/invisible.generated';
 import { checkNumbers } from './backend/review.numbers';
 import { buildFilterQuery } from './backend/unit.filterHelpers';
@@ -43,11 +44,11 @@ route('GET', '/units/:code', (call) => {
   // The backend leaves written rules out unless a query names them
   const unit = omit(findUnit(call), ['requisites.written']);
   if (call.query.get('populateReviews') !== 'true') return unit;
+  const reviews = call.db.data.reviews.filter((r) => r.unit === unit._id);
   return {
     ...unit,
-    reviews: call.db.data.reviews
-      .filter((review) => review.unit === unit._id)
-      .map((review) => withAuthor(call.db, review, PAGE_AUTHOR_FIELDS)),
+    reviews: reviews.map((r) => withAuthor(call.db, r, PAGE_AUTHOR_FIELDS)),
+    gradeCounts: countGrades(reviews.map((review) => review.grade)),
   };
 });
 
@@ -140,10 +141,13 @@ const checkLengths = (fields: Partial<DemoReview>, stored?: DemoReview) => {
   return fields;
 };
 
+/** As the backend sends it. Only `/reviews/me` has the grade. */
+const withoutGrade = (review: DemoReview) => omit(review, ['grade']);
+
 const withAuthor = (db: Store, review: DemoReview, fields: string) => {
   const author = db.user(review.author);
   return {
-    ...review,
+    ...withoutGrade(review),
     author: author && pick(author, fields),
   };
 };
@@ -151,7 +155,7 @@ const withAuthor = (db: Store, review: DemoReview, fields: string) => {
 const withUnit = (db: Store, review: DemoReview, fields: string) => {
   const unit = db.units.find((u) => u._id === review.unit)!;
   return {
-    ...review,
+    ...withoutGrade(review),
     unit: pick(unit, fields),
   };
 };
@@ -189,6 +193,16 @@ route('GET', '/reviews/popular', ({ db, query }) =>
       author: withAuthor(db, review, POPULAR_AUTHOR_FIELDS).author,
     }))
 );
+
+route('GET', '/reviews/me', ({ db, needUser }) => {
+  const user = needUser();
+  return db.data.reviews
+    .filter((review) => review.author === user._id)
+    .map((review) => ({
+      ...withUnit(db, review, USER_REVIEW_UNIT_FIELDS),
+      grade: review.grade,
+    }));
+});
 
 route('GET', '/reviews/user/:id', ({ db, params }) =>
   db.data.reviews
@@ -232,7 +246,10 @@ route('PUT', '/reviews/update/:id', (call) => {
   Object.assign(review, checkLengths(editable(call.body), review), {
     updatedAt: new Date().toISOString(),
   });
-  return { message: 'Review successfully updated', review };
+  return {
+    message: 'Review successfully updated',
+    review: withoutGrade(review),
+  };
 });
 
 route('DELETE', '/reviews/delete/:id', (call) => {
@@ -260,7 +277,10 @@ route('PATCH', '/reviews/toggle-reaction/:id', (call) => {
   );
   review.likes += Number(liked) - Number(had.like);
   review.dislikes += Number(disliked) - Number(had.dislike);
-  return { review, reactions: { liked, disliked } };
+  return {
+    review: withoutGrade(review),
+    reactions: { liked, disliked },
+  };
 });
 
 /* ------------------------------- Notifications ------------------------------ */

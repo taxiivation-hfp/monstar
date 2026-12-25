@@ -94,6 +94,21 @@ fs.writeFileSync(
     )
 );
 
+// When a unit page shows how many reviews have each grade
+const gradeCounts = read(path.join(academics, 'units/gradeCounts.ts'));
+const gradesImport =
+  "import { GRADES } from '@domains/academics/reviews/review.model';";
+if (!gradeCounts.includes(gradesImport))
+  fail('no import of GRADES in gradeCounts.ts');
+const [grades] =
+  /^export const GRADES = .+ as const;$/m.exec(
+    read(path.join(academics, 'reviews/review.model.ts'))
+  ) ?? fail('no GRADES in review.model.ts');
+fs.writeFileSync(
+  path.join(work, 'src/demo/backend/gradeCounts.ts'),
+  gradeCounts.replace(gradesImport, grades)
+);
+
 // Which invisible characters a username may hold
 const userService = read(
   path.join(root, 'backend/src/domains/identity/users/user.service.ts')

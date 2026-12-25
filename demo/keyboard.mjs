@@ -403,6 +403,12 @@ for (const width of [1280, 390]) {
     await k.key('ArrowDown', 300);
     await k.key('Enter', 300);
     await k.where('year');
+    await k.key('Tab');
+    await k.key('ArrowDown', 300);
+    await k.key('ArrowDown');
+    await k.key('Enter', 300);
+    const grade = await k.where('grade');
+    k.expect(/grade.*HD/.test(grade.name), 'an HD picked');
     for (const step of ['contentRating', 'facultyRating', 'relevancyRating']) {
       await k.tabTo(step, sel(`#${step}`), 3);
       for (let i = 0; i < 8; i++) await k.key('ArrowRight', 30);

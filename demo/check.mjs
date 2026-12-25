@@ -21,6 +21,19 @@ const FORBIDDEN = /(^|\.)(wired\.org\.au|accounts\.google\.com|vercel\.app)$/;
 const FATAL =
   /^(forbidden|uncaught|ERROR \w*Error):|501|no answer|NG0|status of [45]/;
 
+// Every path that the demo's API answers a GET at
+const demoApi = path.join(import.meta.dirname, 'overlay/src/demo');
+const getRoutes = fs
+  .readdirSync(demoApi, { recursive: true })
+  .filter((file) => file.endsWith('.ts') && !file.endsWith('router.ts'))
+  .flatMap((file) =>
+    [
+      ...fs
+        .readFileSync(path.join(demoApi, file), 'utf8')
+        .matchAll(/^route\('GET', '([^']+)'/gm),
+    ].map(([, route]) => route)
+  );
+
 const results = [];
 const hosts = new Set();
 const browser = await chromium.launch();
@@ -544,10 +557,11 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await page.locator('#reviewDescription').fill('Half a description');
     await pick('semester', 'Second semester');
     await pick('year', '2024');
+    await pick('grade', 'C');
     await rateAll();
     const typed = await answers();
     const changed = typed.filter((answer, i) => answer !== empty[i]);
-    expect(changed.length === 7, `7 answers, not ${changed}`);
+    expect(changed.length === 8, `8 answers, not ${changed}`);
     await page.reload();
     await discard.waitFor();
     const back = await answers();
@@ -1095,6 +1109,188 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     const again = await count();
     expect(again === before, `${before} again, not ${again}`);
     return `${code}: ${before}, ${after}, ${again}`;
+  });
+
+  const bars = page.locator('app-grade-bars li');
+  const counted = async () =>
+    (await bars.allInnerTexts()).map((text) =>
+      text.replace(/\s+/g, ' ').trim()
+    );
+  const editMine = async (code) => {
+    await go(`unit/${code}`);
+    const card = page
+      .locator('app-review-card')
+      .filter({ hasText: 'demo_student' });
+    await card.waitFor();
+    await card.scrollIntoViewIfNeeded();
+    await card.getByRole('button', { name: 'Review options' }).click();
+    await page.getByRole('menuitem', { name: 'Edit' }).click();
+    await title.waitFor();
+  };
+  const gradePill = page.locator('app-dropdown[name=grade] button');
+  const save = async (code) => {
+    await page.locator('.submit').click();
+    await page.waitForURL(`**/unit/${code}`);
+    await page.locator('app-review-card .review-card').first().waitFor();
+    await page.waitForTimeout(300);
+  };
+
+  // MKF1120 starts with four grades, one too few to show
+  await check('grade bars: post, edit and take away a grade', async () => {
+    const code = 'mkf1120';
+    await go(`unit/${code}`);
+    await page.locator('app-review-card .review-card').first().waitFor();
+    const { body: unit } = await api(
+      'GET',
+      `/units/${code}?populateReviews=true`
+    );
+    expect(unit.reviews.length === 4, `4 reviews, not ${unit.reviews.length}`);
+    expect(!('gradeCounts' in unit), 'no counts for 4 grades');
+    expect(!(await bars.count()), 'no bars for 4 grades');
+    await shot('grades-too-few');
+
+    await page.locator('.actions button', { hasText: 'Review' }).click();
+    await title.waitFor();
+    expect(
+      (await gradePill.innerText()).includes('Rather not say'),
+      'no grade picked at first'
+    );
+    await title.fill('Checked with a grade');
+    await page.locator('#reviewDescription').fill('Written by the check.');
+    await pick('semester', 'First semester');
+    await pick('year', '2025');
+    await gradePill.click();
+    await listShot('grade-list');
+    await page.getByRole('option', { name: 'N', exact: true }).click();
+    await save(code);
+    await bars.first().waitFor();
+    const five = await counted();
+    const sum = five.reduce((total, text) => total + parseInt(text, 10), 0);
+    expect(sum === 5, `5 grades, not ${five}`);
+    expect(five[4] === '1 N', `the new N, not ${five}`);
+    await page.locator('app-grade-bars').scrollIntoViewIfNeeded();
+    await shot('grades-five');
+
+    await editMine(code);
+    expect((await gradePill.innerText()).trim() === 'N', 'the N in the form');
+    await title.fill('Checked with a grade, edited');
+    await save(code);
+    await page.getByText('Checked with a grade, edited').waitFor();
+    expect((await counted()).join() === five.join(), 'the edit to keep the N');
+
+    await editMine(code);
+    expect((await gradePill.innerText()).trim() === 'N', 'the N still there');
+    await pick('grade', 'Rather not say');
+    await save(code);
+    expect(!(await bars.count()), 'no bars without the fifth grade');
+    const { body: own } = await api('GET', '/reviews/me');
+    const review = own.find((r) => r.unit.unitCode === code);
+    expect(review.grade === null, `no grade, not ${review.grade}`);
+    await api('DELETE', `/reviews/delete/${review._id}`);
+    return five.join(', ');
+  });
+
+  await check('grade bars on a unit with many reviews', async () => {
+    await go('unit/fit1045');
+    await bars.first().waitFor();
+    const all = await counted();
+    expect(
+      all.map((text) => text.split(' ')[1]).join() === 'HD,D,C,P,N',
+      `five grades, not ${all}`
+    );
+    const heights = await bars
+      .locator('.bar')
+      .evaluateAll((els) => els.map((el) => el.offsetHeight));
+    const counts = all.map((text) => parseInt(text, 10));
+    const most = heights[counts.indexOf(Math.max(...counts))];
+    for (const [i, height] of heights.entries())
+      expect(
+        Math.abs(height / most - counts[i] / Math.max(...counts)) < 0.05,
+        `a bar as high as its number, not ${heights} for ${counts}`
+      );
+    await page.locator('app-grade-bars').scrollIntoViewIfNeeded();
+    await shot('grade-bars');
+    return all.join(', ');
+  });
+
+  await check('no answer has the grade of another student', async () => {
+    const { body: me } = await api('GET', '/users/me');
+    const { body: other } = await api('GET', '/users/demo_koala');
+    const unit = await api('GET', '/units/fit1045?populateReviews=true');
+    const theirs = unit.body.reviews.find((r) => r.author?._id !== me._id);
+    // What each :name in a path of the demo's API can stand for
+    const stand = {
+      code: ['fit1045'],
+      name: ['demo_koala', 'demo_student'],
+      id: [me._id, other._id],
+      userId: [me._id, other._id],
+      kind: ['grades', 'planner'],
+    };
+    const paths = getRoutes.flatMap((route) => {
+      let found = [route];
+      for (const [, name] of route.matchAll(/:(\w+)/g)) {
+        expect(stand[name], `a value for :${name} in ${route}`);
+        found = found.flatMap((p) =>
+          stand[name].map((value) => p.replace(`:${name}`, value))
+        );
+      }
+      return found;
+    });
+    paths.push(
+      '/units/fit1045?populateReviews=true',
+      '/units/fit1047?populateReviews=true&populateReviewsAuthor=true',
+      '/units/filter?limit=100&sort=Most+Reviews'
+    );
+
+    /** Every object with a grade in it, wherever it is. */
+    const graded = (value) => {
+      if (!value || typeof value !== 'object') return [];
+      const inside = Object.values(value).flatMap(graded);
+      return 'grade' in value ? [value, ...inside] : inside;
+    };
+    const leaks = [];
+    let answered = 0;
+    const look = (what, { status, body }) => {
+      expect(status < 500, `an answer to ${what}, not ${status}`);
+      if (status === 200) answered++;
+      if (what !== 'GET /reviews/me' && graded(body).length) leaks.push(what);
+    };
+    for (const path of paths) look(`GET ${path}`, await api('GET', path));
+    for (let i = 0; i < 2; i++)
+      look(
+        'PATCH toggle-reaction',
+        await api('PATCH', `/reviews/toggle-reaction/${theirs._id}`, {
+          reactionType: 'like',
+        })
+      );
+
+    const { body: own } = await api('GET', '/reviews/me');
+    expect(own.length && own.every((r) => 'grade' in r), 'my own grades');
+    expect(
+      own.every((r) => r.author === me._id),
+      'only my reviews'
+    );
+    look(
+      'PUT update',
+      await api('PUT', `/reviews/update/${own[0]._id}`, { title: own[0].title })
+    );
+    expect(!leaks.length, `no grades in ${leaks}`);
+
+    // And without an account
+    const visitor = await browser.newContext();
+    try {
+      const tab = await visitor.newPage();
+      await tab.goto(url + 'about', { waitUntil: 'load' });
+      const statuses = await tab.evaluate(async () => {
+        const mine = await fetch('/api/v2/reviews/me');
+        const unit = await fetch('/api/v2/units/fit1045?populateReviews=true');
+        return [mine.status, (await unit.text()).includes('"grade"')];
+      });
+      expect(statuses.join() === '401,false', `401,false, not ${statuses}`);
+    } finally {
+      await visitor.close();
+    }
+    return `${answered} answers of ${getRoutes.length} GET routes`;
   });
 
   await check('odd requests: review numbers and a null character', async () => {
