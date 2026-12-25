@@ -96,7 +96,7 @@ pub fn page(context: &Context, entries: Option<&[Entry]>) -> String {
             link(&Route::Changelog.path(), "Retry")
         )),
     }
-    document(context, &Route::Changelog, &Seo::plain(), &body)
+    document(context, &Route::Changelog, &Seo::at(&Route::Changelog), &body)
 }
 
 fn list(items: &[String]) -> String {

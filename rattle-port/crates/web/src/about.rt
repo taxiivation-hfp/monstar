@@ -88,5 +88,5 @@ pub fn page(context: &Context, contributors: &[Contributor]) -> String {
         "<h1>Honourable Mentions</h1><h2>Sai Kumar Murali Krishnan</h2><p>Contributed the {}, a vital tool for gathering information about all Monash University units for our database.</p><h2>Muskan Verma</h2><p>Initial project contributor who designed our initial draft UI/UX.</p>",
         outside_link("https://github.com/saikumarmk/monash-handbook-scraper", "monash-handbook-scraper")
     ));
-    document(context, &Route::About, &Seo::plain(), &body)
+    document(context, &Route::About, &Seo::at(&Route::About), &body)
 }

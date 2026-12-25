@@ -44,7 +44,8 @@ pub fn page(context: &Context, input: &MapPage) -> String {
     }
     let map = pathways::assemble(&pathways_unit(unit), parents.as_slice());
     let body = format!("{}{}", sidebar(unit, &map), graph(&map));
-    document(context, &Route::Map(unit.unit_code.clone()), &Seo::plain(), &body)
+    let route = Route::Map(unit.unit_code.clone());
+    document(context, &route, &Seo::at(&route), &body)
 }
 
 fn text(bytes: &[u8]) -> String {

@@ -4,6 +4,7 @@
 
 use crate::html::escape;
 use crate::options::BASE_URL;
+use crate::route::Route;
 use json::Value;
 
 pub struct Seo {
@@ -53,6 +54,11 @@ impl Seo {
     /// For the pages that set no tags of their own.
     pub fn plain() -> Seo {
         Seo::new("MonSTAR | Browse and Review Monash University Units", &[])
+    }
+
+    /// For a page that has only its canonical link of its own (`useCanonical`).
+    pub fn at(route: &Route) -> Seo {
+        Seo { canonical: Some(format!("{}{}", BASE_URL, route.path())), ..Seo::plain() }
     }
 
     /// The inside of `<head>`.

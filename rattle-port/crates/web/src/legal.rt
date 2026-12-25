@@ -44,5 +44,5 @@ fn page(context: &Context, route: &Route, title: &str, headings: &[&str], contac
         body.push_str(&format!("<h2>{}</h2>", escape(heading)));
     }
     body.push_str(&format!("<h2>Contact Us</h2><p>{} {}{}</p>", contact, MAIL, end));
-    document(context, route, &Seo::plain(), &body)
+    document(context, route, &Seo::at(route), &body)
 }
