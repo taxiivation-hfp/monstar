@@ -236,7 +236,7 @@ same-sym [] [] = refl
 same-sym [] (y ∷ ys) = refl
 same-sym (x ∷ xs) [] = refl
 same-sym (x ∷ xs) (y ∷ ys) =
-    let heads : eqb x y ≡ eqb y x = grind only () in rw (heads, same-sym xs ys) refl
+    let heads : eqb x y ≡ eqb y x = grind in rw (heads, same-sym xs ys) refl
 
 gather-has : (self k : List ℕ) (codes into : List (List ℕ)) → same k self ≡ false
     → has k (gather self codes into) ≡ (has k codes || has k into)

@@ -39,8 +39,14 @@ toggle-exclusive reaction l d m n h =
 
 -- Two clicks on one button restore everything, if the other button wasn't set.
 pub like-twice : (l : Bool) (m n : ℕ) → count l ≤ m → like (like (l, false, m, n)) ≡ (l, false, m, n)
-like-twice true m n h = ap (λ k. state true false k n) omega
-like-twice false m n h = ap (λ k. state false false k n) omega
+like-twice true m n h =
+    let likes : m - 1 + 1 ≡ m = omega in
+    let dislikes : n - 0 ≡ n = omega in
+    ap (λ k. state true false k (n - 0)) likes ∙ ap (state true false m) dislikes
+like-twice false m n h =
+    let likes : m + 1 - 1 ≡ m = omega in
+    let dislikes : n - 0 ≡ n = omega in
+    ap (λ k. state false false k (n - 0)) likes ∙ ap (state false false m) dislikes
 
 pub dislike-twice :
     (d : Bool) (m n : ℕ) → count d ≤ n → dislike (dislike (false, d, m, n)) ≡ (false, d, m, n)
@@ -122,11 +128,13 @@ pub each-allowed :
     (key : List ℕ) (names : List (List ℕ)) → only_allowed names ≡ true → contains key names ≡ true
     → is_allowed key ≡ true
 each-allowed key [] h found = grind
-each-allowed key (name ∷ names) h found = go (same key name) refl
+each-allowed key (name ∷ names) h found = go (same key name) refl (each-allowed key names)
   where
-    go : (b : Bool) → same key name ≡ b → is_allowed key ≡ true
-    go true e = rw (same-eq key name e) (grind_qf only (h))
-    go false e = each-allowed key names (grind_qf only (h)) (grind_qf only (e, found))
+    go : (b : Bool) → same key name ≡ b
+        → (only_allowed names ≡ true → contains key names ≡ true → is_allowed key ≡ true)
+        → is_allowed key ≡ true
+    go true e later = rw (same-eq key name e) (grind_qf only (h))
+    go false e later = later (grind_qf only (h)) (grind_qf only (e, found))
 
 -- So an update can't touch the counts, the author or the unit.
 pub counts-refused : is_allowed (bytes "likes") || is_allowed (bytes "dislikes") ≡ false

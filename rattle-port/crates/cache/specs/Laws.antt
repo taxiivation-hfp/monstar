@@ -89,12 +89,24 @@ twelve_months true = refl
 twelve_months false = refl
 
 months_grow : (leap : Bool) (m k : ℕ) → days_of_months leap m ≤ days_of_months leap (k + m)
-months_grow leap m zero = omega
-months_grow leap m (suc k) = grind (months_grow leap m k)
+months_grow leap m zero =
+    let same : 0 + m ≡ m = omega in
+    omega (ap (days_of_months leap) same)
+months_grow leap m (suc k) =
+    let same : suc k + m ≡ suc (k + m) = omega in
+    let step : days_of_months leap (suc k + m) ≡ days_of_months leap (k + m) + month_length leap (suc (k + m)) =
+      ap (days_of_months leap) same in
+    omega (step, months_grow leap m k)
 
 years_grow : (y k : ℕ) → days_of_years y ≤ days_of_years (k + y)
-years_grow y zero = omega
-years_grow y (suc k) = grind (years_grow y k)
+years_grow y zero =
+    let same : 0 + y ≡ y = omega in
+    omega (ap days_of_years same)
+years_grow y (suc k) =
+    let same : suc k + y ≡ suc (k + y) = omega in
+    let step : days_of_years (suc k + y) ≡ days_of_years (k + y) + year_length (is_leap (1970 + (k + y))) =
+      ap days_of_years same in
+    omega (step, years_grow y k)
 
 months_upto : (leap : Bool) (m n : ℕ) → m ≤ n → days_of_months leap m ≤ days_of_months leap n
 months_upto leap m n h = grind (months_grow leap m (n - m), ap (days_of_months leap) (sub-add_cancel h))

@@ -43,7 +43,7 @@ digit_ends_letters : (next f : List ℕ → Bool) (text : List ℕ)
     → exactly 4 is_digit f text ≡ true
     → letters 46 next text ≡ false
 digit_ends_letters next f [] h = refl
-digit_ends_letters next f (x ∷ xs) h = grind (((and-eq-true_iff _ _).0 h).0)
+digit_ends_letters next f (x ∷ xs) h = grind (((and-eq-true_iff (is_digit x) (exactly 3 is_digit f xs)).0 h).0)
 
 letters_pass : (n : ℕ) (next f : List ℕ → Bool)
     → ((text : List ℕ) → f text ≡ true → letters 46 next text ≡ false)
@@ -86,7 +86,10 @@ until_pass (suc n) k is_in f no_at rest (x ∷ xs) h =
 
 until_at : (text : List ℕ) → same student_domain text ≡ true → until 64 text ≡ take 0 text
 until_at [] h = refl
-until_at (x ∷ xs) h = grind (((and-eq-true_iff _ _).0 h).0)
+until_at (x ∷ xs) h =
+    let rest : List ℕ =
+      115 ∷ 116 ∷ 117 ∷ 100 ∷ 101 ∷ 110 ∷ 116 ∷ 46 ∷ 109 ∷ 111 ∷ 110 ∷ 97 ∷ 115 ∷ 104 ∷ 46 ∷ 101 ∷ 100 ∷ 117 ∷ [] in
+    grind (((and-eq-true_iff (eqb 64 x) (same rest xs)).0 h).0)
 
 -- The two rules of the original agree on students: what is before the `@` in `googleAuthenticate`,
 -- and the first eight characters in the model's `save` hook.
@@ -108,30 +111,33 @@ student_username_length email h =
 
 blank_end : (text : List ℕ) → is_blank (trim_end text) ≡ is_blank text
 blank_end [] = refl
-blank_end (x ∷ xs) = go (is_blank (x ∷ xs)) refl
+blank_end (x ∷ xs) = go (is_blank (x ∷ xs)) refl (blank_end xs)
   where
-    go : (b : Bool) → is_blank (x ∷ xs) ≡ b → is_blank (cond b [] (x ∷ trim_end xs)) ≡ b
-    go true e = refl
-    go false e = ap (is_space x &&◌) (blank_end xs) ∙ e
+    go : (b : Bool) → is_blank (x ∷ xs) ≡ b → is_blank (trim_end xs) ≡ is_blank xs
+        → is_blank (cond b [] (x ∷ trim_end xs)) ≡ b
+    go true e later = refl
+    go false e later = ap (is_space x &&◌) later ∙ e
 
 trim_end_twice : (text : List ℕ) → trim_end (trim_end text) ≡ trim_end text
 trim_end_twice [] = refl
-trim_end_twice (x ∷ xs) = go (is_blank (x ∷ xs)) refl
+trim_end_twice (x ∷ xs) = go (is_blank (x ∷ xs)) refl (trim_end_twice xs)
   where
-    go : (b : Bool) → is_blank (x ∷ xs) ≡ b → trim_end (cond b [] (x ∷ trim_end xs)) ≡ cond b [] (x ∷ trim_end xs)
-    go true e = refl
-    go false e =
+    go : (b : Bool) → is_blank (x ∷ xs) ≡ b → trim_end (trim_end xs) ≡ trim_end xs
+        → trim_end (cond b [] (x ∷ trim_end xs)) ≡ cond b [] (x ∷ trim_end xs)
+    go true e later = refl
+    go false e later =
         ap (λ b. cond b [] (x ∷ trim_end (trim_end xs))) (ap (is_space x &&◌) (blank_end xs) ∙ e)
-          ∙ ap (x ∷◌) (trim_end_twice xs)
+          ∙ ap (x ∷◌) later
 
 starts_trimmed : (text : List ℕ) → trim_start (trim_end (trim_start text)) ≡ trim_end (trim_start text)
 starts_trimmed [] = refl
-starts_trimmed (x ∷ xs) = go (is_space x) refl
+starts_trimmed (x ∷ xs) = go (is_space x) refl (starts_trimmed xs)
   where
     go : (b : Bool) → is_space x ≡ b
+        → trim_start (trim_end (trim_start xs)) ≡ trim_end (trim_start xs)
         → trim_start (trim_end (cond b (trim_start xs) (x ∷ xs))) ≡ trim_end (cond b (trim_start xs) (x ∷ xs))
-    go true e = starts_trimmed xs
-    go false e =
+    go true e later = later
+    go false e later =
         let kept : trim_end (x ∷ xs) ≡ x ∷ trim_end xs =
           ap (λ b. cond (b && is_blank xs) [] (x ∷ trim_end xs)) e in
         ap trim_start kept ∙ ap (λ b. cond b (trim_start (trim_end xs)) (x ∷ trim_end xs)) e ∙ sym kept
