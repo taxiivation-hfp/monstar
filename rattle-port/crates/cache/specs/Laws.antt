@@ -154,6 +154,7 @@ pub later_year : (year month day year' month' day' : ℕ)
 later_year year month day year' month' day' h h' order =
     let f = date_facts year month day h in
     let ends = in_month (is_leap year) month day 12 f.1 f.4 f.2 in
-    let leap : is_leap (1970 + (year - 1970)) ≡ is_leap year = ap is_leap (omega (f.0)) in
+    let same : 1970 + (year - 1970) ≡ year = omega (f.0) in
+    let leap : is_leap (1970 + (year - 1970)) ≡ is_leap year = ap is_leap same in
     let next = years_upto (suc (year - 1970)) (year' - 1970) (omega (f.0, order)) in
     omega (ends, f.3, twelve_months (is_leap year), ap year_length leap, next)
