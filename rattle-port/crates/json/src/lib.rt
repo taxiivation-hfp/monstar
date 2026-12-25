@@ -87,59 +87,42 @@ impl Value {
 
 /// `JSON.stringify(value)`
 pub fn stringify(value: &Value) -> String {
-    let mut out = String::new();
+    let mut out = Vec::new();
     write_value(value, &mut out);
-    out
+    // Every part of it is UTF-8
+    String::from_utf8(out).unwrap()
 }
 
-fn write_value(value: &Value, out: &mut String) {
+fn write_value(value: &Value, out: &mut Vec<u8>) {
     match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(true) => out.push_str("true"),
-        Value::Bool(false) => out.push_str("false"),
-        Value::Number(number) => out.push_str(&number_text(*number)),
-        Value::String(text) => write_string(text, out),
+        Value::Null => out.extend_from_slice(b"null"),
+        Value::Bool(true) => out.extend_from_slice(b"true"),
+        Value::Bool(false) => out.extend_from_slice(b"false"),
+        Value::Number(number) => out.extend_from_slice(number_text(*number).as_bytes()),
+        Value::String(text) => quotes::write(text.as_bytes(), out),
         Value::Array(items) => {
-            out.push('[');
+            out.push(b'[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    out.push(b',');
                 }
                 write_value(item, out);
             }
-            out.push(']');
+            out.push(b']');
         }
         Value::Object(fields) => {
-            out.push('{');
+            out.push(b'{');
             for (i, (key, item)) in fields.iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    out.push(b',');
                 }
-                write_string(key, out);
-                out.push(':');
+                quotes::write(key.as_bytes(), out);
+                out.push(b':');
                 write_value(item, out);
             }
-            out.push('}');
+            out.push(b'}');
         }
     }
-}
-
-fn write_string(text: &str, out: &mut String) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            _ if (c as u32) < 32 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
 }
 
 /// JavaScript's text for a number. It has an exponent from 1e21 up and below 1e-6.
@@ -313,75 +296,15 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A string, from its first quote. `crates/quotes` has the contract.
     fn string(&mut self) -> Result<String, Error> {
-        self.at += 1;
-        let mut out = String::new();
-        loop {
-            // The bytes that stop this are ASCII, so the slice ends between characters
-            let start = self.at;
-            while self.at < self.bytes.len() && !matches!(self.bytes[self.at], b'"' | b'\\' | 0..=31) {
-                self.at += 1;
-            }
-            out.push_str(&self.text[start..self.at]);
-            if self.at == self.bytes.len() {
-                return self.fail("the string doesn't end");
-            }
-            if self.eat(b'"') {
-                return Ok(out);
-            }
-            if !self.eat(b'\\') {
-                return self.fail("control character in a string");
-            }
-            out.push(self.escape()?);
+        let read = quotes::read(&self.bytes[self.at + 1..]);
+        let Some(piece) = read else { return self.fail("bad string") };
+        self.at += 1 + piece.size;
+        match String::from_utf8(piece.bytes) {
+            Ok(text) => Ok(text),
+            Err(_) => self.fail("bad string"),
         }
-    }
-
-    fn escape(&mut self) -> Result<char, Error> {
-        let c = match self.peek() {
-            b'"' => '"',
-            b'\\' => '\\',
-            b'/' => '/',
-            b'b' => '\u{8}',
-            b'f' => '\u{c}',
-            b'n' => '\n',
-            b'r' => '\r',
-            b't' => '\t',
-            b'u' => {
-                self.at += 1;
-                return self.unicode();
-            }
-            _ => return self.fail("bad escape"),
-        };
-        self.at += 1;
-        Ok(c)
-    }
-
-    fn unicode(&mut self) -> Result<char, Error> {
-        let first = self.hex()?;
-        if (0xd800..0xdc00).contains(&first) && self.bytes[self.at..].starts_with(b"\\u") {
-            let back = self.at;
-            self.at += 2;
-            let second = self.hex()?;
-            if (0xdc00..0xe000).contains(&second) {
-                let code = 0x10000 + (first - 0xd800) * 0x400 + (second - 0xdc00);
-                return Ok(char::from_u32(code).unwrap_or('\u{fffd}'));
-            }
-            self.at = back;
-        }
-        Ok(char::from_u32(first).unwrap_or('\u{fffd}'))
-    }
-
-    fn hex(&mut self) -> Result<u32, Error> {
-        let mut code = 0;
-        for _ in 0..4 {
-            let digit = match (self.peek() as char).to_digit(16) {
-                Some(digit) => digit,
-                None => return self.fail("expected four hex digits"),
-            };
-            code = code * 16 + digit;
-            self.at += 1;
-        }
-        Ok(code)
     }
 }
 
