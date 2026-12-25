@@ -44,10 +44,9 @@ describe('UserProfileComponent review loading', () => {
         { provide: ReviewService, useValue: { getReviewsByUser } },
       ],
     });
-    TestBed.createComponent(
-      UserProfileComponent
-    ).componentInstance.state$.subscribe((s) => (state = s));
-    TestBed.flushEffects(); // sends sessionChecked
+    const fixture = TestBed.createComponent(UserProfileComponent);
+    fixture.componentInstance.state$.subscribe((s) => (state = s));
+    fixture.detectChanges(); // sends sessionChecked
   });
 
   it('keeps the loaded reviews when the user likes one', () => {
