@@ -1,4 +1,4 @@
-//go:build lab
+//go:build lab && go1.25
 
 package scrape
 
