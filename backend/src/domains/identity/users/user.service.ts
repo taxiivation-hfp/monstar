@@ -1,6 +1,7 @@
 import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
 
+import TagManager from '@domains/academics/units/tag.service';
 import { clearUnitLists } from '@infrastructure/cache/unitLists';
 import { destroyByUrl } from '@infrastructure/storage/cloudinary';
 import {
@@ -180,6 +181,9 @@ class UserService {
     // Deletion goes through findOneAndDelete so the user model's cascade hook
     // fires (removes reviews, notifications, avatar and reaction counts).
     await UserRepository.deleteById(targetUser._id);
+
+    // The account's reviews went with it, so another unit may lead now
+    await TagManager.updateMostReviewsTag(1);
     await clearUnitLists();
   };
 
