@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
 import { GetUnitService } from '@features/units/get-unit.service';
+import { IUnit } from '@features/units/unit.schema';
 import { of, throwError } from 'rxjs';
 import { GradesComponent } from './grades.component';
 
@@ -46,8 +47,8 @@ describe('GradesComponent', () => {
             level: Number(search[3]),
             creditPoints: 6,
           },
-        ],
-      } as never)
+        ] as IUnit[],
+      })
     );
     TestBed.configureTestingModule({
       imports: [GradesComponent],
