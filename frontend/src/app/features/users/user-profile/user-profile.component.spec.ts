@@ -55,8 +55,8 @@ describe('UserProfileComponent logout', () => {
 
   afterEach(() => httpMock.verify());
 
-  it('refreshes and logs out when the access cookie has expired', () => {
-    component.logout();
+  it('refreshes and logs out when the access cookie has expired', async () => {
+    await component.logout();
     httpMock.expectOne(`${users}/logout`).flush(null, unauthorized);
     httpMock.expectOne(`${users}/refresh`).flush({});
     httpMock.expectOne(`${users}/logout`).flush({ message: 'Logged out' });
@@ -66,8 +66,8 @@ describe('UserProfileComponent logout', () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it('asks the server to log out every device', () => {
-    component.logout(true);
+  it('asks the server to log out every device', async () => {
+    await component.logout(true);
     const req = httpMock.expectOne(`${users}/logout`);
     expect(req.request.body).toEqual({ everywhere: true });
     req.flush({ message: 'Logged out' });
@@ -75,8 +75,8 @@ describe('UserProfileComponent logout', () => {
     expect(userService.currentUserValue).toBeNull();
   });
 
-  it('leaves the page signed out when the whole session has expired', () => {
-    component.logout();
+  it('leaves the page signed out when the whole session has expired', async () => {
+    await component.logout();
     httpMock.expectOne(`${users}/logout`).flush(null, unauthorized);
     httpMock
       .expectOne(`${users}/refresh`)
@@ -86,8 +86,8 @@ describe('UserProfileComponent logout', () => {
     expect(navigate).toHaveBeenCalledOnceWith(['/']);
   });
 
-  it('says so and stays signed in when logout fails', () => {
-    component.logout();
+  it('says so and stays signed in when logout fails', async () => {
+    await component.logout();
     httpMock
       .expectOne(`${users}/logout`)
       .flush(null, { status: 500, statusText: 'Server Error' });
