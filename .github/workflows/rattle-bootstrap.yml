@@ -25,10 +25,11 @@ env:
   RUSTUP_HOME: /home/runner/rust/rustup
   CARGO_HOME: /home/runner/rust/cargo
   ORIGINAL: 86cfb2b348e965ff5e96db2b721eac292416d594 # the commit of wiredmonash/monstar that the port is compared with
-  RESUME: "51805213449" # the run whose state-bootstrap has the compiler
-  BAZEL_FROM: "51805213449" # the run whose bazel-cache has what Bazel built and proved
-  ONLY: "" # `proofs` only tries the proofs of TRY, and `servers` also compares the servers. Empty does everything.
-  TRY: quotes json # the crates of such a run
+  RESUME: "51827418169" # the run whose state-bootstrap has the compiler
+  BAZEL_FROM: "51827418169" # the run whose bazel-cache has what Bazel built and proved
+  ONLY: servers # `proofs` only tries the proofs of TRY, and `servers` also compares the servers. Empty does everything.
+  TRY: services # the crates of such a run
+  RUN: services # the crates whose tests such a run runs
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
@@ -159,7 +160,9 @@ jobs:
           BAZEL_CACHE: /home/runner/bazel
         run: |
           cp $RATTLE/rattle/build/stage2/rattle $RATTLE/rattle/build/rattle
-          rattle-port/tools/check-code.sh dev $TRY
+          rattle-port/tools/check-code.sh dev $TRY && tried=0 || tried=1
+          [ -z "$RUN" ] || rattle-port/tools/check-code.sh run $RUN || tried=1
+          exit $tried
       - name: Server, without its proofs
         id: trial
         if: env.ONLY == 'servers'
