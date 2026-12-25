@@ -16,6 +16,7 @@ import {
   switchMap,
   tap,
 } from 'rxjs';
+import { markReviewed } from '@features/reviews/reviewed-at';
 
 interface UserResponse {
   message: string;
@@ -278,7 +279,11 @@ export class UserService {
       .delete<{
         message: string;
       }>(`${this.url}/delete/${userId}`, { withCredentials: true })
-      .pipe(tap(() => this.changeSession(null)));
+      .pipe(
+        // The account's reviews go with it
+        finalize(markReviewed),
+        tap(() => this.changeSession(null))
+      );
   }
 
   logout(everywhere = false): Observable<{ message: string }> {
