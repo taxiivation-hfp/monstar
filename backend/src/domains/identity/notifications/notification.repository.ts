@@ -1,3 +1,4 @@
+import type { IUser } from '@domains/identity/users';
 import type { Id } from '@shared/types';
 
 import Notification from './notification.model';
@@ -7,13 +8,35 @@ class NotificationRepository {
   /* -------------------------------- Retrieval ------------------------------- */
 
   /**
-   * Find a notification by user and review
+   * Find the notification about one person's like of a review.
+   *
+   * Older notifications don't store who liked, only the name and picture they
+   * had then. Those match when both are still the same. Without a picture they
+   * never match, because a name alone can belong to someone else.
    */
-  static async findByUserAndReview(userId: Id, reviewId: Id) {
+  static async findByLikerAndReview(liker: IUser, reviewId: Id) {
     return await Notification.findOne({
-      user: userId,
       review: reviewId,
-    });
+      $or: [
+        { liker: liker._id },
+        ...(liker.profileImg
+          ? [
+              {
+                liker: null,
+                'data.user.username': liker.username,
+                'data.user.profileImg': liker.profileImg,
+              },
+            ]
+          : []),
+      ],
+    }).sort({ liker: -1 }); // a stored liker beats a missing one
+  }
+
+  /**
+   * Find all notifications about a review
+   */
+  static async findByReview(reviewId: Id) {
+    return await Notification.find({ review: reviewId });
   }
 
   /**
@@ -47,6 +70,23 @@ class NotificationRepository {
    */
   static async deleteById(notificationId: Id) {
     return await Notification.findByIdAndDelete(notificationId);
+  }
+
+  /**
+   * Delete several notifications by ID
+   */
+  static async deleteByIds(notificationIds: Id[]) {
+    return await Notification.deleteMany({ _id: { $in: notificationIds } });
+  }
+
+  /**
+   * Delete those of the given notifications that belong to the user
+   */
+  static async deleteManyByUser(notificationIds: Id[], userId: Id) {
+    return await Notification.deleteMany({
+      _id: { $in: notificationIds },
+      user: userId,
+    });
   }
 }
 

@@ -30,18 +30,14 @@
 }
 
 .jobs-attribution {
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(255, 255, 255, 0.5);
   font-size: 0.75rem;
   display: block;
   margin-top: 0.15rem;
 
   a {
     color: $primary-color;
-    text-decoration: none;
-
-    &:hover {
-      text-decoration: underline;
-    }
+    text-decoration: underline;
   }
 }
 
@@ -49,25 +45,6 @@
   display: flex;
   gap: 0.5rem;
   flex-wrap: wrap;
-}
-
-:host ::ng-deep .filter-dropdown {
-  background-color: $bg-dark-color;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
-
-  .p-dropdown-label {
-    color: white;
-    font-size: 0.85rem;
-  }
-
-  .p-dropdown-trigger {
-    color: rgba(255, 255, 255, 0.5);
-  }
-
-  &:hover {
-    border-color: $primary-color;
-  }
 }
 
 /* -------------------------------- Content -------------------------------- */
@@ -194,18 +171,15 @@
 }
 
 .job-card-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
   color: white;
   font-weight: 600;
   font-size: 0.95rem;
   line-height: 1.3;
   flex: 1;
-}
-
-.job-card-org {
-  color: rgba(255, 255, 255, 0.55);
-  font-size: 0.8rem;
-  margin-top: 0.25rem;
-  display: block;
 }
 
 .job-card-chips {
@@ -284,6 +258,7 @@
   font-size: 1.5rem;
   font-weight: 700;
   margin: 0 0 0.25rem;
+  outline: none; // Only code focuses it, when its job is picked
 }
 
 .detail-org {
@@ -372,7 +347,7 @@
   align-items: center;
   justify-content: center;
   padding: 3rem;
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(255, 255, 255, 0.5);
 
   i {
     font-size: 2.5rem;
@@ -398,14 +373,11 @@
   .left-panel {
     flex: 0 0 35%;
     border-right: 4px solid $fg-dark-color;
-    border-top: none;
-    overflow: hidden;
   }
 
   .right-panel.desktop-only {
     display: block;
     flex: 1;
-    border-top: none;
     overflow: hidden;
   }
 
@@ -414,9 +386,6 @@
   }
 
   :host ::ng-deep .job-list-scroll {
-    width: 100%;
-    height: 100%;
-
     .p-scrollpanel-wrapper .p-scrollpanel-content {
       padding-right: 1.2rem !important;
     }
@@ -427,9 +396,6 @@
   }
 
   :host ::ng-deep .job-detail-scroll {
-    width: 100%;
-    height: 100%;
-
     .p-scrollpanel-bar-y {
       margin-top: 0.5rem;
     }

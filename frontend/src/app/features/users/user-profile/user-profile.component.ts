@@ -1,12 +1,19 @@
 import { AsyncPipe } from '@angular/common';
-import { Component, DestroyRef, inject } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  inject,
+  viewChild,
+} from '@angular/core';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
+import { GradesSummaryComponent } from '@features/grades/grades-summary/grades-summary.component';
 import { ReviewCardComponent } from '@features/reviews/review-card/review-card.component';
 import { ReviewService } from '@features/reviews/review.service';
+import { StudentSaves } from '@features/saves/student-saves.service';
 import { UserService } from '../user.service';
 import { DEFAULT_PROFILE_IMG } from '@shared/constants';
-import { IUpdateReview } from '@features/reviews/review.schema';
 import { MessageService } from 'primeng/api';
 import { SkeletonModule } from 'primeng/skeleton';
 import { ToastModule } from 'primeng/toast';
@@ -14,9 +21,12 @@ import {
   BehaviorSubject,
   catchError,
   combineLatest,
+  distinctUntilChanged,
+  filter,
   map,
   Observable,
   of,
+  finalize,
   shareReplay,
   switchMap,
   tap,
@@ -29,6 +39,7 @@ import { State } from './user-profile.state';
   standalone: true,
   imports: [
     AsyncPipe,
+    GradesSummaryComponent,
     ProfilePanelComponent,
     ReviewCardComponent,
     SkeletonModule,
@@ -39,6 +50,8 @@ import { State } from './user-profile.state';
   styleUrl: './user-profile.component.scss',
 })
 export class UserProfileComponent {
+  private contributions = viewChild<ElementRef<HTMLElement>>('contributions');
+
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private destroyRef = inject(DestroyRef);
@@ -46,13 +59,23 @@ export class UserProfileComponent {
   private userService = inject(UserService);
   private reviewService = inject(ReviewService);
   private messageService = inject(MessageService);
+  private saves = inject(StudentSaves);
+  /** The student knows that signing out loses what could not be saved. */
+  private losesUnsaved = false;
+  private leaving = false;
 
   private refreshReviews$ = new BehaviorSubject<void>(undefined);
 
   state$: Observable<State> = combineLatest([
     this.route.paramMap,
-    this.userService.currentUser$,
+    this.userService.currentUser$.pipe(
+      // A like changes the user too, but nothing this page loads
+      distinctUntilChanged(
+        (a, b) => a?._id === b?._id && a?.username === b?.username
+      )
+    ),
     this.refreshReviews$,
+    toObservable(this.userService.sessionChecked).pipe(filter(Boolean)),
   ]).pipe(
     map(([params, currUser, _]) => [params, currUser] as const),
     switchMap(([params, currUser]) => {
@@ -104,30 +127,6 @@ export class UserProfileComponent {
     shareReplay(1)
   );
 
-  onEditReview(review: IUpdateReview) {
-    this.reviewService
-      .editReview(review)
-      .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        tap(() => {
-          this.messageService.add({
-            severity: 'success',
-            summary: 'Review updated!',
-            detail: 'Your changes have been saved',
-          });
-          this.refreshReviews$.next();
-        })
-      )
-      .subscribe({
-        error: () =>
-          this.messageService.add({
-            severity: 'error',
-            summary: 'Review not saved',
-            detail: 'Something went wrong. Please try again',
-          }),
-      });
-  }
-
   onDeleteReview(reviewId: string) {
     this.reviewService
       .deleteById(reviewId)
@@ -139,6 +138,8 @@ export class UserProfileComponent {
             summary: 'Deleted',
             detail: 'Review removed successfully',
           });
+          // The focused button goes away with its review
+          this.contributions()?.nativeElement.focus({ preventScroll: true });
           this.userService.removeReview(reviewId);
           this.refreshReviews$.next();
         })
@@ -162,18 +163,56 @@ export class UserProfileComponent {
     this.router.navigate(['/user', newUsername]);
   }
 
-  logout() {
-    this.userService.logout().subscribe(() => {
+  async logout(everywhere = false) {
+    if (this.leaving) return;
+    this.leaving = true;
+    const userId = this.userService.getId();
+    // Signing out takes everything of the account off this browser, so what
+    // the account has not saved yet would be lost
+    if (!(await this.saves.flush()) && !this.losesUnsaved) {
+      this.losesUnsaved = true;
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Not logged out',
+        detail:
+          'Your last changes to your marks or plans are not saved. Log out again to lose them.',
+        sticky: true,
+      });
+      // The second press of a double click is no answer to this
+      setTimeout(() => (this.leaving = false), 1000);
+      return;
+    }
+    const forget = () => {
+      if (userId) this.saves.forget(userId);
       this.router.navigate(['/']);
-    });
+    };
+    this.userService
+      .logout(everywhere)
+      .pipe(finalize(() => (this.leaving = false)))
+      .subscribe({
+        next: forget,
+        error: () => {
+          // The session had already ended, so the interceptor cleared it
+          if (!this.userService.currentUserValue) {
+            forget();
+            return;
+          }
+          this.messageService.add({
+            severity: 'error',
+            summary: 'Not logged out',
+            detail: 'Something went wrong. Please try again',
+          });
+        },
+      });
   }
 
-  deleteAccount() {
-    const userId = this.userService.getId();
+  /** Takes the account on the page: another tab may have signed in since. */
+  deleteAccount(userId = this.userService.getId()) {
     if (!userId) return;
 
     this.userService.deleteAccount(userId).subscribe({
       next: () => {
+        this.saves.forget(userId);
         this.router.navigate(['/']);
       },
       error: () => {

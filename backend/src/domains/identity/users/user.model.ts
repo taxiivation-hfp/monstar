@@ -26,6 +26,25 @@ const userSchema = new Schema({
   resetPasswordEmailsSent: { type: Number, default: 0 },
   lastResetPasswordEmail: { type: Date, required: false },
 
+  // Signed-in devices, each with its own refresh token (hashes only)
+  sessions: {
+    type: [
+      {
+        _id: false,
+        // Part of every token of the session, so an old copy is recognised
+        sessionId: { type: String, required: true },
+        tokenHash: { type: String, required: true },
+        expires: { type: Date, required: true },
+        // The token this one replaced, and when
+        previousHash: { type: String },
+        rotatedAt: { type: Date },
+      },
+    ],
+    default: undefined,
+    select: false,
+  },
+
+  // Older sign-ins, one per account. The next refresh moves them to `sessions`
   refreshToken: { type: String, required: false, select: false },
   refreshTokenExpires: { type: Date, required: false, select: false },
 
@@ -35,7 +54,17 @@ const userSchema = new Schema({
   notifications: [
     { type: mongoose.Schema.Types.ObjectId, ref: 'Notification', default: [] },
   ],
+
+  // The student's marks and course plans, for their eyes only. Read and written
+  // by StudentSaveRepository alone, as { version, data, savedAt }
+  savedGrades: { type: Schema.Types.Mixed, select: false },
+  savedPlans: { type: Schema.Types.Mixed, select: false },
 });
+
+// Accounts without a username are left out. Production holds real data, so its
+// index is built by hand, not at startup.
+userSchema.index({ username: 1 }, { unique: true, sparse: true });
+userSchema.set('autoIndex', false);
 
 // Middleware to set default username as authcate from email
 userSchema.pre('save', function (next) {

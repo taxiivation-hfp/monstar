@@ -3,7 +3,8 @@ import mongoose from 'mongoose';
 import { Review } from '@domains/academics/reviews';
 import { Unit } from '@domains/academics/units';
 import { Notification } from '@domains/identity/notifications';
-import { User, UserService } from '@domains/identity/users';
+import { TokenProvider, User, UserService } from '@domains/identity/users';
+import UserRepository from '@domains/identity/users/user.repository';
 import {
   Error403Forbidden,
   Error404NotFound,
@@ -25,6 +26,88 @@ vi.mock('google-auth-library', () => {
 });
 
 describe(UserService.name, () => {
+  describe('with the unique username index', () => {
+    beforeEach(async () => {
+      await User.createIndexes();
+      // The Google token is the email here
+      mockVerifyIdToken.mockImplementation(async ({ idToken: email }) => ({
+        getPayload: () => ({ email, sub: `google-${email}` }),
+      }));
+    });
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      await User.collection.dropIndexes();
+    });
+
+    it('should give two staff members who sign up at once different usernames', async () => {
+      // Neither sign-up sees the other's username
+      vi.spyOn(UserRepository, 'isUsernameTaken')
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(false);
+
+      const results = await Promise.all([
+        UserService.googleAuthenticate('john.doe@monash.edu'),
+        UserService.googleAuthenticate('john.smith@monash.edu'),
+      ]);
+
+      expect(results.map(({ user }) => user.username).sort()).toEqual([
+        'john',
+        'john2',
+      ]);
+    });
+
+    it('should create one account when the first sign-in is sent twice', async () => {
+      const email = 'jdoe1234@student.monash.edu';
+      vi.spyOn(UserRepository, 'findByEmailOrGoogleId')
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
+      vi.spyOn(UserRepository, 'isUsernameTaken')
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(false);
+
+      const [first, second] = await Promise.all([
+        UserService.googleAuthenticate(email),
+        UserService.googleAuthenticate(email),
+      ]);
+
+      expect(first.user.id).toBe(second.user.id);
+      expect(await User.countDocuments({ email })).toBe(1);
+    });
+
+    it('should find the account that an overlapping sign-in just created', async () => {
+      const email = 'jdoe1234@student.monash.edu';
+      const first = await UserService.googleAuthenticate(email);
+      // The second sign-in looked for the account before the first saved it
+      vi.spyOn(UserRepository, 'findByEmailOrGoogleId').mockResolvedValueOnce(
+        null
+      );
+
+      const second = await UserService.googleAuthenticate(email);
+
+      expect(second.user.id).toBe(first.user.id);
+      expect(await User.countDocuments({ email })).toBe(1);
+    });
+
+    it('should refuse the second of two users who take a username at once', async () => {
+      const users = await User.create([
+        { email: 'a@student.monash.edu', username: 'first' },
+        { email: 'b@student.monash.edu', username: 'second' },
+      ]);
+      // Neither rename sees the other's username
+      vi.spyOn(UserRepository, 'findByUsername').mockResolvedValue(null);
+
+      const results = await Promise.allSettled(
+        users.map(({ id }) => UserService.updateUser(id, id, 'taken'))
+      );
+
+      const refused = results.filter((r) => r.status === 'rejected');
+      expect(refused.map((r) => r.reason)).toEqual([
+        expect.any(Error409Conflict),
+      ]);
+      expect(await User.countDocuments({ username: 'taken' })).toBe(1);
+    });
+  });
+
   afterEach(() => vi.clearAllMocks());
 
   // Authentication
@@ -88,6 +171,29 @@ describe(UserService.name, () => {
       expect(dbUser.isGoogleUser).toBe(true);
     });
 
+    it('should number the username when the default is taken', async () => {
+      const signIn = async (email: string) => {
+        setupGoogleMock(email, 'Test User', `google-${email}`);
+        const { user } =
+          await UserService.googleAuthenticate(fakeIdTokenString);
+        return user.username;
+      };
+
+      // Staff usernames start as the first name
+      expect(await signIn('john.doe@monash.edu')).toBe('john');
+      expect(await signIn('john.smith@monash.edu')).toBe('john2');
+      expect(await signIn('john.jones@monash.edu')).toBe('john3');
+      // Signing in again keeps the username
+      expect(await signIn('john.smith@monash.edu')).toBe('john2');
+
+      // A renamed account can hold a student's authcate
+      await User.create({
+        email: 'renamed@student.monash.edu',
+        username: 'jdoe1234',
+      });
+      expect(await signIn('jdoe1234@student.monash.edu')).toBe('jdoe12342');
+    });
+
     it('should throw Error403Forbidden for non-Monash emails', async () => {
       // arrange
       setupGoogleMock('nonmonashuser@gmail.com');
@@ -98,7 +204,7 @@ describe(UserService.name, () => {
       ).rejects.toThrow(Error403Forbidden);
     });
 
-    it('should login an existing Google user and update refresh token', async () => {
+    it('should login an existing Google user and keep their other sessions', async () => {
       // arrange
       const email = 'jdoe6969@student.monash.edu';
       const googleID = 'google-123';
@@ -108,19 +214,26 @@ describe(UserService.name, () => {
         googleID,
         isGoogleUser: true,
         verified: true,
-        refreshToken: 'old-token',
+        refreshToken: 'from-before-sessions',
+        sessions: [
+          { sessionId: 'l', tokenHash: 'laptop', expires: new Date() },
+        ],
       });
       setupGoogleMock(email, 'Existing User', googleID);
 
       // act
       const result = await UserService.googleAuthenticate(fakeIdTokenString);
       const updatedUser = (await User.findById(existingUser._id).select(
-        '+refreshToken'
+        '+sessions +refreshToken'
       ))!;
 
       // assert
       expect(result.user._id.toString()).toEqual(existingUser._id.toString());
-      expect(updatedUser.refreshToken).not.toBe('old-token');
+      expect(updatedUser.refreshToken).toBeUndefined();
+      expect(updatedUser.sessions!.map((s) => s.tokenHash)).toEqual([
+        'laptop',
+        TokenProvider.hashRefreshToken(result.refreshToken.split('.')[2]),
+      ]);
     });
 
     it('should match an existing Google user by Google ID when the email differs', async () => {

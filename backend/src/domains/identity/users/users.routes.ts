@@ -4,6 +4,7 @@ import multer from 'multer';
 import UserController from './user.controller';
 import userMiddleware from './user.middleware';
 import adminMiddleware from './admin.middleware';
+import StudentSaveController from './student-save.controller';
 import { storage } from '@infrastructure/storage/cloudinary';
 
 const upload = multer({ storage });
@@ -50,7 +51,7 @@ router.post(
   '/logout',
   userMiddleware,
   // #swagger.tags = ['User']
-  // #swagger.summary = 'Clear the token cookies and invalidate refresh token in database'
+  // #swagger.summary = 'Log out this device, or every device with everywhere: true in the body'
   UserController.logout
 );
 
@@ -77,6 +78,22 @@ router.delete(
   // #swagger.tags = ['User']
   // #swagger.summary = 'Delete a user account (only admins or the user themselves)'
   UserController.deleteUser
+);
+
+router.get(
+  '/:userId/saves/:kind',
+  userMiddleware,
+  // #swagger.tags = ['User']
+  // #swagger.summary = 'Get the marks or course plans the signed-in student saved'
+  StudentSaveController.get
+);
+
+router.put(
+  '/:userId/saves/:kind',
+  userMiddleware,
+  // #swagger.tags = ['User']
+  // #swagger.summary = 'Replace the marks or course plans the signed-in student saved'
+  StudentSaveController.put
 );
 
 router.get(

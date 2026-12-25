@@ -144,6 +144,7 @@ async function seed() {
   console.log(`[Seed] Inserted ${added} units`);
 
   /* Users — fictional, pre-verified Google accounts. */
+  await User.createIndexes();
   const users = await User.insertMany(
     AUTHCATES.map((authcate, i) => ({
       email: `${authcate}@student.monash.edu`,
@@ -157,6 +158,7 @@ async function seed() {
   console.log(`[Seed] Inserted ${users.length} users`);
 
   /* Reviews — a spread of ratings across well-known units. */
+  await Review.createIndexes();
   const reviewedUnits = await Unit.find({
     unitCode: { $in: REVIEWED_UNIT_CODES.map((c) => c.toLowerCase()) },
   });

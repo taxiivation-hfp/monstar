@@ -1,18 +1,46 @@
 import type { FilterQuery, Types, UpdateQuery } from 'mongoose';
 
-import { UnitRepository } from '@domains/academics/units';
+import { TagManager, UnitRepository } from '@domains/academics/units';
 import { NotificationService } from '@domains/identity/notifications';
 import { UserRepository } from '@domains/identity/users';
+import { announceUnitPage } from '@infrastructure/search/indexNow';
 import type { Id } from '@shared/types';
 import {
+  Error400BadRequest,
   Error404NotFound,
   Error409Conflict,
   Error401NotAuthorized,
   Error422Unprocessable,
 } from '@shared/errors/errors';
 
+import { checkNumbers } from './review.numbers';
 import ReviewRepository from './review.repository';
 import type { IReview } from './review.types';
+
+// Longest text a review may hold, in characters as a browser's maxlength counts
+// them. The write-review form has the same title and description limits.
+const MAX_LENGTHS = { title: 100, description: 5000, semester: 100 };
+
+/**
+ * Reject text over its limit. The schema has no maxlength on purpose: it would
+ * also refuse any later save() of a longer review from before the limits.
+ */
+const checkLengths = (
+  data: Record<string, unknown>,
+  stored?: Pick<IReview, keyof typeof MAX_LENGTHS>
+) => {
+  for (const [field, max] of Object.entries(MAX_LENGTHS)) {
+    const value = data[field];
+    // The edit form sends every field, so an old review keeps its longer text
+    if (value == null || value === stored?.[field as keyof typeof MAX_LENGTHS])
+      continue;
+    // Mongoose would turn some objects into text, so only a string can pass
+    if (typeof value !== 'string' || value.length > max)
+      throw new Error400BadRequest(
+        `The review ${field} must be at most ${max} characters of text`
+      );
+  }
+};
 
 // Nothing awaits background notification work, so a failure must be handled here
 const logFailure = async (task: Promise<unknown>) => {
@@ -66,6 +94,8 @@ class ReviewService {
     unitCode: string,
     reviewData: Partial<IReview> & Pick<IReview, 'author'>
   ) => {
+    checkLengths({ ...reviewData });
+
     const unit = await UnitRepository.findOneByUnitcode(unitCode);
     if (!unit)
       throw new Error404NotFound(`Unit with code ${unitCode} not found in DB`);
@@ -73,6 +103,8 @@ class ReviewService {
     // An access token outlives a deleted account by up to 15 minutes
     const author = await UserRepository.findById(reviewData.author);
     if (!author) throw new Error404NotFound('User not found');
+
+    checkNumbers({ ...reviewData });
 
     const existingReview = await ReviewRepository.findByAuthorAndUnit(
       reviewData.author,
@@ -85,11 +117,18 @@ class ReviewService {
     const review = await ReviewRepository.create({
       ...reviewData,
       unit: unit._id,
+    }).catch((error) => {
+      // An overlapping request saved its review after the check above
+      if (error.code === 11000)
+        throw new Error409Conflict('You have already reviewed this unit');
+      throw error;
     });
 
     await ReviewRepository.addReviewToUnit(unit._id, review._id);
     await ReviewRepository.addReviewToUser(reviewData.author, review._id);
     await this._recalculateUnitAverages(unit._id);
+    await TagManager.updateMostReviewsTag(1);
+    announceUnitPage(unit.unitCode);
 
     return review;
   };
@@ -135,14 +174,18 @@ class ReviewService {
       throw new Error401NotAuthorized('Unauthorized to update review');
     }
 
+    checkLengths({ ...updateData }, review);
+
     // Update the review
+    checkNumbers({ ...updateData }, review);
     const updatedReview = await ReviewRepository.updateById(
       reviewId,
       updateData
     );
 
     // Recalculate unit averages
-    await this._recalculateUnitAverages(review.unit);
+    const unit = await this._recalculateUnitAverages(review.unit);
+    if (unit) announceUnitPage(unit.unitCode);
 
     return updatedReview;
   };
@@ -172,7 +215,11 @@ class ReviewService {
     await ReviewRepository.deleteById(reviewId);
     await ReviewRepository.removeReviewFromUser(review.author, reviewId);
     await ReviewRepository.removeReviewFromUnit(unitId, reviewId);
-    await this._recalculateUnitAverages(unitId);
+    const unit = await this._recalculateUnitAverages(unitId);
+    await UserRepository.removeReviewReactions(reviewId);
+    await NotificationService.deleteForReview(review);
+    await TagManager.updateMostReviewsTag(1);
+    if (unit) announceUnitPage(unit.unitCode);
   };
 
   /**
@@ -228,9 +275,7 @@ class ReviewService {
     if (liked && !hadLiked)
       void logFailure(NotificationService.createLike(before, updatedReview));
     if (hadLiked && !liked)
-      void logFailure(
-        NotificationService.delete(updatedReview.author, reviewId)
-      );
+      void logFailure(NotificationService.delete(before, updatedReview));
 
     return {
       review: updatedReview.toObject(),
@@ -239,7 +284,8 @@ class ReviewService {
   };
 
   /**
-   * Private helper to recalculate and update unit rating averages
+   * Private helper to recalculate and update unit rating averages. Returns the
+   * updated unit.
    */
   static _recalculateUnitAverages = async (unitId: Id) => {
     const allReviews = await ReviewRepository.findByUnitId(unitId);
@@ -261,7 +307,7 @@ class ReviewService {
         allReviews.length
       : 0;
 
-    await UnitRepository.updateOneByUnitcode(unitId, {
+    return await UnitRepository.updateOneByUnitcode(unitId, {
       avgOverallRating,
       avgContentRating,
       avgFacultyRating,

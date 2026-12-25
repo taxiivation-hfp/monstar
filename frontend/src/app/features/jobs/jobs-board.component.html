@@ -11,7 +11,7 @@
   <p-toolbar styleClass="jobs-toolbar">
     <div class="p-toolbar-group-start">
       <div>
-        <h2 class="jobs-title">Monash University Student Roles</h2>
+        <h1 class="jobs-title">Monash University Student Roles</h1>
         <span class="jobs-attribution"
           >Special thanks to
           <a
@@ -25,22 +25,18 @@
       </div>
     </div>
     <div class="p-toolbar-group-end filters">
-      <p-dropdown
+      <app-dropdown
+        label="Status"
         [options]="statusOptions"
         [(ngModel)]="statusFilter"
-        optionLabel="label"
-        optionValue="value"
-        (onChange)="applyFilters()"
-        styleClass="filter-dropdown"
-      ></p-dropdown>
-      <p-dropdown
+        (ngModelChange)="applyFilters()"
+      />
+      <app-dropdown
+        label="Role type"
         [options]="roleTypeOptions"
         [(ngModel)]="roleTypeFilter"
-        optionLabel="label"
-        optionValue="value"
-        (onChange)="applyFilters()"
-        styleClass="filter-dropdown"
-      ></p-dropdown>
+        (ngModelChange)="applyFilters()"
+      />
     </div>
   </p-toolbar>
 
@@ -111,7 +107,14 @@
                 </div>
                 <div class="job-card-body">
                   <div class="job-card-header">
-                    <span class="job-card-title">{{ job.organisation }}</span>
+                    <!-- The click reaches the card -->
+                    <button
+                      type="button"
+                      class="job-card-title"
+                      [attr.aria-current]="selectedJob === job"
+                    >
+                      {{ job.organisation }}
+                    </button>
                     <p-tag
                       [value]="job.status"
                       [severity]="getStatusSeverity(job.status)"
@@ -188,12 +191,13 @@
 
   <!-- Mobile Full-Screen Detail Overlay -->
   @if (mobileDetailOpen && selectedJob) {
-    <div
-      class="mobile-detail-overlay"
-      (wheel)="$event.stopPropagation()"
-      (touchmove)="$event.stopPropagation()"
-    >
-      <button class="mobile-close-btn" (click)="closeDetail()">
+    <div class="mobile-detail-overlay">
+      <button
+        type="button"
+        class="mobile-close-btn"
+        aria-label="Close"
+        (click)="closeDetail()"
+      >
         <i class="pi pi-times"></i>
       </button>
       <ng-container *ngTemplateOutlet="jobDetailTpl"></ng-container>
@@ -203,8 +207,8 @@
 
 <!-- Shared detail template -->
 <ng-template #jobDetailTpl>
-  <div class="job-detail">
-    <h2 class="detail-title">{{ selectedJob!.organisation }}</h2>
+  <div class="job-detail" (keydown.escape)="closeDetail()">
+    <h2 class="detail-title" tabindex="-1">{{ selectedJob!.organisation }}</h2>
     <span class="detail-org">{{ selectedJob!.opportunityTitle }}</span>
 
     <div class="detail-badges">
@@ -285,6 +289,7 @@
           rel="noopener noreferrer"
         >
           <p-button
+            tabindex="-1"
             label="Apply Now"
             icon="pi pi-external-link"
             styleClass="apply-btn"
@@ -298,6 +303,7 @@
           rel="noopener noreferrer"
         >
           <p-button
+            tabindex="-1"
             label="View Source"
             icon="pi pi-link"
             styleClass="source-btn"

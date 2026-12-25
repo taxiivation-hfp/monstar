@@ -1,7 +1,13 @@
 import request from 'supertest';
 import mongoose from 'mongoose';
 
-import { accessTokenCookie, getCsrf } from '@shared/testing/helpers';
+import { Review } from '@domains/academics/reviews';
+import { User } from '@domains/identity/users';
+import {
+  accessTokenCookie,
+  getCsrf,
+  seedReactionGraph,
+} from '@shared/testing/helpers';
 
 import NotificationService from './notification.service';
 
@@ -92,6 +98,64 @@ describe('GET /api/v2/notifications/user/:userId', () => {
   });
 });
 
+describe('POST /api/v2/notifications/clear', () => {
+  const clear = async (body: object, userId?: mongoose.Types.ObjectId) => {
+    const { token, cookies } = await getCsrf(global.app);
+    if (userId) cookies.push(accessTokenCookie(userId));
+    return request(global.app)
+      .post('/api/v2/notifications/clear')
+      .set('Cookie', cookies.join('; '))
+      .set('x-csrf-token', token)
+      .send(body);
+  };
+
+  it('deletes only the listed notifications of the caller', async () => {
+    const [caller, other, first, second, unseen, foreign] = Array.from(
+      { length: 6 },
+      () => new mongoose.Types.ObjectId()
+    );
+    const users = mongoose.connection.collection('users');
+    const notifications = mongoose.connection.collection('notifications');
+    await users.insertMany([
+      { _id: caller, username: 'a', notifications: [first, second, unseen] },
+      { _id: other, username: 'b', notifications: [foreign] },
+    ]);
+    await notifications.insertMany(
+      [first, second, unseen, foreign].map((_id) => ({
+        _id,
+        data: { message: 'someone liked your review' },
+        navigateTo: '/unit/acb2420',
+        user: _id === foreign ? other : caller,
+      }))
+    );
+
+    const res = await clear({ ids: [first, second, foreign] }, caller);
+
+    expect(res.status).toBe(200);
+    const left = await notifications.find().sort({ _id: 1 }).toArray();
+    expect(left.map((n) => n._id)).toEqual([unseen, foreign]);
+    expect((await users.findOne({ _id: caller }))?.notifications).toEqual([
+      unseen,
+    ]);
+    expect((await users.findOne({ _id: other }))?.notifications).toEqual([
+      foreign,
+    ]);
+  });
+
+  it.each([{}, { ids: 'all' }, { ids: ['nope'] }, { ids: [{ $ne: null }] }])(
+    'rejects %j with 400',
+    async (body) => {
+      const res = await clear(body, new mongoose.Types.ObjectId());
+
+      expect(res.status).toBe(400);
+    }
+  );
+
+  it('returns 401 when unauthenticated', async () => {
+    expect((await clear({ ids: [] })).status).toBe(401);
+  });
+});
+
 describe('DELETE /api/v2/notifications/:notificationId', () => {
   it('returns 404 for an unknown notification (auth + CSRF satisfied)', async () => {
     const { token, cookies } = await getCsrf(global.app);
@@ -119,11 +183,12 @@ describe('DELETE /api/v2/notifications/:notificationId', () => {
 
 describe('NotificationService.delete', () => {
   it('does nothing when the review has no notification', async () => {
-    const authorId = new mongoose.Types.ObjectId();
-    const reviewId = new mongoose.Types.ObjectId();
+    const { reactorId, reviewId } = await seedReactionGraph();
+    const liker = (await User.findById(reactorId))!;
+    const review = (await Review.findById(reviewId))!;
 
     await expect(
-      NotificationService.delete(authorId, reviewId)
+      NotificationService.delete(liker, review)
     ).resolves.toBeUndefined();
   });
 });

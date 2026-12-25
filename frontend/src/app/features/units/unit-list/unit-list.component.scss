@@ -121,11 +121,29 @@ $padding: 40px;
     background: var(--tone);
   }
 
+  .code {
+    display: none;
+  }
+
+  // How many units have reviews
+  .reviewed {
+    position: absolute;
+    top: 0.75rem;
+    right: 0.75rem;
+    color: #a0a0a0;
+    font-weight: 500;
+    line-height: 22px;
+  }
+
   &.on {
     border-color: var(--tone);
     background: var(--tone);
     color: #1b1b1b;
     transform: rotate(-2deg) translateY(-4px);
+
+    .reviewed {
+      color: inherit;
+    }
 
     i {
       background: #1b1b1b
@@ -143,6 +161,39 @@ $padding: 40px;
       border: 2px solid #1b1b1b;
       border-radius: 50%;
       opacity: 0.3;
+    }
+  }
+}
+
+// Ten names no longer fit: short codes, in tiles that scroll sideways
+@media (max-width: 1150px) {
+  .tiles {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(4.5rem, 1fr);
+    // Room for the focus ring, which scrolling would cut off
+    margin: 1.4rem (-$padding) 0 -6px;
+    padding: 12px $padding 8px 6px;
+    overflow-x: auto;
+  }
+
+  .tile {
+    // Out of sight, but still read out before the code
+    .name {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .code {
+      display: inline;
+    }
+
+    // No room for the ring beside the tick
+    &.on::after {
+      display: none;
     }
   }
 }
@@ -205,32 +256,6 @@ $padding: 40px;
   }
 }
 
-.pill ::ng-deep {
-  .p-multiselect {
-    border: 0;
-    border-radius: 999px;
-    background: $bg-dark-color;
-    box-shadow: 0 0 0 1px #3d3d3d;
-    font-family: $poppins;
-  }
-
-  .p-multiselect-label {
-    padding: 0.55rem 0.4rem 0.55rem 1rem;
-    color: #eee;
-    font-size: 0.85rem;
-    font-weight: 500;
-
-    // PrimeNG hides the label of an unset picker; ours says "Any …"
-    &.p-multiselect-label-empty {
-      visibility: visible;
-    }
-  }
-}
-
-.pill.set ::ng-deep .p-multiselect {
-  box-shadow: 0 0 0 1.5px #fff;
-}
-
 .results {
   display: flex;
   flex-wrap: wrap;
@@ -261,86 +286,44 @@ $padding: 40px;
   .dropdown-container {
     position: relative;
 
-    ::ng-deep .p-dropdown {
+    app-dropdown {
       width: 15rem;
-      height: 2.5rem;
-      align-items: center;
-      border-radius: 3rem;
     }
   }
 
   .sortby-badge {
     right: 2.5rem;
+    pointer-events: none; // A click on it opens the list below
   }
 }
 
-// Make sure the dropdown panel isn't too wide
-::ng-deep .p-dropdown-panel {
-  max-width: 200px;
-}
-
-// Make sure the dropdown items are smaller font size and other styles
-::ng-deep .p-dropdown-panel .p-dropdown-items .p-dropdown-item {
-  font-size: 0.9rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-// Pagination: a pill of page numbers, the current page filled like a picked year level
-.paginator-container {
-  max-width: $max-width;
-  margin: 0 auto;
+// End of the units loaded so far
+.end {
+  min-height: 4rem;
   padding: 0 2rem 2.5rem;
+  color: #a0a0a0;
   font-family: $poppins;
+  text-align: center;
+}
 
-  ::ng-deep {
-    .p-paginator {
-      gap: 2px;
-      width: fit-content;
-      max-width: 100%;
-      margin: 0 auto;
-      padding: 5px;
-      border-radius: 999px;
-      background: $bg-dark-color;
-      box-shadow: 0 0 0 1px #3d3d3d;
-    }
+.more {
+  padding: 0.6rem 1.4rem;
+  border: 0;
+  border-radius: 999px;
+  background: $bg-dark-color;
+  box-shadow: 0 0 0 1px #3d3d3d;
+  color: #ccc;
+  font-size: 0.85rem;
+  font-weight: 500;
 
-    .p-paginator-element {
-      min-width: 2.4rem;
-      height: 2.4rem;
-      margin: 0;
-      border-radius: 999px;
-      color: #ccc;
-      font-size: 0.85rem;
-      font-weight: 500;
+  &:hover {
+    background: #333;
+    color: #fff;
+  }
 
-      &:not(.p-disabled):not(.p-highlight):hover {
-        background: #333;
-        color: #fff;
-      }
-
-      &.p-highlight {
-        background: #fff;
-        color: #1b1b1b;
-        font-weight: 600;
-      }
-
-      &:focus-visible {
-        outline: 2px solid #fff;
-        outline-offset: 2px;
-      }
-    }
-
-    // Rows per page
-    .p-dropdown {
-      height: 2.4rem;
-      margin-left: 0.5rem;
-      align-items: center;
-      border: 0;
-      border-radius: 999px;
-      background: #2c2c2c;
-    }
+  &:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
   }
 }
 
@@ -355,17 +338,18 @@ $padding: 40px;
   padding-top: 20px;
   padding-bottom: 20rem;
 
+  .failed {
+    margin-top: 10vh;
+    color: #a0a0a0;
+    font-size: 4rem;
+  }
+
   // Emoji styles
   .emoji {
     transform: scale(4);
     margin-top: 10vh;
     margin-bottom: 2rem;
   }
-}
-
-// Prevents user selection
-.prevent-select {
-  user-select: none;
 }
 
 @media (max-width: 768px) {
@@ -383,40 +367,13 @@ $padding: 40px;
     gap: 1rem;
   }
 
-  // Tiles scroll sideways instead of stacking
   .tiles {
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: 6.75rem;
     margin-right: -1.25rem;
-    padding: 6px 1.25rem 6px 0;
-    overflow-x: auto;
+    padding-right: 1.25rem;
   }
 
   .results .sort {
     width: 100%;
     margin-left: 0;
-  }
-
-  // Keep the page pill on one row: no first/last jumps, tighter buttons
-  .paginator-container {
-    padding: 0 1.25rem 2rem;
-
-    ::ng-deep {
-      .p-paginator-first,
-      .p-paginator-last {
-        display: none;
-      }
-
-      .p-paginator-element {
-        min-width: 2.1rem;
-        height: 2.1rem;
-      }
-
-      .p-dropdown {
-        height: 2.1rem;
-        margin-left: 0.25rem;
-      }
-    }
   }
 }

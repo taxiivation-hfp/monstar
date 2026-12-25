@@ -6,14 +6,15 @@
 
 h1 {
   font-family: $ryzes;
-  font-size: var(--title-font-size, 12rem);
+  font-size: 12rem;
   font-weight: bold;
   text-shadow: 8px 4px 0px rgb(0, 0, 0, 0.25);
   position: relative;
   margin: 0;
   line-height: 1;
 
-  @media (max-width: 768px) {
+  // Small screens, and phones in landscape
+  @media (max-width: 768px), (max-height: 500px) {
     font-size: 7rem;
   }
 

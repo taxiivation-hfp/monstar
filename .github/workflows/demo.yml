@@ -1,0 +1,108 @@
+# Fork only. Builds the unofficial demo in demo/ and puts it on GitHub Pages
+# whenever `everything` changes, then checks the live site in a browser.
+name: Demo
+
+on:
+  push:
+    branches: [everything]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository != 'wiredmonash/monstar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --prefix frontend
+      - run: node demo/build.mjs
+        env:
+          DEMO_BASE: /${{ github.event.repository.name }}/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: demo/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+  check:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install --no-save --no-package-lock --prefix demo playwright@1
+      - run: npx --prefix demo playwright install --with-deps chromium
+      # GitHub's cache may serve the last build for a moment
+      - run: |
+          for _ in {1..20}; do
+            curl -s "$DEMO_URL" | grep -F "demo-build\" content=\"$GITHUB_SHA" && exit
+            sleep 15
+          done
+          exit 1
+        env:
+          DEMO_URL: ${{ needs.deploy.outputs.url }}
+      - run: node demo/check.mjs
+        env:
+          DEMO_URL: ${{ needs.deploy.outputs.url }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: demo-shots
+          path: demo/shots
+
+  keyboard:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install --no-save --no-package-lock --prefix demo playwright@1
+      - run: npx --prefix demo playwright install --with-deps chromium
+      # GitHub's cache may serve the last build for a moment
+      - run: |
+          for _ in {1..20}; do
+            curl -s "$DEMO_URL" | grep -F "demo-build\" content=\"$GITHUB_SHA" && exit
+            sleep 15
+          done
+          exit 1
+        env:
+          DEMO_URL: ${{ needs.deploy.outputs.url }}
+      - run: node demo/keyboard.mjs
+        env:
+          DEMO_URL: ${{ needs.deploy.outputs.url }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: keyboard-shots
+          path: demo/shots-keyboard

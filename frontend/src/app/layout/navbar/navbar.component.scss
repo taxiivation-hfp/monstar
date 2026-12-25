@@ -2,12 +2,18 @@
 
 // * Top Navigation Bar
 .navbar {
-  //background-color: $primary-color; // Background color of the navbar
   padding: 0.35rem;
   position: relative;
 
-  // ! Shimmer effect
-  &::before {
+  // ! Shimmer effect, clipped here as it slides far past the right edge and
+  // ! would make the page wider than the screen
+  .shimmer {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+
+  .shimmer::before {
     content: '';
     position: absolute;
     top: 0;
@@ -21,10 +27,15 @@
       rgba(255, 255, 255, 0) 20%
     );
     animation: shimmer 4s infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
   }
 
   // * Hamburger Menu Button
   .hamburger-menu {
+    background: none;
     border: none; // Removes the default border of the button
     padding: 0rem; // Minimal padding for the button
     display: none; // Hidden on desktop; the sidebar rail has its own toggle
@@ -38,11 +49,6 @@
 
     i {
       transition: transform 0.3s ease-in-out;
-
-      &:focus {
-        outline: none;
-        box-shadow: none;
-      }
 
       &:hover {
         transform: scale(1.05);
@@ -67,6 +73,7 @@
 
   // * Profile Button
   .profile {
+    background: none;
     border: none;
     padding: 0rem;
     display: block;
@@ -142,9 +149,16 @@ $rail-expanded-width: 260px;
   // slides it in expanded
   @media (max-width: 768px) {
     transform: translateX(-100%);
+    // Keeps the keyboard out of the closed rail, once it has slid away
+    visibility: hidden;
+    transition:
+      transform 0.2s ease,
+      visibility 0s 0.2s;
 
     &.expanded {
       transform: translateX(0);
+      visibility: visible;
+      transition: transform 0.2s ease;
     }
   }
 
@@ -155,6 +169,10 @@ $rail-expanded-width: 260px;
     flex-shrink: 0;
     height: 48px;
     margin: 2px 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: start;
     border-radius: 8px;
     cursor: pointer;
     text-decoration: none;
@@ -210,17 +228,4 @@ $rail-expanded-width: 260px;
   inset: 0;
   background-color: rgba(0, 0, 0, 0.4);
   z-index: 999;
-}
-
-// * Prevents user selection
-.prevent-select {
-  -webkit-user-select: none; // Safari
-  -ms-user-select: none; // IE 10 and IE 11
-  user-select: none; // Standard syntax
-}
-
-// Makes the element disabled
-.disabled {
-  pointer-events: none;
-  opacity: 0.5;
 }

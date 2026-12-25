@@ -16,12 +16,7 @@ import { GetUnitService } from '../get-unit.service';
 import { ReviewService } from '@features/reviews/review.service';
 import { UserService } from '@features/users/user.service';
 import { SeoService } from '@shared/seo.service';
-import {
-  ICreateReview,
-  IReview,
-  IReviewAuthorPopulated,
-  IUpdateReview,
-} from '@features/reviews/review.schema';
+import { IReviewAuthorPopulated } from '@features/reviews/review.schema';
 import { IUnitDeeplyPopulated } from '../unit.schema';
 import { MessageService } from 'primeng/api';
 import { ScrollPanelModule } from 'primeng/scrollpanel';
@@ -31,14 +26,11 @@ import {
   BehaviorSubject,
   catchError,
   combineLatest,
-  exhaustMap,
-  filter,
   map,
   Observable,
   of,
   shareReplay,
   switchMap,
-  take,
   tap,
 } from 'rxjs';
 import { AiOverviewComponent } from './ai-overview/ai-overview.component';
@@ -73,8 +65,8 @@ import { unitJsonLd } from './unit-json-ld';
   styleUrl: './unit-overview.component.scss',
 })
 export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
-  @ViewChild('headerSkeleton') headerSkeleton!: ElementRef;
   @ViewChild('unitOverviewContainer') unitOverviewContainer!: ElementRef;
+  @ViewChild('reviews') reviews?: ElementRef<HTMLElement>;
 
   isSplitView: boolean = false;
   splitViewMinWidth: number = 1414;
@@ -154,6 +146,7 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
   );
 
   ngOnInit(): void {
+    this.seo.clear(); // No title of the page before while the unit loads
     this.isSplitView = window.innerWidth >= this.splitViewMinWidth;
   }
 
@@ -216,6 +209,8 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
             summary: 'Deleted',
             detail: 'Review removed successfully',
           });
+          // The focused button goes away with its review
+          this.reviews?.nativeElement.focus({ preventScroll: true });
           this.userService.removeReview(reviewId);
           this.refreshReviews$.next();
         })
@@ -230,81 +225,19 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
       });
   }
 
-  onAddReview(review: ICreateReview) {
-    this.unitCode$
-      .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        take(1),
-        filter((code) => code !== null),
-        exhaustMap((unitCode) => {
-          return this.reviewService.createReview(unitCode, review);
-        }),
-        tap((newReview: IReview) => {
-          this.messageService.add({
-            severity: 'success',
-            summary: 'Review submitted!',
-            detail: 'Review has been published publicly',
-          });
-          this.userService.addReview(newReview._id);
-          this.refreshReviews$.next();
-        })
-      )
-      .subscribe({
-        error: () =>
-          this.messageService.add({
-            severity: 'error',
-            summary: 'Review not posted',
-            detail: 'Something went wrong. Please try again',
-          }),
-      });
-  }
-
-  onEditReview(review: IUpdateReview) {
-    this.reviewService
-      .editReview(review)
-      .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        tap(() => {
-          this.messageService.add({
-            severity: 'success',
-            summary: 'Review updated!',
-            detail: 'Your changes have been saved',
-          });
-          this.refreshReviews$.next();
-        })
-      )
-      .subscribe({
-        error: () =>
-          this.messageService.add({
-            severity: 'error',
-            summary: 'Review not saved',
-            detail: 'Something went wrong. Please try again',
-          }),
-      });
-  }
-
   /* ------------------------------- UI updates ------------------------------- */
 
   /**
    * Updates unit overview container height
    *
    * Runs on window resize and component initialisation
-   *
-   * - If we're in split view we use 100vh
-   * - If we have 1 review then we use 100vh minus the height of the navbar and
-   * prevent scrolling.
-   * - If we have more than 2 reviews, then we use 100% to grow to full height.
    */
   updateContainerHeight() {
-    // Start of with 100vh to work with split view
-    this.unitOverviewContainer.nativeElement.style.height = '100vh';
-
     // No change if we're in split view
     if (this.isSplitView) {
       this.unitOverviewContainer.nativeElement.style.height = '';
     } else {
       this.unitOverviewContainer.nativeElement.style.height = '100%';
-      this.unitOverviewContainer.nativeElement.style.overflow = '';
     }
   }
 

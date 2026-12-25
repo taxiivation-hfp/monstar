@@ -8,6 +8,7 @@ import type { IUnit } from './unit.types';
 /**
  * Most of a unit's size, and nothing a unit card shows. Listed by what to leave
  * out, because naming the fields to keep made the list query 2 ms slower.
+ * A field added here must also leave `ListedUnit` in the frontend's unit.schema.ts.
  */
 const NOT_ON_CARDS = {
   description: 0,
@@ -16,7 +17,6 @@ const NOT_ON_CARDS = {
   school: 0,
   academicOrg: 0,
   scaBand: 0,
-  creditPoints: 0,
   avgContentRating: 0,
   avgFacultyRating: 0,
   avgRelevancyRating: 0,
@@ -129,6 +129,50 @@ class UnitRepository {
       },
       'unitCode name'
     );
+  }
+
+  /**
+   * The handbook fields the unit list searches, filters and shows, for all units
+   */
+  static async findAllForIndex() {
+    return await Unit.find(
+      {},
+      'unitCode name level school offerings.period offerings.location handbookYear discontinued'
+    )
+      .sort({ _id: 1 })
+      .lean()
+      .exec();
+  }
+
+  /**
+   * Review count, average rating and tags of every unit that has any
+   */
+  static async findAllLive() {
+    return await Unit.aggregate<{
+      unitCode: string;
+      reviewCount: number;
+      avgOverallRating: number;
+      tags?: string[];
+    }>([
+      {
+        $match: {
+          $or: [
+            { 'reviews.0': { $exists: true } },
+            { avgOverallRating: { $gt: 0 } },
+            { 'tags.0': { $exists: true } },
+          ],
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          unitCode: 1,
+          avgOverallRating: 1,
+          tags: 1,
+          reviewCount: { $size: '$reviews' },
+        },
+      },
+    ]);
   }
 
   /* -------------------------------- Creation -------------------------------- */

@@ -1,6 +1,3 @@
-<!-- Toast -->
-<p-toast></p-toast>
-
 @if (unit$ | async; as unit) {
   @if (userState$ | async; as state) {
     <!-- Unit Review Header Container -->
@@ -10,15 +7,17 @@
         <!-- Unit Info -->
         <div class="unit-info">
           <!-- Unit code -->
-          <div
-            class="unit-code-wrapper"
-            pTooltip="Open unit handbook"
-            tooltipPosition="top"
-          >
-            <h1 class="unit-code" (click)="openHandbookNewTab()">
-              {{ unit.unitCode | uppercase }}
-              <!-- External link icon -->
-              <i class="pi pi-external-link"></i>
+          <div pTooltip="Open unit handbook" tooltipPosition="top">
+            <h1>
+              <a class="unit-code" [href]="handbookUrl" target="_blank">
+                {{ unit.unitCode | uppercase }}
+                <!-- External link icon -->
+                <i
+                  class="pi pi-external-link"
+                  role="img"
+                  aria-label="Handbook"
+                ></i>
+              </a>
             </h1>
           </div>
           <!-- Unit name -->
@@ -73,6 +72,7 @@
           </p>
 
           <p-knob
+            ariaLabel="Enjoyment"
             [(ngModel)]="unit.avgContentRating"
             [readonly]="true"
             [size]="80"
@@ -83,7 +83,6 @@
             [max]="5"
             [step]="0.1"
           ></p-knob>
-          <!-- <span class="rating-value">{{ unit.avgContentRating | number: '1.1-1' }}</span> -->
         </div>
 
         <!-- Faculty Rating -->
@@ -96,6 +95,7 @@
           </p>
 
           <p-knob
+            ariaLabel="Simplicity"
             [(ngModel)]="unit.avgFacultyRating"
             [readonly]="true"
             [size]="80"
@@ -106,7 +106,6 @@
             [max]="5"
             [step]="0.1"
           ></p-knob>
-          <!-- <span class="rating-value">{{ unit.avgContentRating | number: '1.1-1' }}</span> -->
         </div>
 
         <!-- Relevancy Rating -->
@@ -119,6 +118,7 @@
           </p>
 
           <p-knob
+            ariaLabel="Usefulness"
             [(ngModel)]="unit.avgRelevancyRating"
             [readonly]="true"
             [size]="80"
@@ -129,7 +129,6 @@
             [max]="5"
             [step]="0.1"
           ></p-knob>
-          <!-- <span class="rating-value">{{ unit.avgContentRating | number: '1.1-1' }}</span> -->
         </div>
       </div>
 
@@ -150,7 +149,7 @@
             pRipple
             label="Review"
             icon="pi pi-pencil"
-            (click)="showDialog()"
+            (click)="writeReview()"
             rounded="true"
             [style]="{
               'background-color': 'var(--primary-color)',
@@ -160,26 +159,14 @@
           ></p-button>
         </div>
 
-        <!-- Filter Button -->
-        <p-button
-          label="Sort"
-          icon="pi pi-sliders-h"
-          rounded="true"
-          pTooltip="Sorting options"
-          tooltipPosition="bottom"
-          (click)="toggleDropdown($event)"
-        ></p-button>
-
-        <!-- Dropdown Menu -->
-        <p-overlayPanel #sortMenu appendTo="body">
-          <p-listbox
-            [options]="sortOptions"
-            [(ngModel)]="selectedSort"
-            optionLabel="name"
-            (onChange)="onSort($event.value)"
-          >
-          </p-listbox>
-        </p-overlayPanel>
+        <app-dropdown
+          class="sort"
+          label="Sort reviews"
+          icon="pi-sliders-h"
+          [options]="sortOptions"
+          [(ngModel)]="selectedSort"
+          (ngModelChange)="sortBy.emit($event)"
+        />
 
         <!-- Unit Map Button -->
         <div
@@ -201,19 +188,4 @@
       </div>
     </div>
   }
-} @else {
-  <p-skeleton
-    [style]="{
-      'margin-top': '2rem',
-    }"
-    [height]="skeletonHeight"
-    borderRadius="16px"
-  />
 }
-
-<!-- Child Component: Write Review -->
-<app-write-review-unit
-  [unit]="unit"
-  [editMode]="false"
-  (reviewSubmit)="this.reviewAdded.emit($event)"
-></app-write-review-unit>

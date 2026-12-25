@@ -1,6 +1,16 @@
+import { isDeepStrictEqual } from 'util';
+
 import type { AnyBulkWriteOperation } from 'mongoose';
 
 import Unit from './unit.model';
+import type { IUnit } from './unit.types';
+
+interface ScrapedGroup {
+  NumReq: number;
+  units: string[];
+  /** The handbook asks for more than this */
+  loosened?: boolean;
+}
 
 /**
  * A unit as the handbook scraper writes it (backend/scrapers/unit). Files
@@ -21,9 +31,11 @@ export interface ScrapedUnit {
   requisites: {
     permission: boolean;
     prohibitions: string[];
-    corequisites: { NumReq: number; units: string[] }[];
-    prerequisites: { NumReq: number; units: string[] }[];
+    corequisites: ScrapedGroup[];
+    prerequisites: ScrapedGroup[];
     cp_required: number;
+    /** Rules that are only text. Units without any, and older files, lack it. */
+    written?: string[];
   } | null;
 }
 
@@ -35,6 +47,8 @@ const MIN_SCRAPE_RATIO = 0.8;
 
 // GitHub caps a pull request body at 65,536 characters
 const MAX_LISTED = 200;
+
+type HandbookFields = ReturnType<typeof UnitSyncService.toHandbookFields>;
 
 class UnitSyncService {
   /**
@@ -60,8 +74,44 @@ class UnitSyncService {
       corequisites: unit.requisites?.corequisites ?? [],
       prerequisites: unit.requisites?.prerequisites ?? [],
       cpRequired: unit.requisites?.cp_required ?? 0,
+      written: unit.requisites?.written ?? [],
     },
   });
+
+  /**
+   * Whether a scrape says something new about a unit in the database. A new
+   * handbook year alone is not news: it changes on every unit at once.
+   */
+  static hasChanged = (scraped: HandbookFields, unit: Partial<IUnit>) => {
+    const stored = {
+      name: unit.name?.trim(),
+      level: unit.level,
+      creditPoints: unit.creditPoints,
+      school: unit.school,
+      academicOrg: unit.academicOrg,
+      scaBand: unit.scaBand,
+      offerings: unit.offerings ?? null,
+      // Units loaded before the sync existed can lack some of these
+      requisites: {
+        permission: false,
+        prohibitions: [],
+        corequisites: [],
+        prerequisites: [],
+        cpRequired: 0,
+        written: [],
+        ...unit.requisites,
+      },
+    };
+    // Mongoose adds an _id to every offering and requisite it stores
+    const ignored = ['_id', 'handbookYear'];
+    const plain = (fields: object) =>
+      JSON.parse(
+        JSON.stringify(fields, (key, value) =>
+          ignored.includes(key) ? undefined : value
+        )
+      );
+    return !isDeepStrictEqual(plain(scraped), plain(stored));
+  };
 
   /**
    * Bring the units collection in line with a handbook scrape, keyed by unit
@@ -81,7 +131,12 @@ class UnitSyncService {
     }));
     const inHandbook = new Set(units.map(({ code }) => code));
 
-    const existing = await Unit.find({}, 'unitCode discontinued').lean().exec();
+    const existing = await Unit.find(
+      {},
+      'unitCode discontinued name level creditPoints school academicOrg scaBand offerings requisites'
+    )
+      .lean()
+      .exec();
     const current = existing.filter((unit) => !unit.discontinued);
     if (units.length < current.length * MIN_SCRAPE_RATIO) {
       throw new Error(
@@ -89,26 +144,40 @@ class UnitSyncService {
           `${current.length} current ones. Refusing to sync.`
       );
     }
-    const known = new Set(existing.map((unit) => unit.unitCode));
+    const known = new Map(existing.map((unit) => [unit.unitCode, unit]));
     const gone = existing.filter((unit) => !inHandbook.has(unit.unitCode));
 
+    const now = new Date();
     const operations: AnyBulkWriteOperation[] = [
-      ...units.map(({ code, unit }) => ({
-        updateOne: {
-          filter: { unitCode: code },
-          update: {
-            $set: {
-              ...this.toHandbookFields(unit),
-              discontinued: false,
+      ...units.map(({ code, unit }) => {
+        const fields = this.toHandbookFields(unit);
+        const stored = known.get(code);
+        const changed =
+          !stored || stored.discontinued || this.hasChanged(fields, stored);
+        return {
+          updateOne: {
+            filter: { unitCode: code },
+            update: {
+              $set: {
+                ...fields,
+                discontinued: false,
+                ...(changed && { handbookChangedAt: now }),
+              },
             },
+            upsert: true,
           },
-          upsert: true,
-        },
-      })),
-      ...gone.map(({ unitCode }) => ({
+        };
+      }),
+      ...gone.map(({ unitCode, discontinued }) => ({
         updateOne: {
           filter: { unitCode },
-          update: { $set: { offerings: null, discontinued: true } },
+          update: {
+            $set: {
+              offerings: null,
+              discontinued: true,
+              ...(!discontinued && { handbookChangedAt: now }),
+            },
+          },
         },
       })),
     ];
