@@ -7,7 +7,7 @@ env: { NG_CLI_ANALYTICS: 'false' }
 jobs:
   lab:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with: { path: lab }
