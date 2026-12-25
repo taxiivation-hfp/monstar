@@ -1,0 +1,75 @@
+/// The development tools, in memory.
+namespace monstar.admin
+
+priv layer AdminApp: http.App needs { sql.Db, monstar.cache.Cache, http.Client, monstar.Config, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let table = monstar.admin.routes()
+        for i in 0..table.len() { b.add_endpoint(table[i], i.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        let id = req.route_id()
+        try { monstar.admin.handle(id, req)? } catch {
+            monstar.Fail { status, message } => monstar.fail_response(monstar.Fail { status, message }),
+        }
+    }
+}
+
+priv fn seed() needs { sql.Db } fails { sql.Error } {
+    monstar.db.init()?
+    monstar.units.save(monstar.units.sample("u1", "fit2095", "Web"))?
+    sql.exec_script("INSERT INTO reviews(id, title, semester, year, overall, relevancy, faculty, content, description, unit_id, author_id, created_at, updated_at) VALUES('r1', 'Good', 'First semester', 2024, 4, 4, 4, 4, 'Fine', 'u1', 'author', 0, 0)")?
+}
+
+test "the routes answer only in development off the production machine" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, monstar.cache.Cache.Memory, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        seed()?
+        monstar.cache.Cache.put("units:popular", "[]", 60)
+        provide { monstar.Config.Fixed([("DEVELOPMENT", "true")]) } {
+            provide { AdminApp } { assert http.call(.Get, "/api/admin/invalidate-cache").status == 404 }
+        }
+        provide { monstar.Config.Fixed([("PRODUCTION_MACHINE", "false")]) } {
+            provide { AdminApp } { assert http.call(.Get, "/api/admin/invalidate-cache").status == 404 }
+        }
+        assert monstar.cache.Cache.get("units:popular") is .Some(_)
+        provide { monstar.Config.Fixed([("DEVELOPMENT", "true"), ("PRODUCTION_MACHINE", "false")]) } {
+            provide { AdminApp } { assert http.call(.Get, "/api/admin/invalidate-cache").status == 200 }
+        }
+        assert monstar.cache.Cache.get("units:popular") is .None
+    }
+}
+
+test "overviews can be rebuilt for one unit or all" {
+    provide {
+        std.sys.Clock.Fixed,
+        std.sys.Random.Fixed,
+        sql.sqlite.Memory,
+        monstar.cache.Cache.None,
+        http.Client.Stub(http.ClientStubConfig.empty()),
+        monstar.Config.Fixed([("DEVELOPMENT", "true"), ("PRODUCTION_MACHINE", "false"), ("GEMINI_API_KEY", "key"), ("GEMINI_MODEL", "m")]),
+    } {
+        seed()?
+        provide { AdminApp } {
+            let one = "/api/admin/FIT2095/ai-overview/regenerate"
+            let all = "/api/admin/ai-overview/regenerate"
+            let csrf = monstar.csrf_token("s1")?
+            let json = "Cookie: _csrf=s1\r\nX-CSRF-Token: $csrf\r\nContent-Type: application/json\r\n"
+            assert http.call(.Post, "/api/admin/zzz9999/ai-overview/regenerate", json).status == 404
+            assert http.call(.Post, one).status == 403
+            assert http.call(.Post, one, json).status == 500
+
+            http.ClientStubCtrl.on_post("/v1beta/models/m:generateContent", 200, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Good.\"}]}}]}")
+            let made = http.call(.Post, one, json)
+            assert made.status == 200
+            assert monstar.testing.body(made).contains("\"message\":\"AI overview updated\"")
+            assert monstar.testing.body(made).contains("\"reviewSampleSize\":1")
+
+            let again = http.call(.Post, one, json, "{\"force\":false}")
+            assert monstar.testing.body(again).contains("\"message\":\"No regeneration required\"")
+            assert monstar.testing.body(again).contains("\"reason\":\"fresh\"")
+            assert monstar.testing.body(http.call(.Post, all, json)).contains("\"result\":{\"processed\":1,\"updated\":0}")
+            assert monstar.testing.body(http.call(.Post, all, json, "{\"force\":true,\"delayMs\":0}")).contains("\"updated\":1")
+        }
+    }
+}

@@ -1,0 +1,44 @@
+/// The Gemini REST call. Ported from infrastructure/ai/gemini.ts, which uses Google's SDK.
+namespace monstar.ai
+
+priv const GEMINI_URL: str = "https://generativelanguage.googleapis.com/v1beta/models"
+
+@derive(std.Json)
+priv struct Part { text: str = "" }
+
+@derive(std.Json)
+priv struct Content { role: str = "", parts: Vec<Part> = [] }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct GenerationConfig { temperature: f64, max_output_tokens: i64 }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct GenerateRequest { contents: Vec<Content>, generation_config: GenerationConfig }
+
+@derive(std.Json)
+priv struct Candidate { content: Option<Content> = .None }
+
+@derive(std.Json)
+priv struct GenerateResponse { candidates: Vec<Candidate> = [] }
+
+/// Sends `prompt` to `model`; the first candidate's first text, empty when there is none.
+pub fn generate(prompt: str, model: str, api_key: str) -> str
+    needs { http.Client }
+    fails { http.ClientError, http.InvalidHeader }
+{
+    let ask = GenerateRequest {
+        contents: [Content { role: "user", parts: [Part { text: prompt.clone() }] }],
+        generation_config: GenerationConfig { temperature: 0.3, max_output_tokens: 512 },
+    }
+    let req = http.ClientRequest.post("$GEMINI_URL/${model}:generateContent")
+        .with_header("x-goog-api-key", api_key)?
+        .with_json(ask)
+    let answer = http.Client.execute(req)?.filter_status_ok()?.json<GenerateResponse>()?
+    if answer.candidates.len() == 0 { return "" }
+    if answer.candidates[0].content is .Some(content) {
+        if content.parts.len() > 0 { return content.parts[0].text.clone() }
+    }
+    ""
+}

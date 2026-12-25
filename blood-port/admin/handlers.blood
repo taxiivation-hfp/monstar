@@ -1,0 +1,102 @@
+/// `/api/admin`, the development tools. Ported from admin.v1.routes.ts and admin.v1.controller.ts.
+namespace monstar.admin
+
+/// Route table; `handle` takes the index into it.
+pub fn routes() -> Vec<http.Endpoint> {
+    [
+        http.get_route("/api/admin/invalidate-cache"),
+        http.post_route("/api/admin/ai-overview/regenerate"),
+        http.post_route("/api/admin/{unitcode}/ai-overview/regenerate"),
+    ]
+}
+
+@derive(std.Json)
+priv struct AllBody { message: str, result: monstar.ai.Totals }
+
+@derive(std.Json)
+priv struct SkippedBody { message: str, result: monstar.ai.Outcome }
+
+@derive(std.Json)
+priv struct UpdatedBody {
+    message: str,
+    overview: Option<monstar.units.AiOverview>,
+    result: monstar.ai.Outcome,
+}
+
+@derive(std.Json)
+priv struct FailedBody { error: str, result: monstar.ai.Outcome }
+
+/// JavaScript's `Boolean(value)`.
+priv fn truthy(v: std.json.Value) -> bool {
+    match v {
+        .Null => false,
+        .Bool { value } => value,
+        .Str { value } => value.len() > 0,
+        .Number { .. } => (v.as_f64() ?? 0.0) != 0.0,
+        .List { .. } | .Object { .. } => true,
+    }
+}
+
+priv fn force_of(body: std.json.Value, fallback: bool) -> bool {
+    if body.get_view("force") is .Some(v) { truthy(v) } else { fallback }
+}
+
+priv fn regenerate_all(body: std.json.Value) -> http.Response
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock }
+    fails { sql.Error }
+{
+    let delay = monstar.ai.DEFAULT_DELAY_MS
+    if body.get_view("delayMs") is .Some(v) {
+        if v.as_f64() is .Some(ms) { delay = ms.to_i64() }
+    }
+    let result = monstar.ai.generate_for_all(force_of(body, false), delay)?
+    http.Response.json(200, AllBody { message: "AI overviews regeneration completed", result })
+}
+
+priv fn regenerate_unit(code: str, body: std.json.Value) -> http.Response
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock }
+    fails { sql.Error }
+{
+    let .Some(u) = monstar.units.find_by_code(code)? else {
+        return monstar.error_response(404, "Unit not found")
+    }
+    let result = monstar.ai.generate_for_unit(u, force_of(body, true))?
+    if result.status == "skipped" {
+        return http.Response.json(200, SkippedBody { message: "No regeneration required", result })
+    }
+    if result.status == "updated" {
+        let overview: Option<monstar.units.AiOverview> = .None
+        if monstar.units.find_by_id(u.id)? is .Some(now) { overview = now.ai_overview.clone() }
+        return http.Response.json(200, UpdatedBody { message: "AI overview updated", overview, result })
+    }
+    http.Response.json(500, FailedBody { error: "Failed to regenerate AI overview", result })
+}
+
+/// Answers the route with index `route` in `routes()`, and 404 to all of them unless this is a
+/// development build off the production machine.
+pub fn handle(route: u32, req: http.Request) -> http.Response
+    needs { sql.Db, monstar.cache.Cache, http.Client, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail }
+{
+    if !monstar.is_development() || monstar.is_production_machine() { return http.Response.status(404) }
+    monstar.csrf_guard(req)?
+    match route {
+        0 => {
+            monstar.cache.Cache.invalidate("*")
+            monstar.message_response(200, "Successfully invalidated all cache")
+        }
+        1 => {
+            let body = monstar.units.json_body(req)?
+            regenerate_all(body) catch {
+                e => monstar.error_response(500, "Failed to regenerate AI overviews: ${std.text.show(e)}"),
+            }
+        }
+        2 => {
+            let body = monstar.units.json_body(req)?
+            regenerate_unit(monstar.path_param(req, 0), body) catch {
+                e => monstar.error_response(500, "Failed to regenerate AI overview: ${std.text.show(e)}"),
+            }
+        }
+        _ => http.Response.status(404),
+    }
+}

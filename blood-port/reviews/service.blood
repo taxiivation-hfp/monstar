@@ -1,0 +1,145 @@
+/// Review rules: who may write a review, and what a reaction does. Ported from review.service.ts.
+namespace monstar.reviews
+
+/// The most liked reviews, `n` of them: 10 when `n` is not positive, 50 at most.
+pub fn fetch_most_liked(n: i64) -> Vec<Review> needs { sql.Db } fails { sql.Error } {
+    let limit: i64 = if n <= 0 { 10 } else if n > 50 { 50 } else { n }
+    with_units(find_rows(sql"ORDER BY r.likes DESC, r.id LIMIT $limit")?, true)?
+}
+
+/// The reviews of the unit with this code.
+pub fn fetch_by_unit(code: str) -> Vec<Review> needs { sql.Db } fails { monstar.Fail, sql.Error } {
+    let unit = monstar.units.fetch_by_code(code)?
+    let rows = find_rows(sql"WHERE r.unit_id = ${unit.id} ORDER BY r.created_at, r.id")?
+    let out: Vec<Review> = []
+    for r in rows { out.push(plain(r)) }
+    out
+}
+
+/// The reviews a user wrote, with their units.
+pub fn fetch_by_user(user_id: str) -> Vec<Review> needs { sql.Db } fails { sql.Error } {
+    with_units(find_rows(sql"WHERE r.author_id = $user_id ORDER BY r.created_at, r.id")?, false)?
+}
+
+priv fn fetch_row(id: str) -> ReviewRow needs { sql.Db } fails { monstar.Fail, sql.Error } {
+    let .Some(r) = find_row(id)? else { fail monstar.not_found("Review not found") }
+    r
+}
+
+/// Creates `author_id`'s review of a unit. A user reviews a unit once.
+pub fn create_review(code: str, author_id: str, body: std.json.Value) -> Review
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let low = std.text.lower(code)
+    let .Some(unit) = monstar.units.find_by_code(low)? else {
+        fail monstar.not_found("Unit with code $low not found in DB")
+    }
+    let earlier = sql"SELECT count(*) FROM reviews WHERE author_id = $author_id AND unit_id = ${unit.id}".scalar<i64>()?
+    if earlier > 0 { fail monstar.conflict("You have already reviewed this unit") }
+
+    let draft = read_draft(body, Draft {}, true)?
+    draft.description = collapse_newlines(draft.description)
+    let id = insert(unit.id, author_id, draft)?
+    recalculate_averages(unit.id)?
+    plain(fetch_row(id)?)
+}
+
+/// The review, when `user_id` is its author or an admin; `refusal` is the 401's message.
+priv fn fetch_writable(review_id: str, user_id: str, refusal: str) -> ReviewRow
+    needs { sql.Db }
+    fails { monstar.Fail, sql.Error }
+{
+    let r = fetch_row(review_id)?
+    let .Some(actor) = find_actor(user_id)? else { fail monstar.not_found("Requesting user not found") }
+    if r.author_id != actor.id && !actor.admin { fail monstar.not_authorized(refusal) }
+    r
+}
+
+/// Changes the fields `body` names, for the review's author or an admin.
+pub fn update_review(review_id: str, user_id: str, body: std.json.Value) -> Review
+    needs { sql.Db, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    let allowed: Vec<str> = ["title", "semester", "grade", "year", "overallRating", "relevancyRating", "facultyRating", "contentRating", "description"]
+    if !monstar.units.has_only_keys(body, allowed) {
+        fail monstar.unprocessable("Disallowed fields present in update data")
+    }
+    let r = fetch_writable(review_id, user_id, "Unauthorized to update review")?
+    let stored = Draft {
+        title: r.title.clone(),
+        semester: r.semester.clone(),
+        year: r.year,
+        grade: r.grade.clone(),
+        overall: r.overall,
+        relevancy: r.relevancy,
+        faculty: r.faculty,
+        content: r.content,
+        description: r.description.clone(),
+    }
+    write(review_id, read_draft(body, move stored, false)?)?
+    recalculate_averages(r.unit_id)?
+    plain(fetch_row(review_id)?)
+}
+
+/// Deletes a review, for its author or an admin.
+pub fn delete_review(review_id: str, user_id: str) needs { sql.Db } fails { monstar.Fail, sql.Error } {
+    let r = fetch_writable(review_id, user_id, "You are not authorized to delete this review")?
+    let _ = sql"DELETE FROM reviews WHERE id = $review_id".exec()?
+    recalculate_averages(r.unit_id)?
+}
+
+priv struct Change { likes: i64, dislikes: i64, liked: bool, disliked: bool }
+
+/// Gives, takes back or switches the user's reaction, and returns how the counts moved.
+priv fn react(review_id: str, user_id: str, like: bool) -> Change
+    needs { sql.Db, std.sys.Clock }
+    fails { sql.Error }
+{
+    let kind = if like { "like" } else { "dislike" }
+    let now = monstar.now_ms()
+    sql.tx_write(|mut tx: sql.Tx| -> Change {
+        let liked = tx.scalar<i64>(sql"SELECT count(*) FROM reactions WHERE user_id = $user_id AND review_id = $review_id AND kind = 'like'")? > 0
+        let disliked = tx.scalar<i64>(sql"SELECT count(*) FROM reactions WHERE user_id = $user_id AND review_id = $review_id AND kind = 'dislike'")? > 0
+        let now_liked = like && !liked
+        let now_disliked = !like && !disliked
+
+        let _ = tx.exec(sql"DELETE FROM reactions WHERE user_id = $user_id AND review_id = $review_id")?
+        if now_liked || now_disliked {
+            let _ = tx.exec(sql"INSERT INTO reactions(user_id, review_id, kind) VALUES($user_id, $review_id, $kind)")?
+        }
+        let c = Change {
+            likes: step(liked, now_liked),
+            dislikes: step(disliked, now_disliked),
+            liked: now_liked,
+            disliked: now_disliked,
+        }
+        let _ = tx.exec(sql"UPDATE reviews SET likes = likes + ${c.likes}, dislikes = dislikes + ${c.dislikes}, updated_at = $now WHERE id = $review_id")?
+        c
+    })?
+}
+
+priv fn step(before: bool, after: bool) -> i64 {
+    if before == after { 0 } else if after { 1 } else { -1 }
+}
+
+/// Toggles the user's like, or dislike when `like` is false; a review never keeps both. The author
+/// is told of a new like, and a like taken back takes its notification along. As in the original,
+/// a notification that fails doesn't fail the reaction.
+pub fn toggle_reaction(review_id: str, user_id: str, like: bool) -> Toggled
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let r = fetch_row(review_id)?
+    if find_actor(user_id)? is .None { fail monstar.not_found("User not found") }
+    let c = react(review_id, user_id, like)?
+    if c.likes > 0 {
+        let _ = (try monstar.notifications.create_for_reaction(user_id, review_id)).ok()
+    } else if c.likes < 0 {
+        let _ = (try monstar.notifications.delete_for_reaction(r.author_id, review_id)).ok()
+    }
+    let review = plain(r)
+    review.likes += c.likes
+    review.dislikes += c.dislikes
+    Toggled { review, reactions: Reactions { liked: c.liked, disliked: c.disliked } }
+}
