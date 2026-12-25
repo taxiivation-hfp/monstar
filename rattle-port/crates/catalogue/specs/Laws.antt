@@ -1,0 +1,210 @@
+-- Not checked by any tool yet.
+-- What a reader of the unit list can rely on.
+-- Not proved: that sorting keeps every unit. `arrange` claims it by a contract, which nothing here checks.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.catalogue.specs use
+    Listed, Wanted, allows_offerings, allows_reviews, alphabetic, by, by_text, contains, digits_within,
+    has_offering, highest, is_empty, lower, lowest, matches, most_reviews, page, starts
+from native.Bool use eqb, leb, ltb
+from native.List use
+    drop, drop-drop, get_or, get_or-drop, get_or-take, length, length-take, take, take-add
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Filter
+
+contains-nothing : (text : List ℕ) → contains text [] ≡ true
+contains-nothing [] = refl
+contains-nothing (x ∷ xs) = refl
+
+abbrev pub no_filter : Wanted
+no_filter = record {
+  search = [];
+  faculties = [];
+  levels = [];
+  semesters = [];
+  campuses = [];
+  show_reviewed = false;
+  show_unreviewed = false;
+  hide_no_offerings = false;
+}
+
+pub no_filter-matches : (unit : Listed) → matches no_filter unit ≡ true
+no_filter-matches unit = grind (contains-nothing unit.code)
+
+lower-lower : (b : ℕ) → lower (lower b) ≡ lower b
+lower-lower b = grind
+
+starts-lower : (text wanted : List ℕ) → starts (map lower text) (map lower wanted) ≡ starts text wanted
+starts-lower [] [] = refl
+starts-lower (x ∷ xs) [] = refl
+starts-lower [] (y ∷ ys) = refl
+starts-lower (x ∷ xs) (y ∷ ys) = rw (lower-lower x, lower-lower y, starts-lower xs ys) refl
+
+-- The case of neither side matters to a search.
+pub contains-lower : (text wanted : List ℕ) → contains (map lower text) (map lower wanted) ≡ contains text wanted
+contains-lower [] wanted = starts-lower [] wanted
+contains-lower (x ∷ xs) wanted = rw (starts-lower (x ∷ xs) wanted, contains-lower xs wanted) refl
+
+-- With both flags set, only units without reviews are left.
+pub unreviewed-wins : (reviewed : Bool) (count : ℕ) → allows_reviews reviewed true count ≡ eqb count 0
+unreviewed-wins reviewed count = refl
+
+has_offering-some : (semesters campuses : List (List ℕ)) (offerings : List (List ℕ × List ℕ))
+    → has_offering semesters campuses offerings ≡ true → is_empty offerings ≡ false
+has_offering-some semesters campuses [] h = grind
+has_offering-some semesters campuses (x ∷ xs) h = refl
+
+-- A unit without offerings never passes a filter by semester or campus, or `hideNoOfferings`.
+pub allows_offerings-some : (semesters campuses : List (List ℕ)) (hide : Bool) (offerings : List (List ℕ × List ℕ))
+    → (hide || not (is_empty semesters && is_empty campuses)) ≡ true
+    → allows_offerings semesters campuses hide offerings ≡ true
+    → is_empty offerings ≡ false
+allows_offerings-some semesters campuses hide [] some h = grind
+allows_offerings-some semesters campuses hide (x ∷ xs) some h = refl
+
+-- ---- Sort. Each order is total, antisymmetric up to its keys and transitive, so that a list of
+-- units with their own ids has just one sorted form.
+
+by_text-total : (a b : List ℕ) (r s : Bool) → (r || s) ≡ true → (by_text a b r || by_text b a s) ≡ true
+by_text-total [] [] r s h = h
+by_text-total [] (y ∷ ys) r s h = refl
+by_text-total (x ∷ xs) [] r s h = refl
+by_text-total (x ∷ xs) (y ∷ ys) r s h = grind (by_text-total xs ys r s h)
+
+by_text-antisym : (a b : List ℕ) (r s : Bool)
+    → by_text a b r ≡ true → by_text b a s ≡ true → (a ≡ b) × (r ≡ true) × (s ≡ true)
+by_text-antisym [] [] r s h k = (refl, h, k)
+by_text-antisym [] (y ∷ ys) r s h k = absurd grind
+by_text-antisym (x ∷ xs) [] r s h k = absurd grind
+by_text-antisym (x ∷ xs) (y ∷ ys) r s h k = grind (by_text-antisym xs ys r s)
+
+by_text-trans : (a b c : List ℕ) (r s t : Bool) → (r ≡ true → s ≡ true → t ≡ true)
+    → by_text a b r ≡ true → by_text b c s ≡ true → by_text a c t ≡ true
+by_text-trans [] [] [] r s t f h k = f h k
+by_text-trans [] [] (z ∷ zs) r s t f h k = refl
+by_text-trans [] (y ∷ ys) [] r s t f h k = absurd grind
+by_text-trans [] (y ∷ ys) (z ∷ zs) r s t f h k = refl
+by_text-trans (x ∷ xs) [] c r s t f h k = absurd grind
+by_text-trans (x ∷ xs) (y ∷ ys) [] r s t f h k = absurd grind
+by_text-trans (x ∷ xs) (y ∷ ys) (z ∷ zs) r s t f h k = grind (by_text-trans xs ys zs r s t f)
+
+pub alphabetic-total : (a b : List ℕ × ℕ) → (alphabetic a b || alphabetic b a) ≡ true
+alphabetic-total a b = by_text-total a.0 b.0 (leb a.1 b.1) (leb b.1 a.1) grind
+
+pub alphabetic-antisym : (a b : List ℕ × ℕ)
+    → alphabetic a b ≡ true → alphabetic b a ≡ true → (a.0 ≡ b.0) × (a.1 ≡ b.1)
+alphabetic-antisym a b h k =
+    let both = by_text-antisym a.0 b.0 (leb a.1 b.1) (leb b.1 a.1) h k in (both.0, grind only (both.1, both.2))
+
+pub alphabetic-trans : (a b c : List ℕ × ℕ)
+    → alphabetic a b ≡ true → alphabetic b c ≡ true → alphabetic a c ≡ true
+alphabetic-trans a b c = by_text-trans a.0 b.0 c.0 (leb a.1 b.1) (leb b.1 c.1) (leb a.1 c.1) grind
+
+pub most_reviews-total : (a b : ℕ × ℕ) → (most_reviews a b || most_reviews b a) ≡ true
+most_reviews-total a b = grind
+
+pub most_reviews-antisym : (a b : ℕ × ℕ)
+    → most_reviews a b ≡ true → most_reviews b a ≡ true → (a.0 ≡ b.0) × (a.1 ≡ b.1)
+most_reviews-antisym a b h k = grind
+
+pub most_reviews-trans : (a b c : ℕ × ℕ)
+    → most_reviews a b ≡ true → most_reviews b c ≡ true → most_reviews a c ≡ true
+most_reviews-trans a b c h k = grind
+
+pub highest-total : (a b : ℕ × ℕ × ℕ) → (highest a b || highest b a) ≡ true
+highest-total a b = grind
+
+pub highest-antisym : (a b : ℕ × ℕ × ℕ)
+    → highest a b ≡ true → highest b a ≡ true → (a.1 ≡ b.1) × (a.2 ≡ b.2)
+highest-antisym a b h k = grind
+
+pub highest-trans : (a b c : ℕ × ℕ × ℕ) → highest a b ≡ true → highest b c ≡ true → highest a c ≡ true
+highest-trans a b c h k = grind
+
+pub lowest-total : (a b : ℕ × ℕ × ℕ) → (lowest a b || lowest b a) ≡ true
+lowest-total a b = grind
+
+pub lowest-antisym : (a b : ℕ × ℕ × ℕ)
+    → lowest a b ≡ true → lowest b a ≡ true → (a.1 ≡ b.1) × (a.2 ≡ b.2)
+lowest-antisym a b h k = grind
+
+pub lowest-trans : (a b c : ℕ × ℕ × ℕ) → lowest a b ≡ true → lowest b c ≡ true → lowest a c ≡ true
+lowest-trans a b c h k = grind
+
+-- A unit without reviews never stands ahead of one with reviews, in either order.
+pub highest-empty-last : (a b : ℕ × ℕ × ℕ) → a.0 ≡ 0 → 0 < b.0 → highest a b ≡ false
+highest-empty-last a b h k = grind
+
+pub lowest-empty-last : (a b : ℕ × ℕ × ℕ) → a.0 ≡ 0 → 0 < b.0 → lowest a b ≡ false
+lowest-empty-last a b h k = grind
+
+-- ---- Pages
+
+pub page-bound : (offset limit : ℕ) (items : List ℕ) → length (page offset limit items) ≤ limit
+page-bound offset limit items = omega (length-take limit (drop offset items))
+
+-- Two pages in a row are one larger page.
+pub page-join : (offset first second : ℕ) (items : List ℕ)
+    → page offset first items ++ page (offset + first) second items ≡ page offset (first + second) items
+page-join offset first second items =
+    ap (λ rest. take first (drop offset items) ++ take second rest) (sym (drop-drop first offset items))
+    ∙ sym (take-add first second (drop offset items))
+
+abbrev pub member : ℕ → List ℕ → Bool
+member it [] = false
+member it (x ∷ xs) = eqb x it || member it xs
+
+abbrev pub no_repeats : List ℕ → Bool
+no_repeats [] = true
+no_repeats (x ∷ xs) = not (member x xs) && no_repeats xs
+
+member-append : (it : ℕ) (s t : List ℕ) → member it (s ++ t) ≡ (member it s || member it t)
+member-append it [] t = refl
+member-append it (x ∷ s) t = grind (member-append it s t)
+
+append-apart : (it : ℕ) (s t : List ℕ)
+    → no_repeats (s ++ t) ≡ true → member it s ≡ true → member it t ≡ false
+append-apart it [] t h k = absurd grind
+append-apart it (x ∷ s) t h k = grind (append-apart it s t, member-append x s t)
+
+drop-no-repeats : (n : ℕ) (xs : List ℕ) → no_repeats xs ≡ true → no_repeats (drop n xs) ≡ true
+drop-no-repeats zero xs h = h
+drop-no-repeats (suc n) [] h = refl
+drop-no-repeats (suc n) (x ∷ xs) h = grind (drop-no-repeats n xs)
+
+take-absent : (it n : ℕ) (xs : List ℕ) → member it xs ≡ false → member it (take n xs) ≡ false
+take-absent it zero xs h = refl
+take-absent it (suc n) [] h = refl
+take-absent it (suc n) (x ∷ xs) h = grind (take-absent it n xs)
+
+take-no-repeats : (n : ℕ) (xs : List ℕ) → no_repeats xs ≡ true → no_repeats (take n xs) ≡ true
+take-no-repeats zero xs h = refl
+take-no-repeats (suc n) [] h = refl
+take-no-repeats (suc n) (x ∷ xs) h = grind (take-no-repeats n xs, take-absent x n xs)
+
+-- No unit is on two pages in a row, if the list has each unit once.
+pub pages-apart : (it offset first second : ℕ) (items : List ℕ)
+    → no_repeats items ≡ true
+    → member it (page offset first items) ≡ true
+    → member it (page (offset + first) second items) ≡ false
+pages-apart it offset first second items h =
+    append-apart it (page offset first items) (page (offset + first) second items)
+      (ap no_repeats (page-join offset first second items)
+        ∙ take-no-repeats (first + second) (drop offset items) (drop-no-repeats offset items h))
+
+-- ---- Card labels
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (x ∷ xs) = leb 48 x && leb x 57 && all_digits xs
+
+all_digits-append : (s t : List ℕ) → all_digits (s ++ t) ≡ (all_digits s && all_digits t)
+all_digits-append [] t = refl
+all_digits-append (x ∷ s) t = grind (all_digits-append s t)
+
+pub digits_within-digits : (fuel n : ℕ) → n ≤ fuel → all_digits (digits_within fuel n) ≡ true
+digits_within-digits zero n h = grind
+digits_within-digits (suc fuel) n h =
+    grind (digits_within-digits fuel (n / 10), all_digits-append (digits_within fuel (n / 10)) ((48 + n % 10) ∷ []))

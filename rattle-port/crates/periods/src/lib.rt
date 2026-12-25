@@ -1,0 +1,208 @@
+// Not checked by any tool yet.
+//! Teaching period names, from `teaching-periods.ts`.
+//!
+//! An offering here is just its period's name. Lengths count bytes where the original counts UTF-16
+//! units, which is the same for ASCII.
+
+#![targets("x86_64-linux")]
+
+/// The handbook's names and the short ones. Short names of the same length show in this order.
+const NAMES: [(&str, &str); 46] = [
+    ("First semester", "Sem 1"),
+    ("Second semester", "Sem 2"),
+    ("First semester (extended)", "Sem 1 Ext"),
+    ("Second semester (extended)", "Sem 2 Ext"),
+    ("First semester - alternate", "Sem 1 Alt"),
+    ("Second semester - alternate", "Sem 2 Alt"),
+    ("First semester (Northern)", "Sem 1 North"),
+    ("Second semester (Northern)", "Sem 2 North"),
+    ("First semester (Northern) - alternate", "Sem 1 North Alt"),
+    ("Summer semester A", "Summer A"),
+    ("Summer semester B", "Summer B"),
+    ("Summer semester A - alternate", "Summer A Alt"),
+    ("Summer semester B - alternate", "Summer B Alt"),
+    ("Winter semester", "Winter"),
+    ("Winter semester - alternate", "Winter Alt"),
+    ("Term 1", "Term 1"),
+    ("Term 2", "Term 2"),
+    ("Term 3", "Term 3"),
+    ("Term 4", "Term 4"),
+    ("Trimester 1", "Tri 1"),
+    ("Trimester 2", "Tri 2"),
+    ("Trimester 3", "Tri 3"),
+    ("Teaching period 1", "TP 1"),
+    ("Teaching period 2", "TP 2"),
+    ("Teaching period 3", "TP 3"),
+    ("Teaching period 4", "TP 4"),
+    ("Teaching period 5", "TP 5"),
+    ("Teaching period 6", "TP 6"),
+    ("MBA teaching period 1", "MBA 1"),
+    ("MBA teaching period 2", "MBA 2"),
+    ("Research quarter 1", "RQ 1"),
+    ("Research quarter 2", "RQ 2"),
+    ("Research quarter 3", "RQ 3"),
+    ("Research quarter 4", "RQ 4"),
+    ("Monash Indonesia term 1", "MI Term 1"),
+    ("Monash Indonesia term 2", "MI Term 2"),
+    ("Monash Indonesia term 3", "MI Term 3"),
+    ("Monash Indonesia term 4", "MI Term 4"),
+    ("Monash Indonesia semester 1", "MI Sem 1"),
+    ("Monash Indonesia semester 2", "MI Sem 2"),
+    ("Full year", "Full Year"),
+    ("Full year extended", "Full Year Ext"),
+    ("Summer semester A to First semester", "Summer A-Sem 1"),
+    ("Second semester to Summer semester A", "Sem 2-Summer A"),
+    ("Second semester to First semester", "Sem 2-Sem 1"),
+    ("October intake teaching period, Malaysia campus", "Oct MY"),
+];
+
+/// A name that isn't in the table stays as it is.
+#[total]
+pub fn short_name(name: &str) -> &str
+    ensures { result.now ≡ specs.short_name name.now }
+{
+    let mut at = 0;
+    while at < NAMES.len() {
+        let (full, short) = NAMES[at];
+        if full == name {
+            return short;
+        }
+        at += 1;
+    }
+    name
+}
+
+/// The handbook's name for a short name (`fullPeriodName`).
+#[total]
+pub fn full_name(name: &str) -> &str
+    ensures { result.now ≡ specs.full_name name.now }
+{
+    let mut at = 0;
+    while at < NAMES.len() {
+        let (full, short) = NAMES[at];
+        if short == name {
+            return full;
+        }
+        at += 1;
+    }
+    name
+}
+
+/// A short name's place in the table. Unknown names share the place after the last, as `Infinity` does.
+#[total]
+fn rank(short: &str) -> usize
+    ensures { result ≡ specs.rank short.now }
+{
+    let mut at = 0;
+    while at < NAMES.len() {
+        if NAMES[at].1 == short {
+            return at;
+        }
+        at += 1;
+    }
+    at
+}
+
+/// Whether `a` shows ahead of `b`: the shorter one, then the one listed first.
+#[total]
+pub fn is_before(a: &str, b: &str) -> bool
+    ensures { result ≡ specs.is_before a.now b.now }
+{
+    a.len() < b.len() || (a.len() == b.len() && rank(a) < rank(b))
+}
+
+#[total]
+fn contains(names: &[String], name: &str) -> bool
+    ensures { result ≡ specs.member name.now names.now }
+{
+    for it in names {
+        if it.as_str() == name {
+            return true;
+        }
+    }
+    false
+}
+
+/// Each name once, at its first place, as in a JavaScript `Set`.
+#[total]
+pub fn distinct(names: &[String]) -> Vec<String>
+    ensures { result ≡ specs.distinct names.now }
+{
+    let mut kept: Vec<String> = Vec::new();
+    for name in names {
+        if !contains(kept.as_slice(), name.as_str()) {
+            kept.push(String::from(name.as_str()));
+        }
+    }
+    kept
+}
+
+/// Goes after its equals, so the sort is stable.
+#[total]
+fn insert(sorted: &mut Vec<String>, name: &str)
+    ensures { sorted.new ≡ specs.insert specs.is_before name.now sorted.old }
+{
+    let mut at = 0;
+    while at < sorted.len() && !is_before(name, sorted[at].as_str()) {
+        at += 1;
+    }
+    sorted.insert(at, String::from(name));
+}
+
+/// The short names of a unit's periods, shortest first (`shortPeriodNames`).
+#[total]
+pub fn short_period_names(periods: &[String]) -> Vec<String>
+    ensures value { result ≡ specs.short_period_names periods.now }
+    ensures no_longer { length result ≤ length periods.now }
+{
+    let once = distinct(periods);
+    let mut sorted: Vec<String> = Vec::new();
+    for period in once.as_slice() {
+        insert(&mut sorted, short_name(period.as_str()));
+    }
+    sorted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(periods: &[&str]) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for period in periods {
+            names.push(String::from(*period));
+        }
+        short_period_names(names.as_slice())
+    }
+
+    #[test]
+    fn shortens_each_period_once() {
+        assert!(shown(&["First semester", "First semester", "Teaching period 3"]) == ["TP 3", "Sem 1"]);
+    }
+
+    #[test]
+    fn shortest_first_then_the_list() {
+        let names = shown(&["Full year", "Winter semester", "Trimester 2", "Second semester", "First semester"]);
+        assert!(names == ["Sem 1", "Sem 2", "Tri 2", "Winter", "Full Year"]);
+    }
+
+    #[test]
+    fn unknown_after_known_of_its_length() {
+        assert!(shown(&["Other", "Second semester"]) == ["Sem 2", "Other"]);
+    }
+
+    /// Two unknown names of one length keep the order in which they came.
+    #[test]
+    fn unknown_names_are_stable() {
+        assert!(shown(&["Zebra", "Apple"]) == ["Zebra", "Apple"]);
+    }
+
+    #[test]
+    fn full_names() {
+        assert!(full_name("Oct MY") == "October intake teaching period, Malaysia campus");
+        assert!(full_name("No Offerings in 2027") == "No Offerings in 2027");
+        for (full, short) in NAMES {
+            assert!(short_name(full) == short && full_name(short) == full);
+        }
+    }
+}

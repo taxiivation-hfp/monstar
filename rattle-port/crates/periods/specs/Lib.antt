@@ -1,0 +1,117 @@
+-- Not checked by any tool yet.
+-- What `periods` promises. A name is the list of its bytes.
+from Prim.Native.Nat use suc, zero, ℕ
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌∷◌
+from text.TextBytes use bytes
+
+pub mod Laws
+
+-- The handbook's name, then the short one.
+abbrev pub table : List (List ℕ × List ℕ)
+table = [
+  (bytes "First semester", bytes "Sem 1"),
+  (bytes "Second semester", bytes "Sem 2"),
+  (bytes "First semester (extended)", bytes "Sem 1 Ext"),
+  (bytes "Second semester (extended)", bytes "Sem 2 Ext"),
+  (bytes "First semester - alternate", bytes "Sem 1 Alt"),
+  (bytes "Second semester - alternate", bytes "Sem 2 Alt"),
+  (bytes "First semester (Northern)", bytes "Sem 1 North"),
+  (bytes "Second semester (Northern)", bytes "Sem 2 North"),
+  (bytes "First semester (Northern) - alternate", bytes "Sem 1 North Alt"),
+  (bytes "Summer semester A", bytes "Summer A"),
+  (bytes "Summer semester B", bytes "Summer B"),
+  (bytes "Summer semester A - alternate", bytes "Summer A Alt"),
+  (bytes "Summer semester B - alternate", bytes "Summer B Alt"),
+  (bytes "Winter semester", bytes "Winter"),
+  (bytes "Winter semester - alternate", bytes "Winter Alt"),
+  (bytes "Term 1", bytes "Term 1"),
+  (bytes "Term 2", bytes "Term 2"),
+  (bytes "Term 3", bytes "Term 3"),
+  (bytes "Term 4", bytes "Term 4"),
+  (bytes "Trimester 1", bytes "Tri 1"),
+  (bytes "Trimester 2", bytes "Tri 2"),
+  (bytes "Trimester 3", bytes "Tri 3"),
+  (bytes "Teaching period 1", bytes "TP 1"),
+  (bytes "Teaching period 2", bytes "TP 2"),
+  (bytes "Teaching period 3", bytes "TP 3"),
+  (bytes "Teaching period 4", bytes "TP 4"),
+  (bytes "Teaching period 5", bytes "TP 5"),
+  (bytes "Teaching period 6", bytes "TP 6"),
+  (bytes "MBA teaching period 1", bytes "MBA 1"),
+  (bytes "MBA teaching period 2", bytes "MBA 2"),
+  (bytes "Research quarter 1", bytes "RQ 1"),
+  (bytes "Research quarter 2", bytes "RQ 2"),
+  (bytes "Research quarter 3", bytes "RQ 3"),
+  (bytes "Research quarter 4", bytes "RQ 4"),
+  (bytes "Monash Indonesia term 1", bytes "MI Term 1"),
+  (bytes "Monash Indonesia term 2", bytes "MI Term 2"),
+  (bytes "Monash Indonesia term 3", bytes "MI Term 3"),
+  (bytes "Monash Indonesia term 4", bytes "MI Term 4"),
+  (bytes "Monash Indonesia semester 1", bytes "MI Sem 1"),
+  (bytes "Monash Indonesia semester 2", bytes "MI Sem 2"),
+  (bytes "Full year", bytes "Full Year"),
+  (bytes "Full year extended", bytes "Full Year Ext"),
+  (bytes "Summer semester A to First semester", bytes "Summer A-Sem 1"),
+  (bytes "Second semester to Summer semester A", bytes "Sem 2-Summer A"),
+  (bytes "Second semester to First semester", bytes "Sem 2-Sem 1"),
+  (bytes "October intake teaching period, Malaysia campus", bytes "Oct MY")
+]
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+abbrev pub short_in : List (List ℕ × List ℕ) → List ℕ → List ℕ
+short_in [] name = name
+short_in (row ∷ rows) name = cond (same row.0 name) row.1 (short_in rows name)
+
+abbrev pub full_in : List (List ℕ × List ℕ) → List ℕ → List ℕ
+full_in [] name = name
+full_in (row ∷ rows) name = cond (same row.1 name) row.0 (full_in rows name)
+
+abbrev pub rank_in : List (List ℕ × List ℕ) → List ℕ → ℕ
+rank_in [] name = 0
+rank_in (row ∷ rows) name = cond (same row.1 name) 0 (suc (rank_in rows name))
+
+abbrev pub short_name : List ℕ → List ℕ
+short_name = short_in table
+
+abbrev pub full_name : List ℕ → List ℕ
+full_name = full_in table
+
+abbrev pub rank : List ℕ → ℕ
+rank = rank_in table
+
+abbrev pub shows_before : (ℕ × ℕ) → (ℕ × ℕ) → Bool
+shows_before a b = ltb a.0 b.0 || (eqb a.0 b.0 && ltb a.1 b.1)
+
+abbrev pub is_before : List ℕ → List ℕ → Bool
+is_before a b = shows_before (length a, rank a) (length b, rank b)
+
+abbrev pub member : List ℕ → List (List ℕ) → Bool
+member name [] = false
+member name (x ∷ xs) = same x name || member name xs
+
+abbrev pub without : List ℕ → List (List ℕ) → List (List ℕ)
+without name [] = []
+without name (x ∷ xs) = cond (same x name) (without name xs) (x ∷ without name xs)
+
+abbrev pub distinct : List (List ℕ) → List (List ℕ)
+distinct [] = []
+distinct (x ∷ xs) = x ∷ without x (distinct xs)
+
+abbrev pub insert : (List ℕ → List ℕ → Bool) → List ℕ → List (List ℕ) → List (List ℕ)
+insert before name [] = name ∷ []
+insert before name (x ∷ xs) = cond (before name x) (name ∷ x ∷ xs) (x ∷ insert before name xs)
+
+abbrev pub sort_onto : (List ℕ → List ℕ → Bool) → List (List ℕ) → List (List ℕ) → List (List ℕ)
+sort_onto before sorted [] = sorted
+sort_onto before sorted (x ∷ xs) = sort_onto before (insert before x sorted) xs
+
+abbrev pub short_period_names : List (List ℕ) → List (List ℕ)
+short_period_names periods = sort_onto is_before [] (map short_name (distinct periods))

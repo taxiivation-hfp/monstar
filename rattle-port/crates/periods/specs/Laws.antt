@@ -1,0 +1,181 @@
+-- Not checked by any tool yet.
+-- What a reader of the unit cards can rely on.
+-- Not proved: that `short_period_names` never repeats a name. It is false for an unknown period that
+-- is spelled like a short name, such as "Sem 1" beside "First semester".
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.periods.specs use
+    distinct, full_in, full_name, insert, is_before, member, rank, rank_in, same, short_in, short_name,
+    short_period_names, shows_before, sort_onto, table, without
+from native.Bool use eqb, leb, ltb
+from native.List use length, length-map
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub same-refl : (a : List ℕ) → same a a ≡ true
+same-refl [] = refl
+same-refl (x ∷ xs) = grind (same-refl xs)
+
+pub same-eq : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same-eq [] [] h = refl
+same-eq [] (y ∷ ys) h = grind
+same-eq (x ∷ xs) [] h = grind
+same-eq (x ∷ xs) (y ∷ ys) h = grind (same-eq xs ys)
+
+-- ---- Names. The lemmas hold for any table, and a computation checks this one.
+
+abbrev never_longer : List (List ℕ × List ℕ) → Bool
+never_longer [] = true
+never_longer (row ∷ rows) = leb (length row.1) (length row.0) && never_longer rows
+
+short_in-bound :
+    (rows : List (List ℕ × List ℕ)) (name : List ℕ) → never_longer rows ≡ true → length (short_in rows name) ≤ length name
+short_in-bound [] name h = grind
+short_in-bound (row ∷ rows) name h = grind (same-eq row.0 name, short_in-bound rows name)
+
+-- A short name is never longer than the name that it stands for.
+pub short-bound : (name : List ℕ) → length (short_name name) ≤ length name
+short-bound name = short_in-bound table name refl
+
+abbrev pub knows : List (List ℕ × List ℕ) → List ℕ → Bool
+knows [] name = false
+knows (row ∷ rows) name = same row.0 name || knows rows name
+
+abbrev goes_back : (List ℕ → List ℕ) → List (List ℕ × List ℕ) → Bool
+goes_back back [] = true
+goes_back back (row ∷ rows) = same (back row.1) row.0 && goes_back back rows
+
+short_in-back : (back : List ℕ → List ℕ) (rows : List (List ℕ × List ℕ)) (name : List ℕ)
+    → goes_back back rows ≡ true → knows rows name ≡ true → back (short_in rows name) ≡ name
+short_in-back back [] name h k = grind
+short_in-back back (row ∷ rows) name h k =
+    grind (same-eq row.0 name, same-eq (back row.1) row.0, short_in-back back rows name)
+
+-- For a period of the handbook, the tooltip shows the name that was shortened.
+pub full-short : (name : List ℕ) → knows table name ≡ true → full_name (short_name name) ≡ name
+full-short name k = short_in-back full_name table name refl k
+
+rank_in-bound : (rows : List (List ℕ × List ℕ)) (name : List ℕ) → rank_in rows name ≤ length rows
+rank_in-bound [] name = grind
+rank_in-bound (row ∷ rows) name = grind (rank_in-bound rows name)
+
+-- ---- Duplicates
+
+abbrev pub no_repeats : List (List ℕ) → Bool
+no_repeats [] = true
+no_repeats (x ∷ xs) = not (member x xs) && no_repeats xs
+
+without-gone : (name : List ℕ) (xs : List (List ℕ)) → member name (without name xs) ≡ false
+without-gone name [] = refl
+without-gone name (x ∷ xs) = grind (without-gone name xs)
+
+without-member : (other name : List ℕ) (xs : List (List ℕ))
+    → member other xs ≡ false → member other (without name xs) ≡ false
+without-member other name [] h = refl
+without-member other name (x ∷ xs) h = grind (without-member other name xs)
+
+without-repeats : (name : List ℕ) (xs : List (List ℕ)) → no_repeats xs ≡ true → no_repeats (without name xs) ≡ true
+without-repeats name [] h = refl
+without-repeats name (x ∷ xs) h = grind (without-repeats name xs, without-member x name xs)
+
+without-absent : (name : List ℕ) (xs : List (List ℕ)) → member name xs ≡ false → without name xs ≡ xs
+without-absent name [] h = refl
+without-absent name (x ∷ xs) h = grind (without-absent name xs)
+
+pub distinct-no-repeats : (xs : List (List ℕ)) → no_repeats (distinct xs) ≡ true
+distinct-no-repeats [] = refl
+distinct-no-repeats (x ∷ xs) =
+    grind (without-gone x (distinct xs), without-repeats x (distinct xs), distinct-no-repeats xs)
+
+distinct-same : (xs : List (List ℕ)) → no_repeats xs ≡ true → distinct xs ≡ xs
+distinct-same [] h = refl
+distinct-same (x ∷ xs) h = grind (distinct-same xs, without-absent x xs)
+
+pub distinct-twice : (xs : List (List ℕ)) → distinct (distinct xs) ≡ distinct xs
+distinct-twice xs = distinct-same (distinct xs) (distinct-no-repeats xs)
+
+without-other : (other name : List ℕ) (xs : List (List ℕ))
+    → same name other ≡ false → member other (without name xs) ≡ member other xs
+without-other other name [] h = refl
+without-other other name (x ∷ xs) h = grind (without-other other name xs, same-eq x name)
+
+-- No name is lost, and none is made up.
+pub distinct-member : (name : List ℕ) (xs : List (List ℕ)) → member name (distinct xs) ≡ member name xs
+distinct-member name [] = refl
+distinct-member name (x ∷ xs) = grind (distinct-member name xs, without-other name x (distinct xs))
+
+without-length : (name : List ℕ) (xs : List (List ℕ)) → length (without name xs) ≤ length xs
+without-length name [] = grind
+without-length name (x ∷ xs) = grind (without-length name xs)
+
+distinct-length : (xs : List (List ℕ)) → length (distinct xs) ≤ length xs
+distinct-length [] = grind
+distinct-length (x ∷ xs) = grind (distinct-length xs, without-length x (distinct xs))
+
+-- ---- Order
+
+shows_before-one-way : (a b : ℕ × ℕ) → shows_before a b ≡ true → shows_before b a ≡ false
+shows_before-one-way a b h = grind
+
+pub before-one-way : (a b : List ℕ) → is_before a b ≡ true → is_before b a ≡ false
+before-one-way a b = shows_before-one-way (length a, rank a) (length b, rank b)
+
+mod _ (before : List ℕ → List ℕ → Bool) where
+  -- No name comes ahead of the one that shows just before it.
+  abbrev pub in_order : List (List ℕ) → Bool
+  in_order [] = true
+  in_order (x ∷ []) = true
+  in_order (x ∷ y ∷ ys) = not (before y x) && in_order (y ∷ ys)
+
+  insert-in-order :
+      ((a b : List ℕ) → before a b ≡ true → before b a ≡ false)
+      → (name : List ℕ) (xs : List (List ℕ)) → in_order xs ≡ true → in_order (insert before name xs) ≡ true
+  insert-in-order one-way name [] h = refl
+  insert-in-order one-way name (x ∷ []) h = grind (one-way name x)
+  insert-in-order one-way name (x ∷ y ∷ ys) h =
+      grind (one-way name x, one-way name y, insert-in-order one-way name (y ∷ ys))
+
+  sort_onto-in-order :
+      ((a b : List ℕ) → before a b ≡ true → before b a ≡ false)
+      → (sorted xs : List (List ℕ)) → in_order sorted ≡ true → in_order (sort_onto before sorted xs) ≡ true
+  sort_onto-in-order one-way sorted [] h = h
+  sort_onto-in-order one-way sorted (x ∷ xs) h =
+      sort_onto-in-order one-way (insert before x sorted) xs (insert-in-order one-way x sorted h)
+
+  insert-length : (name : List ℕ) (xs : List (List ℕ)) → length (insert before name xs) ≡ suc (length xs)
+  insert-length name [] = refl
+  insert-length name (x ∷ xs) = grind (insert-length name xs)
+
+  sort_onto-length : (sorted xs : List (List ℕ)) → length (sort_onto before sorted xs) ≡ length sorted + length xs
+  sort_onto-length sorted [] = grind
+  sort_onto-length sorted (x ∷ xs) =
+      grind (sort_onto-length (insert before x sorted) xs, insert-length x sorted)
+
+  insert-member : (other name : List ℕ) (xs : List (List ℕ))
+      → member other (insert before name xs) ≡ (same name other || member other xs)
+  insert-member other name [] = refl
+  insert-member other name (x ∷ xs) = grind (insert-member other name xs)
+
+  sort_onto-member : (other : List ℕ) (sorted xs : List (List ℕ))
+      → member other (sort_onto before sorted xs) ≡ (member other sorted || member other xs)
+  sort_onto-member other sorted [] = grind
+  sort_onto-member other sorted (x ∷ xs) =
+      grind (sort_onto-member other (insert before x sorted) xs, insert-member other x sorted)
+
+-- The chips are shortest first, then as the table lists them.
+pub names-in-order : (periods : List (List ℕ)) → in_order is_before (short_period_names periods) ≡ true
+names-in-order periods =
+    sort_onto-in-order is_before before-one-way [] (map short_name (distinct periods)) refl
+
+-- There is a chip for each distinct period.
+pub names-length : (periods : List (List ℕ)) → length (short_period_names periods) ≡ length (distinct periods)
+names-length periods =
+    sort_onto-length is_before [] (map short_name (distinct periods))
+    ∙ omega (length-map (distinct periods) short_name)
+
+pub names-bound : (periods : List (List ℕ)) → length (short_period_names periods) ≤ length periods
+names-bound periods = omega (names-length periods, distinct-length periods)
+
+pub names-member : (name : List ℕ) (periods : List (List ℕ))
+    → member name (short_period_names periods) ≡ member name (map short_name (distinct periods))
+names-member name periods = sort_onto-member is_before name [] (map short_name (distinct periods))

@@ -1,0 +1,155 @@
+-- Not checked by any tool yet.
+-- What `catalogue` promises. A text is the list of its bytes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from native.List use drop, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from text.TextBytes use bytes
+
+pub mod Laws
+
+-- ---- Filter
+
+pub record Wanted : Type 0 where
+  pub search : List ℕ
+  pub faculties : List (List ℕ)
+  pub levels : List ℕ
+  pub semesters : List (List ℕ)
+  pub campuses : List (List ℕ)
+  pub show_reviewed : Bool
+  pub show_unreviewed : Bool
+  pub hide_no_offerings : Bool
+
+-- An offering is its period and its location, and `reviews` is their number.
+pub record Listed : Type 0 where
+  pub code : List ℕ
+  pub name : List ℕ
+  pub school : List ℕ
+  pub level : ℕ
+  pub offerings : List (List ℕ × List ℕ)
+  pub reviews : ℕ
+
+abbrev pub lower : ℕ → ℕ
+lower b = cond (leb 65 b && leb b 90) (b + 32) b
+
+abbrev pub starts : List ℕ → List ℕ → Bool
+starts _ [] = true
+starts [] (_ ∷ _) = false
+starts (x ∷ xs) (y ∷ ys) = eqb (lower x) (lower y) && starts xs ys
+
+abbrev pub contains : List ℕ → List ℕ → Bool
+contains [] wanted = starts [] wanted
+contains (x ∷ xs) wanted = starts (x ∷ xs) wanted || contains xs wanted
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+abbrev pub among : List (List ℕ) → List ℕ → Bool
+among [] value = false
+among (x ∷ xs) value = same x value || among xs value
+
+abbrev pub allows : List (List ℕ) → List ℕ → Bool
+allows [] value = true
+allows (x ∷ xs) value = among (x ∷ xs) value
+
+abbrev pub among_numbers : List ℕ → ℕ → Bool
+among_numbers [] value = false
+among_numbers (x ∷ xs) value = eqb x value || among_numbers xs value
+
+abbrev pub allows_level : List ℕ → ℕ → Bool
+allows_level [] value = true
+allows_level (x ∷ xs) value = among_numbers (x ∷ xs) value
+
+abbrev pub allows_school : List (List ℕ) → List ℕ → Bool
+allows_school faculties school = allows (map (λ it. bytes "Faculty of " ++ it) faculties) school
+
+abbrev pub has_offering : List (List ℕ) → List (List ℕ) → List (List ℕ × List ℕ) → Bool
+has_offering semesters campuses [] = false
+has_offering semesters campuses (x ∷ xs) =
+    (allows semesters x.0 && allows campuses x.1) || has_offering semesters campuses xs
+
+abbrev pub is_empty : {A : Type 0} → List A → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub allows_offerings : List (List ℕ) → List (List ℕ) → Bool → List (List ℕ × List ℕ) → Bool
+allows_offerings semesters campuses hide offerings =
+    cond (is_empty semesters && is_empty campuses) (not hide || not (is_empty offerings))
+      (has_offering semesters campuses offerings)
+
+abbrev pub allows_reviews : Bool → Bool → ℕ → Bool
+allows_reviews reviewed unreviewed count = cond unreviewed (eqb count 0) (not reviewed || ltb 0 count)
+
+abbrev pub matches : Wanted → Listed → Bool
+matches wanted unit =
+    (contains unit.code wanted.search || contains unit.name wanted.search)
+    && allows_school wanted.faculties unit.school
+    && allows_level wanted.levels unit.level
+    && allows_offerings wanted.semesters wanted.campuses wanted.hide_no_offerings unit.offerings
+    && allows_reviews wanted.show_reviewed wanted.show_unreviewed unit.reviews
+
+abbrev pub all_below : ℕ → List ℕ → Bool
+all_below bound [] = true
+all_below bound (x ∷ xs) = ltb x bound && all_below bound xs
+
+-- ---- Sort. Each order compares its keys in turn, and the id is the last one.
+
+abbrev pub is_sort : List ℕ → Bool
+is_sort name =
+    same name (bytes "Alphabetic") || same name (bytes "Most Reviews")
+    || same name (bytes "Highest Overall") || same name (bytes "Lowest Overall")
+
+abbrev pub by : ℕ → ℕ → Bool → Bool
+by a b rest = ltb a b || (eqb a b && rest)
+
+abbrev pub by_text : List ℕ → List ℕ → Bool → Bool
+by_text [] [] rest = rest
+by_text [] (_ ∷ _) rest = true
+by_text (_ ∷ _) [] rest = false
+by_text (x ∷ xs) (y ∷ ys) rest = by x y (by_text xs ys rest)
+
+-- The code and the id.
+abbrev pub alphabetic : (List ℕ × ℕ) → (List ℕ × ℕ) → Bool
+alphabetic a b = by_text a.0 b.0 (leb a.1 b.1)
+
+-- The number of reviews and the id.
+abbrev pub most_reviews : (ℕ × ℕ) → (ℕ × ℕ) → Bool
+most_reviews a b = by b.0 a.0 (leb a.1 b.1)
+
+abbrev pub empty_last : ℕ → ℕ
+empty_last reviews = cond (eqb reviews 0) 1 0
+
+-- The number of reviews, the rating and the id.
+abbrev pub highest : (ℕ × ℕ × ℕ) → (ℕ × ℕ × ℕ) → Bool
+highest a b = by (empty_last a.0) (empty_last b.0) (by b.1 a.1 (leb a.2 b.2))
+
+abbrev pub lowest : (ℕ × ℕ × ℕ) → (ℕ × ℕ × ℕ) → Bool
+lowest a b = by (empty_last a.0) (empty_last b.0) (by a.1 b.1 (leb a.2 b.2))
+
+-- ---- Pages
+
+abbrev pub page : ℕ → ℕ → List ℕ → List ℕ
+page offset limit items = take limit (drop offset items)
+
+-- ---- Card labels
+
+abbrev pub digits_within : ℕ → ℕ → List ℕ
+digits_within zero n = (48 + n) ∷ []
+digits_within (suc fuel) n = cond (ltb n 10) [] (digits_within fuel (n / 10)) ++ ((48 + n % 10) ∷ [])
+
+abbrev pub decimal : ℕ → List ℕ
+decimal n = digits_within n n
+
+abbrev pub reviews_text : ℕ → List ℕ
+reviews_text count =
+    cond (ltb 1 count) (decimal count ++ bytes " reviews")
+      (cond (ltb 0 count) (bytes "1 review") (bytes "No reviews"))
+
+abbrev pub no_offerings_label : Bool → ℕ → List ℕ
+no_offerings_label discontinued year =
+    cond discontinued (bytes "Discontinued")
+      (bytes "No Offerings" ++ cond (ltb 0 year) (bytes " in " ++ decimal year) [])
