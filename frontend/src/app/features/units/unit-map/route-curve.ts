@@ -9,7 +9,7 @@ function corners(steps: Point[]): Point[] {
     const [ux, uy] = [b[0] - a[0], b[1] - a[1]];
     const [vx, vy] = [d[0] - c[0], d[1] - c[1]];
     const cross = ux * vy - uy * vx;
-    if (Math.abs(cross) < 1e-3 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) {
+    if (Math.abs(cross) <= 1e-3 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) {
       return null;
     }
     const t = ((c[0] - a[0]) * vy - (c[1] - a[1]) * vx) / cross;

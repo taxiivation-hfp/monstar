@@ -54,4 +54,9 @@ describe('routeCurve', () => {
       cut.forEach((n, i) => expect(n).toBeCloseTo(plain[i], 1));
     });
   }
+
+  it('draws a route without length', () => {
+    const still = Array.from({ length: 48 }, (): Point => [5, 5]);
+    expect(line().curve(routeCurve)(still)).not.toContain('NaN');
+  });
 });
