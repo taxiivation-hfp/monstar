@@ -8,7 +8,7 @@ from Rattle.documents.specs use Tree, branch, same as same_text, trees, word
 from Rattle.json.crate.needs use tree-returns-goal
 from Rattle.json.specs use
     ShowFields, ShowValues, Shows, Value, array, boolean, chars, fields, keys, null, number, object, values
-from RattleGenerated.Prelude use Bool, List, [], cond, inl, inr, refl, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, [], cond, false, inl, inr, refl, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
 from RattleIeee.Float use Float
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
@@ -68,7 +68,7 @@ tree-returns known = elim known.match-value.branch [
       show-as _ (number h.in-Number.field-0) _ h.in-Number.is (h.into_bytes.result, h.value-is)
   | inr (inr (inr (inl h))) ↦
       show-as _ (chars h.in-String.field-0) _ h.in-String.is
-        (grind_qf (h.value-is, h.to_vec-in-String.ensures.value, h.as_bytes.ensures.same))
+        (grind_qf only (h.value-is, h.bytes_of.ensures.value))
   | inr (inr (inr (inr (inl h)))) ↦
       show-array _ _ _ h.loop-item.item-iterator h.new.result h.loop-item.items h.in-Array.is h.value-is
         h.new.ensures.value (grind_qf (h.next.ensures.value, h.in-None.is)) h.loop-item.invariant

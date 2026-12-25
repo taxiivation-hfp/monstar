@@ -3,7 +3,16 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Prim.Native.Nat use suc, zero
-from Rattle.store.crate.needs use script-to_fixed-nearest-requires-goal
+from Rattle.store.crate.needs use
+    script-to_fixed-nearest-requires-goal, units-level_of-returns-goal, units-levels_of-loop-level-preserved-goal
+from Rattle.catalogue.specs use among_numbers
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.store.specs use among_levels, is_level
+from Rattle.store.specs.Laws use among-added, kept, lost
+from RattleIeee.Compare use eq
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
     ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
@@ -11,7 +20,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
 from native.List use drop_of_length-le
 from native.Nat use mod-eq_of_lt, one-le-pow, pow-le-pow_right
 from std.List use append-nil, append_assoc, map
-from std.Path use ap, sym, ◌∙◌
+from std.Path use ap, subst, sym, ◌∙◌
 
 pub map-append : {A B : Type 0} (f : A → B) (xs ys : List A) → map f (xs ++ ys) ≡ map f xs ++ map f ys
 map-append f [] ys = refl
@@ -29,3 +38,53 @@ power-stays n small =
 
 pub script-to_fixed-nearest-requires {𝓁} : script-to_fixed-nearest-requires-goal {𝓁}
 script-to_fixed-nearest-requires known = power-stays _ known.shl-3.passed
+
+-- ---- Levels
+
+-- `whole` is what `as u64` makes of the double, and `back` is that as a double.
+stands : (level back : Float) (whole : ℕ) → back ≡ of_int binary64 (pos (whole % 2 ^ 32)) → whole < 2 ^ 32
+    → is_level level whole ≡ eq level back
+stands level back whole from small =
+    let same : whole % 2 ^ 32 ≡ whole = mod-eq_of_lt {n = whole} {m = 2 ^ 32} small in
+    sym (ap (eq level) (from ∙ ap (λ it. of_int binary64 (pos it)) same))
+
+pub units-level_of-returns {𝓁} : units-level_of-returns-goal {𝓁}
+units-level_of-returns known =
+    let level = known.args.level in
+    let cast : known.cast-whole.result ≡ float_as_unsigned 64 level = known.cast-whole.ensures.value in
+    elim known.after-if-whole-truncating_cast.branch [
+      | inl h ↦ λ n small.
+          let small-whole : known.cast-whole.result < 2 ^ 32 = omega h.if-whole-truncating_cast.is in
+          let is = stands level h.from.result known.cast-whole.result h.from.ensures.value small-whole ∙ h.if-level-from.is in
+          ap (λ it. eqb it n) (h.value-is ∙ cast)
+          ∙ kept level (subst (λ it. is_level level it ≡ true) cast is) n small
+      | inr h ↦ λ n small.
+          let other : float_as_unsigned 64 level < 2 ^ 32 → is_level level (float_as_unsigned 64 level) ≡ false = λ fits.
+            elim h.not-then-whole-truncating_cast.branch [
+              | inl b ↦ absurd (omega (b.if-whole-truncating_cast.is, cast, fits))
+              | inr b ↦
+                  subst (λ it. is_level level it ≡ false) cast
+                    (stands level b.from.result known.cast-whole.result b.from.ensures.value (omega (cast, fits)) ∙ b.if-level-from.is)
+            ] in
+          let none : eqb known.after-if-whole-truncating_cast.value n ≡ false = grind_qf (h.value-is, small) in
+          none ∙ sym (lost level other n small)
+    ]
+
+level-added : (all after : List ℕ) (x : Float) (left rest : List Float) (value n : ℕ)
+    → left ≡ x ∷ rest
+    → after ≡ all ++ (value ∷ [])
+    → eqb value n ≡ is_level x n
+    → (among_numbers after n || among_levels rest n) ≡ (among_numbers all n || among_levels left n)
+level-added all after x left rest value n next pushed same =
+    grind (next, pushed, same, among-added all value n)
+
+pub units-levels_of-loop-level-preserved {𝓁} : units-levels_of-loop-level-preserved-goal {𝓁}
+units-levels_of-loop-level-preserved known =
+    let next : known.loop-level.level-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      grind_qf (known.next.ensures.value, known.in-Some.is) in
+    let pushed = known.push.ensures.value in
+    (grind (known.loop-level.invariant.0, next, pushed),
+      λ n small.
+        level-added known.loop-level.all known.borrow-push.new known.in-Some.field-0.now known.loop-level.level-iterator
+          known.borrow-next.new known.level_of.result n next pushed (known.level_of.ensures.value n small)
+        ∙ known.loop-level.invariant.1 n small)

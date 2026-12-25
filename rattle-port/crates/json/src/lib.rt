@@ -114,7 +114,7 @@ fn tree(value: &Value) -> Tree
         Value::Bool(true) => Tree::Word(b"true".to_vec()),
         Value::Bool(false) => Tree::Word(b"false".to_vec()),
         Value::Number(number) => Tree::Word(number_text(*number).into_bytes()),
-        Value::String(text) => Tree::Text(text.as_bytes().to_vec()),
+        Value::String(text) => Tree::Text(bytes_of(text)),
         Value::Array(all) => {
             let mut items = Vec::new();
             for item in all {
@@ -126,12 +126,18 @@ fn tree(value: &Value) -> Tree
             let mut keys = Vec::new();
             let mut items = Vec::new();
             for field in fields {
-                keys.push(field.0.as_bytes().to_vec());
+                keys.push(bytes_of(&field.0));
                 items.push(tree(&field.1));
             }
             Tree::Branch { is_object: true, keys, items }
         }
     }
+}
+
+fn bytes_of(text: &String) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    text.as_bytes().to_vec()
 }
 
 /// JavaScript's text for a number. It has an exponent from 1e21 up and below 1e-6.
@@ -193,13 +199,13 @@ fn value(tree: Tree) -> Option<Value>
 fn word_value(word: Vec<u8>) -> Option<Value>
     ensures { (it : specs.Value) → result ≡ Some it → specs.value_in (specs.word word) ≡ Some it }
 {
-    if word.as_slice() == b"null" {
+    if word.as_slice() == b"null".as_slice() {
         return Some(Value::Null);
     }
-    if word.as_slice() == b"true" {
+    if word.as_slice() == b"true".as_slice() {
         return Some(Value::Bool(true));
     }
-    if word.as_slice() == b"false" {
+    if word.as_slice() == b"false".as_slice() {
         return Some(Value::Bool(false));
     }
     let text = String::from_utf8(word).ok()?;
@@ -208,10 +214,10 @@ fn word_value(word: Vec<u8>) -> Option<Value>
 
 /// Leaves each key once, at its first place and with its last value. `keeps-last` and `comes-once` in `specs/Laws.antt` say
 /// that of `merged`.
-fn keep_last<T>(given: Vec<(String, T)>) -> Vec<(String, T)>
+fn keep_last(given: Vec<(String, Value)>) -> Vec<(String, Value)>
     ensures { result ≡ specs.merged [] given }
 {
-    let mut fields: Vec<(String, T)> = Vec::new();
+    let mut fields: Vec<(String, Value)> = Vec::new();
     // Where each key is, so that a long object doesn't take quadratic time. The keys can come from a request, which can't
     // slow a tree down as it could a hash map with a known seed.
     let mut places: BTreeMap<String, usize> = BTreeMap::new();
