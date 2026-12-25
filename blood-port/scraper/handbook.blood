@@ -99,7 +99,8 @@ pub fn sitemap_items(page: str) -> Vec<SitemapItem> {
     let base = "$HANDBOOK_URL/"
     for loc in sitemap_locs(page) {
         if !loc.starts_with(base) { continue }
-        let parts = loc[base.len()..loc.len()].split("/")
+        let rest = loc[base.len()..loc.len()].to_owned()
+        let parts = rest.split("/")
         if parts.len() != 3 { continue }
         let known = parts[1] == "units" || parts[1] == "courses" || parts[1] == "aos"
         if known && is_year(parts[0]) && is_item_code(parts[2]) {

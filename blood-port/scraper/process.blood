@@ -87,7 +87,7 @@ pub fn monplan_requisites(alone: Vec<std.json.Value>, checks: Vec<std.json.Value
 /// from both, sorted and without the unit itself; the handbook's prerequisites and corequisites
 /// stand in where MonPlan has none.
 pub fn merge_requisites(code: str, monplan: Option<MergedRequisites>, handbook: HandbookRequisites) -> MergedRequisites {
-    let out = monplan ?? MergedRequisites {}
+    let out = if monplan is .Some(m) { m.clone() } else { MergedRequisites {} }
     out.prohibitions.append_cloned(handbook.prohibitions)
     out.prohibitions.retain(|x: str| -> bool { x != code })
     out.prohibitions.sort()

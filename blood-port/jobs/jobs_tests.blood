@@ -75,7 +75,7 @@ test "jobs are read from Notion, sanitised and cached" {
 
                 assert http.call(.Post, "/api/v2/jobs/refresh-cache").status == 401
                 let token = monstar.sign_access_token("u1", false)?
-                assert http.call(.Post, "/api/v2/jobs/refresh-cache", headers: "Cookie: access_token=$token").status == 200
+                assert http.call(.Post, "/api/v2/jobs/refresh-cache", "Cookie: access_token=$token").status == 200
                 let _ = http.call(.Get, "/api/v2/jobs")
                 assert http.ClientStubCtrl.request_count() == 4
             }
@@ -119,17 +119,17 @@ test "only admins change logos" {
             let whole = "$name$file--XX--\r\n"
 
             assert http.call(.Put, "/api/v2/jobs/logos").status == 401
-            assert http.call(.Put, "/api/v2/jobs/logos", headers: "$form$user", body: whole).status == 403
-            assert monstar.testing.body(http.call(.Put, "/api/v2/jobs/logos", headers: "$form$admin", body: "$file--XX--\r\n")).contains("Organisation name is required")
-            assert monstar.testing.body(http.call(.Put, "/api/v2/jobs/logos", headers: "$form$admin", body: "$name--XX--\r\n")).contains("Logo file is required")
+            assert http.call(.Put, "/api/v2/jobs/logos", "$form$user", whole).status == 403
+            assert monstar.testing.body(http.call(.Put, "/api/v2/jobs/logos", "$form$admin", "$file--XX--\r\n")).contains("Organisation name is required")
+            assert monstar.testing.body(http.call(.Put, "/api/v2/jobs/logos", "$form$admin", "$name--XX--\r\n")).contains("Logo file is required")
 
-            let saved = http.call(.Put, "/api/v2/jobs/logos", headers: "$form$admin", body: whole)
+            let saved = http.call(.Put, "/api/v2/jobs/logos", "$form$admin", whole)
             assert saved.status == 200
             assert monstar.testing.body(saved).contains(r#""organisation":"acme","logoUrl":"https://img.example/orgs/abc.png""#)
             assert find_logos()?.len() == 1
 
-            assert http.call(.Delete, "/api/v2/jobs/logos/ACME", headers: "Cookie: access_token=$admin").status == 200
-            assert http.call(.Delete, "/api/v2/jobs/logos/ACME", headers: "Cookie: access_token=$admin").status == 404
+            assert http.call(.Delete, "/api/v2/jobs/logos/ACME", "Cookie: access_token=$admin").status == 200
+            assert http.call(.Delete, "/api/v2/jobs/logos/ACME", "Cookie: access_token=$admin").status == 404
         }
     }
 }

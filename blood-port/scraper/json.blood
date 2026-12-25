@@ -27,7 +27,7 @@ priv fn list_at(v: std.json.Value, key: str) -> Vec<std.json.Value> {
     let out: Vec<std.json.Value> = []
     let .Some(list) = v.get_view(key) else { return out }
     for i in 0..list.len() {
-        if list.at_view(i) is .Some(x) { out.push(x.clone()) }
+        if list.at_view(i) is .Some(x) { out.push(x.to_owned()) }
     }
     out
 }

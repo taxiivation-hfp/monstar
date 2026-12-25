@@ -124,7 +124,8 @@ pub fn request_text(req: http.Request, name: str) -> Option<str> {
     let kind = req.header("Content-Type") ?? ""
     if !kind.starts_with("multipart/form-data") { return monstar.form_first(req, name) }
     let .Some(cut) = (try kind.find("boundary=")).ok() else { return .None }
-    let tail = kind[cut + 9..kind.len()].split(";")
+    let rest = kind[cut + 9..kind.len()].to_owned()
+    let tail = rest.split(";")
     let boundary = tail[0].trim().replace("\"", "")
     if boundary.len() == 0 { return .None }
     let body = req.body_bytes()

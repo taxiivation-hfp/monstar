@@ -89,7 +89,7 @@ test "units are split over sitemaps by first letter" {
 }
 
 test "fixtures in Mongo extended JSON load without secrets" {
-    provide { std.sys.MemFs, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, sql.sqlite.Memory } {
         monstar.db.init()?
         std.sys.Fs.make_dir_all("fixtures")?
         std.sys.write_text("fixtures/units.json", r#"[{"_id":{"$oid":"u1"},"unitCode":"fit1008","name":"Algorithms","reviews":[{"$oid":"r1"}],"avgOverallRating":4,"level":1,"creditPoints":6,"school":"IT","academicOrg":"Software","scaBand":"2","requisites":null,"offerings":[{"location":"Clayton","mode":"On","name":"S1","period":"First semester","_id":{"$oid":"o1"}}],"tags":["most-reviews"],"aiOverview":{"summary":"Good","generatedAt":{"$date":"2025-09-22T11:29:24.907Z"},"model":"m","totalReviewsConsidered":1,"reviewSampleSize":1}}]"#)?

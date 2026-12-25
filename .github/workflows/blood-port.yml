@@ -63,6 +63,26 @@ jobs:
           set -o pipefail
           blood test --engine vm 2>&1 | tee test.log | tail -c 200000
 
+      - name: List units over HTTP
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          PORT: 8099
+          PRODUCTION_MACHINE: "false"
+          MONSTAR_DB: ${{ runner.temp }}/monstar.db
+          JWT_SECRET: only-for-this-runner-0123456789abcdef
+        run: |
+          set -o pipefail
+          blood build -o "$RUNNER_TEMP/monstar" 2>&1 | tee build.log | tail -c 60000
+          "$RUNNER_TEMP/monstar" seed ../backend/src/shared/testing/fixtures 2>&1 | tee serve.log
+          "$RUNNER_TEMP/monstar" >> serve.log 2>&1 & pid=$!
+          trap 'kill $pid; tail -20 serve.log' EXIT
+          sleep 2
+          curl -fsS -i "http://127.0.0.1:$PORT/api/v2/units/filter?limit=2" | tee http.log | head -c 3000
+          for path in / /list /jobs /auth /terms-and-conditions /privacy /changelog /styles.css /unit/fit2095 /map/fit2095 /nope /api/v2/reviews/popular /api/v2/units /api/v1/csrf-token; do
+            curl -s -o /dev/null -w "%{http_code} %{size_download}B %{time_total}s $path\n" "http://127.0.0.1:$PORT$path" | tee -a http.log
+          done
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -2,7 +2,7 @@
 /// tests can set them.
 namespace monstar
 
-pub shareable service Config {
+pub service Config {
     /// The named setting, or `None` when it is unset or empty.
     fn setting(name: str) -> Option<str>;
 }

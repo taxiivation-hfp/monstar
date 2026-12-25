@@ -25,8 +25,12 @@ priv fn serve(port: u16) -> u8
             http.serve(port)?
             0u8
         } catch {
+            std.sys.IoError { .. } => {
+                say("Cannot listen on port $port")
+                1u8
+            }
             e => {
-                say("Server stopped: ${std.text.show(e)}")
+                say("Conflicting routes: ${std.text.show(e)}")
                 1u8
             }
         }
@@ -72,8 +76,20 @@ pub fn main() -> u8 {
                 }
             }
         } catch {
+            monstar.scripts.ScriptError { message } => {
+                say(message)
+                1u8
+            }
+            monstar.scraper.ScrapeError { message } => {
+                say(message)
+                1u8
+            }
+            monstar.Fail { message, .. } => {
+                say(message)
+                1u8
+            }
             e => {
-                say(std.text.show(e))
+                say("Database: ${std.text.show(e)}")
                 1u8
             }
         }
