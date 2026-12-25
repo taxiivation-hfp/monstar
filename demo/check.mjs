@@ -219,20 +219,25 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   await check('teaching period, campus and sort menus', async () => {
     await go('list');
     await total();
-    await page.locator('p-multiselect').first().click();
-    await page.locator('.p-multiselect-items').waitFor();
+    await page.locator('app-dropdown').first().click();
+    await page.locator('[role=listbox]').waitFor();
     await shot('list-periods');
     await page
-      .locator('.p-multiselect-item', { hasText: 'Research quarter 1' })
+      .locator('[role=option]', { hasText: 'Research quarter 1' })
       .click();
-    // Escape does not close it on a touch screen, and it can cover the button
-    await page.locator('h1').click();
-    await page.locator('.p-multiselect-panel').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await page.locator('[role=listbox]').waitFor({ state: 'detached' });
     const quarter = await total();
     await page.locator('button.clear').click();
     await page.waitForTimeout(500);
-    await page.locator('p-dropdown#sortByDropdown').click();
-    await page.locator('.p-dropdown-item', { hasText: 'Highest' }).click();
+    await page.locator('app-dropdown').nth(1).click();
+    await page.locator('[role=listbox]').waitFor();
+    await shot('list-campuses');
+    await page.keyboard.press('Escape');
+    await page.locator('#sortByDropdown').click();
+    await page.locator('[role=listbox]').waitFor();
+    await shot('list-sort');
+    await page.locator('[role=option]', { hasText: 'Highest' }).click();
     await page.waitForTimeout(500);
     await total();
     expect(page.url().includes('sort=Highest'), 'the sort in the address');
@@ -363,14 +368,14 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await go('unit/fit3171');
     await page.locator('app-review-card .review-card').first().waitFor();
     await page.getByRole('button', { name: 'Sort' }).click();
-    const options = page.locator('.p-listbox-item');
+    const options = page.locator('[role=option]');
     await options.nth(1).click();
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
     if (!(await options.first().isVisible()))
       await page.getByRole('button', { name: 'Sort' }).click();
     await options.first().waitFor();
-    const picked = page.locator('.p-listbox-item.p-highlight');
+    const picked = page.locator('[role=option][aria-selected=true]');
     await shot('unit-sort');
     const [label, second] = [
       await picked.allInnerTexts(),
@@ -385,6 +390,27 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
       'the selection to stay after picking it again'
     );
     return second.trim();
+  });
+
+  await check('job filters', async () => {
+    await go('jobs');
+    const cards = page.locator('.job-card:not(.skeleton-card)');
+    await cards.first().waitFor();
+    const all = await cards.count();
+    const pick = async (label, option) => {
+      await page.locator(`app-dropdown[label="${label}"]`).click();
+      await page.locator('[role=listbox]').waitFor();
+      await shot(`jobs-${label.replace(' ', '-')}`);
+      await page.locator('[role=option]', { hasText: option }).click();
+      await page.locator('[role=listbox]').waitFor({ state: 'detached' });
+      return cards.count();
+    };
+    const closed = await pick('Status', /^\s*Closed\s*$/i);
+    expect(closed > 0 && closed < all, `fewer than ${all} jobs, not ${closed}`);
+    expect((await pick('Status', 'All')) === all, 'all jobs again');
+    const graduate = await pick('Role type', /Graduate/i);
+    expect(graduate > 0 && graduate < all, `some jobs, not ${graduate}`);
+    return `${all} jobs, ${closed} closed, ${graduate} graduate`;
   });
 
   await check('title resets when leaving a page (#523)', async () => {

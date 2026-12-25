@@ -271,7 +271,7 @@ for (const width of [1280, 390]) {
     await k.where('after faculty');
     await k.tabTo(
       'semester',
-      { fn: () => !!document.activeElement?.closest('p-multiselect') },
+      { fn: () => !!document.activeElement?.closest('app-dropdown') },
       20
     );
     await k.key('ArrowDown', 400);
@@ -289,6 +289,7 @@ for (const width of [1280, 390]) {
     );
     await k.key('ArrowDown', 400);
     await k.key('ArrowDown', 200);
+    await k.shot('sort');
     await k.key('Enter', 900);
     await k.where('sorted');
     await k.live('sort');
@@ -318,19 +319,19 @@ for (const width of [1280, 390]) {
     await k.shot('menu');
     if (
       !(await k.page.evaluate(
-        () => !!document.activeElement?.closest('.p-listbox')
+        () => !!document.activeElement?.closest('[role=listbox]')
       ))
     )
       await k.tabTo(
         'an option',
-        { fn: () => !!document.activeElement?.closest('.p-listbox') },
+        { fn: () => !!document.activeElement?.closest('[role=listbox]') },
         6
       );
     await k.key('ArrowDown');
     await k.key('ArrowDown');
     await k.key('Enter', 700);
     k.expect(
-      !(await k.page.locator('.p-overlaypanel').count()),
+      !(await k.page.locator('[role=listbox]').count()),
       'the menu to close'
     );
     const f = await k.where('picked');
