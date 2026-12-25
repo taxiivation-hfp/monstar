@@ -20,14 +20,13 @@ import {
   Scroll,
 } from '@angular/router';
 import { UnitCardComponent } from '../unit-card/unit-card.component';
+import { DropdownComponent } from '@shared/dropdown/dropdown.component';
 import { SeoService } from '@shared/seo.service';
 import { ViewportService } from '@shared/viewport.service';
 import { CAMPUSES, SEMESTER_GROUPS } from '../enums';
 import { ButtonModule } from 'primeng/button';
-import { Dropdown, DropdownModule } from 'primeng/dropdown';
 import { InputSwitchModule } from 'primeng/inputswitch';
 import { InputTextModule } from 'primeng/inputtext';
-import { MultiSelectModule } from 'primeng/multiselect';
 import { ScrollTopModule } from 'primeng/scrolltop';
 import { SkeletonModule } from 'primeng/skeleton';
 import {
@@ -73,8 +72,7 @@ interface Place {
     SkeletonModule,
     CommonModule,
     InputSwitchModule,
-    DropdownModule,
-    MultiSelectModule,
+    DropdownComponent,
     ScrollTopModule,
   ],
   providers: [UnitDiscoveryService],
@@ -82,8 +80,7 @@ interface Place {
   styleUrl: './unit-list.component.scss',
 })
 export class UnitListComponent implements OnInit, OnDestroy {
-  @ViewChild('sortByDropdown') sortByDropdown!: Dropdown;
-  isSortByFocused: boolean = false;
+  @ViewChild('sortByDropdown') sortByDropdown!: DropdownComponent;
   isSearchFocused: boolean = false;
 
   // Sort options list for dropdown
@@ -306,12 +303,6 @@ export class UnitListComponent implements OnInit, OnDestroy {
     );
   }
 
-  /** A picker's words in the sentence: the first pick, then how many more. */
-  phrase(picked: string[] | null, none: string) {
-    if (!picked?.length) return none;
-    return picked.length > 1 ? `${picked[0]} +${picked.length - 1}` : picked[0];
-  }
-
   /**
    * Run an instant scroll, then slide the page in from where it was.
    *
@@ -357,21 +348,11 @@ export class UnitListComponent implements OnInit, OnDestroy {
       event.preventDefault();
       if (searchInput) {
         searchInput.focus();
-        this.sortByDropdown.hide();
       }
     }
     if (event.ctrlKey && event.key === 'f') {
       event.preventDefault();
-      if (this.sortByDropdown) {
-        if (!this.isSortByFocused) {
-          this.sortByDropdown.focus();
-          this.sortByDropdown.show();
-          this.isSortByFocused = true;
-        } else {
-          this.sortByDropdown.hide();
-          this.isSortByFocused = false;
-        }
-      }
+      this.sortByDropdown.toggle();
     }
     // Leaves the search bar
     if (event.key === 'Escape' && document.activeElement === searchInput) {
