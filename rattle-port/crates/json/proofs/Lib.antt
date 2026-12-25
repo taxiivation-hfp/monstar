@@ -3,12 +3,13 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use with_lists
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.core.specs.Numbers.FloatText use binary64, float_of
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.documents.specs use Tree, branch, same as same_text, trees, word
-from Rattle.json.crate.needs use tree-returns-goal
+from Rattle.json.crate.needs use tree-returns-goal, word_value-returns-goal
 from Rattle.json.specs use
     ShowFields, ShowValues, Shows, Value, array, boolean, chars, fields, keys, null, number, object, values
-from RattleGenerated.Prelude use Bool, List, [], cond, false, inl, inr, refl, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, Ok, Some, [], cond, false, inl, inr, refl, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
 from RattleIeee.Float use Float
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
@@ -77,3 +78,17 @@ tree-returns known = elim known.match-value.branch [
         (grind_qf (h.next-in-Object.ensures.value, h.in-None-next.is)) h.loop-field.invariant.0
         h.loop-field.invariant.1
 ]
+
+pub word_value-returns {𝓁} : word_value-returns-goal {𝓁}
+word_value-returns known = λ it result.
+    let x = known.in_ok-ok.field-0 in
+    let parsed : known.parse.result ≡ Ok x = grind_qf (known.ok.ensures.value, known.in_ok-ok.is) in
+    let read : float_of binary64 known.as_str.result.now ≡ Some x = (known.parse.ensures.value x).0 parsed in
+    let text : known.as_str.result.now ≡ known.args.word =
+      grind_qf (known.from_utf8.ensures.value, known.ok-text.ensures.value, known.in_ok-text.is,
+        known.as_str.ensures.value) in
+    let number-is : float_of binary64 known.args.word ≡ Some x = subst (λ l. float_of binary64 l ≡ Some x) text read in
+    grind_qf (number-is, result, known.same.ensures.value, known.if-same.is, known.same-2.ensures.value,
+      known.if-same-2.is, known.same-3.ensures.value, known.if-same-3.is, known.as_slice.ensures.value,
+      known.as_slice-2.ensures.value, known.as_slice-3.ensures.value, known.as_slice-4.ensures.value,
+      known.as_slice-5.ensures.value, known.as_slice-6.ensures.value)

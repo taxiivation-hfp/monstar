@@ -5,6 +5,7 @@ from Rattle.core.specs.Traits.Cmp use list_cmp, nat_cmp
 from Rattle.documents.crate.given use append-given, front-given, is_number-given, keep_last-given, parse-given, write-given
 from Rattle.documents.specs use Tree, base, front as front_of, inside, led, merged, place_of, reach, run, trees, write as written
 from Rattle.documents.specs.Steps use size, size_in
+from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.std.specs.Collections.BTree use IsValid, lookup
 from RattleGenerated.Prelude use [], List, cond, drop, eqb, length, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
 from RattleOwnership.References use MutValue, RefValue
@@ -52,7 +53,7 @@ parse = record {
   loop-i-measure = λ now. length now.text - now.i;
 }
 
-abbrev pub keep_last {𝓁} : (generics : _) → keep_last-given {𝓁, _} generics
+abbrev pub keep_last {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → keep_last-given {𝓁, _} generics
 keep_last generics = record {
   loop-field = λ now.
       (merged now.fields now.field-iterator ≡ merged [] now.args.given)
