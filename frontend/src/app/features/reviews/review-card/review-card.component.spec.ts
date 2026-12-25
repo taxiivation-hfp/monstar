@@ -47,7 +47,11 @@ describe('ReviewCardComponent', () => {
   const trigger = () =>
     fixture.nativeElement.querySelector('.top-right-button') as HTMLElement;
 
-  const popup = () => document.querySelector('.p-confirmpopup');
+  // PrimeNG 21 leaves a closed popup in the page until it has faded out
+  const popup = () =>
+    document.querySelector(
+      '.p-confirmpopup:not(.p-anchored-overlay-leave-active)'
+    );
 
   const popupButton = (label: string) =>
     Array.from(popup()?.querySelectorAll('button') ?? []).find(
