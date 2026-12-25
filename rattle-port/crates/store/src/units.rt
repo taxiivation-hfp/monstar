@@ -172,8 +172,8 @@ fn entry(unit: &Unit) -> catalogue::Entry
     ensures school { result.school ≡ unit.now.school }
     ensures level { result.level ≡ unit.now.level }
     ensures offerings {
-        map (λ it. (it.period, it.location)) result.offerings
-        ≡ map (λ it. (it.period, it.location)) unit.now.offerings
+        map {B = List ℕ × List ℕ} (λ it. (it.period, it.location)) result.offerings
+        ≡ map {B = List ℕ × List ℕ} (λ it. (it.period, it.location)) unit.now.offerings
     }
     ensures reviews { result.reviews ≡ length unit.now.reviews }
 {
