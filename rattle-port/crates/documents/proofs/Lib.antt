@@ -4,15 +4,21 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.alloc.specs.Lemmas.Global use always_ends
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
-from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
-from Rattle.documents.crate.needs use Tree-impl-Drop-drop-drop-value-items-ends-goal
-from Rattle.documents.specs use same
+from Rattle.core.specs.Lemmas.Traits.Cmp use list_ties, text_total
+from Rattle.core.specs.Traits.Cmp use is_eq, list_cmp, list_eq, nat_cmp
+from Rattle.documents.crate.needs use
+    Tree-impl-Drop-drop-drop-value-items-ends-goal, keep_last-in_bounds-value-goal, keep_last-loop-field-preserved-goal
+from Rattle.documents.specs use merged, place_of, put_field, same
+from Rattle.documents.specs.FieldLaws use place-added, place-below, place-kept, put-new, put-there
 from Rattle.documents.specs.Steps use
     item-smaller, label-array, label-none, label-some, not-one, only-one, step-far, step-off, step-on, step-still, size, take-front
-from RattleGenerated.Prelude use List, [], refl, ℕ, ◌∷◌, ◌≡◌
-from native.List use drop-drop, drop_of_length-le, length-drop
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.std.specs.Collections.BTree use IsValid, altered, lookup, seen
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from RattleGenerated.Prelude use List, None, Some, [], cond, inl, inr, length, refl, ℕ, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌
+from native.List use drop-drop, drop_of_length-le, get_elem?, length-drop, set
 from std.List use append-nil, append_assoc
-from std.Path use ap
+from std.Path use ap, subst, sym, ◌∙◌
 
 -- `==` on slices is the spec's `same`.
 pub eq-is-same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same xs ys
@@ -32,3 +38,115 @@ Tree-impl-Drop-drop-drop-value-items-ends known = λ _ limit within.
         let smaller = item-smaller known.in-Branch.items index item found in
         (record {}, omega (whole, smaller, within))),
       always_ends, λ _. tt)
+
+-- ---- Fields. `places` has where the key of each field is.
+
+text-same : (x y : List ℕ) → is_eq (list_cmp nat_cmp x y) ≡ same x y
+text-same x y = sym (list_ties (λ a b. is_eq (nat_cmp a b)) nat_cmp (λ _ _. refl) x y) ∙ eq-is-same x y
+
+mod _ {V : Type 0} where
+  abbrev Follows : (given fields rest : List (List ℕ × V)) (places : List (List ℕ × ℕ)) → Type 0
+  Follows given fields rest places =
+      (merged fields rest ≡ merged [] given)
+      × ((key : List ℕ) → lookup (list_cmp nat_cmp key) places ≡ place_of key fields)
+      × IsValid (list_cmp nat_cmp) places
+
+  next-field : (given fields left rest : List (List ℕ × V)) (field : List ℕ × V)
+      → merged fields left ≡ merged [] given
+      → left ≡ field ∷ rest
+      → merged (put_field field fields) rest ≡ merged [] given
+  next-field given fields left rest field so_far next = sym (ap (merged fields) next) ∙ so_far
+
+  replaced : (given fields after left rest : List (List ℕ × V)) (places later : List (List ℕ × ℕ)) (field old : List ℕ × V)
+      (at : ℕ)
+      → Follows given fields left places
+      → left ≡ field ∷ rest
+      → place_of field.0 fields ≡ Some at
+      → get_elem? fields at ≡ Some old
+      → after ≡ set fields at (old.0, field.1)
+      → later ≡ places
+      → Follows given after rest later
+  replaced given fields after left rest places later field old at (so_far, looked, valid) next there found is same-places =
+      let put : put_field field fields ≡ after = put-there field old fields at there found ∙ sym is in
+      let kept : Follows given (put_field field fields) rest places =
+        (next-field given fields left rest field so_far next,
+          (λ key. looked key ∙ sym (place-kept key field fields at there)),
+          valid) in
+      subst (λ it. Follows given after rest it) (sym same-places)
+        (subst (λ it. Follows given it rest places) put kept)
+
+  added : (given fields after left rest : List (List ℕ × V)) (places later : List (List ℕ × ℕ)) (field : List ℕ × V)
+      → Follows given fields left places
+      → left ≡ field ∷ rest
+      → place_of field.0 fields ≡ None
+      → after ≡ fields ++ (field ∷ [])
+      → later ≡ altered (list_cmp nat_cmp field.0) (Some (field.0, length fields)) (Some (length fields)) places
+      → IsValid (list_cmp nat_cmp) later
+      → Follows given after rest later
+  added given fields after left rest places later field (so_far, looked, valid) next missing is inserted still =
+      let put : put_field field fields ≡ after = put-new field fields missing ∙ sym is in
+      let finds : (key : List ℕ) → lookup (list_cmp nat_cmp key) later ≡ place_of key (fields ++ (field ∷ [])) = λ key.
+        ap (lookup (list_cmp nat_cmp key)) inserted
+        ∙ lookup-inserted text_total field.0 (length fields) key places valid.ascends
+        ∙ ap (λ it. cond it (Some (length fields)) (lookup (list_cmp nat_cmp key) places)) (text-same key field.0)
+        ∙ ap (cond (same key field.0) (Some (length fields))) (looked key)
+        ∙ sym (place-added key field fields missing) in
+      (subst (λ it. merged it rest ≡ merged [] given) put (next-field given fields left rest field so_far next),
+        (λ key. finds key ∙ ap (place_of key) (sym is)),
+        still)
+
+pub keep_last-in_bounds-value {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → keep_last-in_bounds-value-goal {𝓁}
+keep_last-in_bounds-value generics known =
+    let key = known.in-Some.field-0.0 in
+    let at = known.in-Some-copied.field-0 in
+    let got : seen known.get.result ≡ lookup (list_cmp nat_cmp known.as_str.result.now) known.loop-field.places =
+      known.get.ensures.value in
+    let is : seen known.get.result ≡ Some at = grind_qf (known.copied.ensures.value, known.in-Some-copied.is) in
+    let there : place_of key known.loop-field.fields ≡ Some at =
+      sym (known.loop-field.invariant.1.0 key)
+      ∙ ap (λ it. lookup (list_cmp nat_cmp it) known.loop-field.places) (sym known.as_str.ensures.value)
+      ∙ sym got ∙ is in
+    let same-fields : known.deref_mut.result.old ≡ known.loop-field.fields = grind_qf (known.deref_mut.ensures.before) in
+    subst (λ it. at < length it) (sym same-fields) (place-below key known.loop-field.fields at there)
+
+pub keep_last-loop-field-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → keep_last-loop-field-preserved-goal {𝓁}
+keep_last-loop-field-preserved generics known =
+    let field = known.in-Some.field-0 in
+    let fields = known.loop-field.fields in
+    let places = known.loop-field.places in
+    let next : known.loop-field.field-iterator ≡ field ∷ known.borrow-next.new =
+      grind_qf (known.next.ensures.value, known.in-Some.is) in
+    let got : seen known.get.result ≡ lookup (list_cmp nat_cmp known.as_str.result.now) places = known.get.ensures.value in
+    let looked : place_of field.0 fields ≡ seen known.get.result =
+      sym (known.loop-field.invariant.1.0 field.0)
+      ∙ ap (λ it. lookup (list_cmp nat_cmp it) places) (sym known.as_str.ensures.value)
+      ∙ sym got in
+    elim known.match-copied.branch [
+      | inl h ↦
+          let is : seen known.get.result ≡ Some h.in-Some-copied.field-0 =
+            grind_qf (known.copied.ensures.value, h.in-Some-copied.is) in
+          let before : h.deref_mut.result.old ≡ fields = grind_qf (h.deref_mut.ensures.before) in
+          let after : known.match-copied.fields ≡ h.deref_mut.result.new = grind_qf (h.deref_mut.ensures.after, h.fields-is) in
+          let found = subst (λ it. get_elem? it h.in-Some-copied.field-0 ≡ Some h.element-value.value) before h.element-value.is in
+          let changed = after ∙ h.end-value
+            ∙ ap (λ it. set it h.in-Some-copied.field-0 (h.element-value.value.0, field.1)) before in
+          replaced known.args.given fields known.match-copied.fields known.loop-field.field-iterator known.borrow-next.new
+            places known.match-copied.places field h.element-value.value h.in-Some-copied.field-0
+            known.loop-field.invariant next (looked ∙ is) found changed h.places-is
+      | inr h ↦
+          let is : seen known.get.result ≡ None = grind_qf (known.copied.ensures.value, h.in-None.is) in
+          let key : h.clone.result ≡ field.0 = grind_qf (h.clone.ensures.value) in
+          let size : h.len.result ≡ length fields = h.len.ensures.value in
+          let alters = h.insert.ensures.value.1 in
+          let inserted : known.match-copied.places
+              ≡ altered (list_cmp nat_cmp field.0) (Some (field.0, length fields)) (Some (length fields)) places =
+            h.places-is ∙ alters.1
+            ∙ ap (λ it. altered (list_cmp nat_cmp it) (Some (it, h.len.result)) (Some h.len.result) places) key
+            ∙ ap (λ it. altered (list_cmp nat_cmp field.0) (Some (field.0, it)) (Some it) places) size in
+          added known.args.given fields known.match-copied.fields known.loop-field.field-iterator known.borrow-next.new
+            places known.match-copied.places field known.loop-field.invariant next (looked ∙ is)
+            (h.fields-is ∙ h.push.ensures.value) inserted
+            (subst (IsValid (list_cmp nat_cmp)) (sym h.places-is) (alters.0).1)
+    ]

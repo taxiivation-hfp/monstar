@@ -2,7 +2,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.documents.specs use Once, latest, later, merged, place_of, put_field, same, value_of
 from native.Bool use eqb
-from native.List use length
+from native.List use get_elem?, length, set
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -127,3 +127,29 @@ mod _ {V : Type 0} where
           → (it : Option ℕ) → place_of key rest ≡ it → later it ≡ some at → at < length (first ∷ rest)
       inner _ none is h = absurd (grind h)
       inner again (some n) is h = grind (again n is, h)
+
+  pub put-there : (field old : List ℕ × V) (fields : List (List ℕ × V)) (at : ℕ)
+      → place_of field.0 fields ≡ some at
+      → get_elem? fields at ≡ some old
+      → put_field field fields ≡ set fields at (old.0, field.1)
+  put-there field old [] at h found = absurd (grind h)
+  put-there field old (first ∷ rest) at h found =
+      by_bool (same field.0 first.0)
+        (λ is. here is at (grind (is, h)) found)
+        (λ is. inner is (put-there field old rest) (place_of field.0 rest) refl at (grind (is, h)) found)
+    where
+      Goal : ℕ → Type 0
+      Goal at = put_field field (first ∷ rest) ≡ set (first ∷ rest) at (old.0, field.1)
+      here : same field.0 first.0 ≡ true → (at : ℕ) → 0 ≡ at → get_elem? (first ∷ rest) at ≡ some old → Goal at
+      here is zero _ found = grind (is, found)
+      here is (suc _) never _ = absurd (omega never)
+      inner : same field.0 first.0 ≡ false
+          → ((n : ℕ) → place_of field.0 rest ≡ some n → get_elem? rest n ≡ some old
+            → put_field field rest ≡ set rest n (old.0, field.1))
+          → (it : Option ℕ) → place_of field.0 rest ≡ it
+          → (at : ℕ) → later it ≡ some at → get_elem? (first ∷ rest) at ≡ some old → Goal at
+      inner _ _ none _ _ h _ = absurd (grind h)
+      inner _ _ (some n) _ zero h _ = absurd (grind h)
+      inner is again (some n) placed (suc at) h found =
+          let same-place : n ≡ at = grind h in
+          grind (is, again at (placed ∙ ap some same-place) found)
