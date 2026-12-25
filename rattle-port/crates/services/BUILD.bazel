@@ -4,6 +4,7 @@ rattle_library(
     name = "services",
     deps = [
         "//crates/cache",
+        "//crates/catalogue",
         "//crates/identity",
         "//crates/json",
         "//crates/reactions",

@@ -80,7 +80,7 @@ fn start_session(db: &mut Db, user: User, secret: &str) -> Session {
     let access_token = tokens::insecure_fake_access_token(user.id, user.admin, secret, db.now);
     let refresh_token = tokens::insecure_fake_refresh_token(db);
     let hash = tokens::insecure_fake_hash(refresh_token.as_str());
-    let expires = db.now + tokens::REFRESH_TOKEN_EXPIRY;
+    let expires = identity::refresh_token_expiry(db.now as u64) as i64;
     store::users::update_refresh_token(db, user.id, hash, expires);
     Session { access_token, refresh_token, user }
 }
@@ -129,7 +129,8 @@ pub fn get_all_users(db: &Db) -> Vec<User> {
 fn find_target(db: &Db, requesting: Id, target: Id, refusal: &str) -> Result<User, ServiceError> {
     let requesting = find(db, requesting, "Requesting user not found")?;
     let target = find(db, target, "Target user not found")?;
-    if requesting.id != target.id && !requesting.admin {
+    let (requester, owner) = (requesting.id.to_string(), target.id.to_string());
+    if !identity::may_change_account(requester.as_bytes(), requesting.admin, owner.as_bytes()) {
         return Err(forbidden(refusal));
     }
     Ok(target)

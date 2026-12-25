@@ -26,11 +26,19 @@ pub trait Cache: Send {
     fn invalidate(&mut self, key_or_pattern: &str);
 }
 
+/// The end of `getOrSet` after a miss: what was fetched is stored, but for `SKIP_CACHE`.
+pub fn keep(cache: &mut dyn Cache, key: &str, value: Cached, is_skipped: bool, ttl_seconds: i64, now: Millis) {
+    let fetched = if is_skipped { cache::Fetched::Skip } else { cache::Fetched::Data };
+    if let cache::Action::StoreAndReturn = cache::decide(cache::Lookup::Miss, fetched) {
+        cache.set(key, value, ttl_seconds, now);
+    }
+}
+
 /// Stands for Redis.
 #[derive(Default)]
 pub struct MemoryCache {
     /// Each value and when it expires.
-    entries: HashMap<String, (Cached, Millis)>,
+    entries: HashMap<String, (Cached, u64)>,
 }
 
 impl MemoryCache {
@@ -42,13 +50,13 @@ impl MemoryCache {
 impl Cache for MemoryCache {
     fn get(&self, key: &str, now: Millis) -> Option<Cached> {
         match self.entries.get(key) {
-            Some((value, expires)) if now < *expires => Some(value.clone()),
+            Some((value, deadline)) if !cache::is_expired(*deadline, now as u64) => Some(value.clone()),
             _ => None,
         }
     }
 
     fn set(&mut self, key: &str, value: Cached, ttl_seconds: i64, now: Millis) {
-        self.entries.insert(key.to_string(), (value, now + ttl_seconds * 1000));
+        self.entries.insert(key.to_string(), (value, cache::deadline(now as u64, ttl_seconds as u64 * 1000)));
     }
 
     fn invalidate(&mut self, key_or_pattern: &str) {

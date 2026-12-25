@@ -7,7 +7,7 @@ use store::model::Unit;
 use store::units::{UnitFilter, UnitPage, UnitSort, UnitWithReviews};
 
 use crate::error::{ServiceError, bad_request, internal, not_found, unprocessable};
-use crate::external::{Cache, Cached};
+use crate::external::{Cache, Cached, keep};
 use crate::input;
 
 const POPULAR_UNITS_TTL: i64 = 604800;
@@ -22,13 +22,16 @@ pub struct UnitQuery {
 
 /// `isValidSortOption` and `getSortCriteria`
 pub fn parse_sort(name: &str) -> Option<UnitSort> {
-    match name {
-        "Alphabetic" => Some(UnitSort::Alphabetic),
-        "Most Reviews" => Some(UnitSort::MostReviews),
-        "Highest Overall" => Some(UnitSort::HighestOverall),
-        "Lowest Overall" => Some(UnitSort::LowestOverall),
-        _ => None,
-    }
+    let sort = catalogue::parse_sort(name.as_bytes())?;
+    Some(if sort == catalogue::ALPHABETIC {
+        UnitSort::Alphabetic
+    } else if sort == catalogue::MOST_REVIEWS {
+        UnitSort::MostReviews
+    } else if sort == catalogue::HIGHEST_OVERALL {
+        UnitSort::HighestOverall
+    } else {
+        UnitSort::LowestOverall
+    })
 }
 
 /// The values of a key, which a query may repeat.
@@ -86,12 +89,16 @@ pub fn read_query(query: &[(String, String)]) -> Result<UnitQuery, ServiceError>
             return Err(bad_request(message.as_str()));
         }
     };
+    let search = one(query, "search").unwrap_or_default();
+    if search.contains('\0') {
+        return Err(internal("Regular expression cannot contain an embedded null byte"));
+    }
     let mut levels = Vec::new();
     for level in any_of(query, "level") {
         levels.push(input::to_number(level.as_str()));
     }
     let filter = UnitFilter {
-        search: one(query, "search").unwrap_or_default(),
+        search,
         faculties: any_of(query, "faculty"),
         levels,
         semesters: any_of(query, "semesters"),
@@ -122,7 +129,7 @@ pub fn fetch_most_reviewed(db: &Db, cache: &mut dyn Cache, n: usize) -> Vec<Unit
         return units;
     }
     let units = store::units::find_most_reviewed(db, n);
-    cache.set(key, Cached::Units(units.clone()), POPULAR_UNITS_TTL, db.now);
+    keep(cache, key, Cached::Units(units.clone()), false, POPULAR_UNITS_TTL, db.now);
     units
 }
 

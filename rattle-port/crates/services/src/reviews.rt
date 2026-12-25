@@ -167,7 +167,7 @@ fn find_editable(db: &Db, review: Id, user: Id, refusal: &str) -> Result<Review,
         Some(user) => user,
         None => return Err(not_found("Requesting user not found")),
     };
-    if review.author != user.id && !user.admin {
+    if !reactions::may_edit(review.author.to_string().as_bytes(), user.id.to_string().as_bytes(), user.admin) {
         return Err(not_authorized(refusal));
     }
     Ok(review)
@@ -233,8 +233,8 @@ pub fn parse_reaction(text: &str) -> Result<Reaction, ServiceError> {
     }
 }
 
-/// Toggles a like or a dislike. `crates/reactions` has the same state machine with a contract, but its
-/// functions need a proof that the counts are in range, which the dialect can't give.
+/// Toggles a like or a dislike. What it does to the flags, the counts and the notification is `crates/reactions`'s, which
+/// has a contract for each.
 ///
 /// A notification that can't be made or deleted changes nothing. The original doesn't wait for it,
 /// and doesn't catch its error either.
@@ -250,33 +250,31 @@ pub fn toggle_reaction(db: &mut Db, review: Id, user: Id, reaction: Reaction) ->
     let had_liked = user.liked_reviews.contains(&review.id);
     let had_disliked = user.disliked_reviews.contains(&review.id);
 
-    let (liked, disliked) = match reaction {
-        Reaction::Like if had_liked => (false, had_disliked),
-        Reaction::Like => (true, false),
-        Reaction::Dislike if had_disliked => (had_liked, false),
-        Reaction::Dislike => (false, true),
+    let kind: &[u8] = match reaction {
+        Reaction::Like => b"like",
+        Reaction::Dislike => b"dislike",
     };
-    store::users::set_liked(db, user.id, review.id, liked);
-    store::users::set_disliked(db, user.id, review.id, disliked);
-    store::reviews::add_reactions(db, review.id, change(had_liked, liked), change(had_disliked, disliked));
+    let now = reactions::Reactions {
+        liked: had_liked,
+        disliked: had_disliked,
+        likes: review.likes as u64,
+        dislikes: review.dislikes as u64,
+    };
+    let next = reactions::toggle_stored(kind, now);
+    let (likes, dislikes) = (next.likes as u32, next.dislikes as u32);
+    store::users::set_liked(db, user.id, review.id, next.liked);
+    store::users::set_disliked(db, user.id, review.id, next.disliked);
+    store::reviews::set_reactions(db, review.id, likes, dislikes);
 
-    if liked && !had_liked {
+    if reactions::creates_notification(kind, now, user.id == review.author) {
         let _ = notifications::create_like(db, &user, &review);
     }
-    if had_liked && !liked {
+    if reactions::deletes_notification(kind, now) {
         let _ = notifications::delete_for_review(db, review.author, review.id);
     }
 
     // The original answers with the review as it was, but for the counts.
-    let (likes, dislikes) = match store::reviews::find_by_id(db, review.id) {
-        Some(stored) => (stored.likes, stored.dislikes),
-        None => (review.likes, review.dislikes),
-    };
-    Ok(Toggled { review: Review { likes, dislikes, ..review }, liked, disliked })
-}
-
-fn change(before: bool, after: bool) -> i32 {
-    after as i32 - before as i32
+    Ok(Toggled { review: Review { likes, dislikes, ..review }, liked: next.liked, disliked: next.disliked })
 }
 
 /// `_recalculateUnitAverages`

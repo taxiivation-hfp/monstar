@@ -6,9 +6,9 @@
 use json::Value;
 use store::model::{Job, Millis};
 
-use crate::dates::{is_date, melbourne_date};
+use crate::dates::{day_of, is_date, melbourne_date, melbourne_day};
 use crate::error::{ServiceError, internal, not_found};
-use crate::external::{Cache, Cached, Notion};
+use crate::external::{Cache, Cached, Notion, keep};
 
 const CACHE_PREFIX: &str = "jobs";
 /// 15 minutes.
@@ -58,14 +58,16 @@ pub fn normalize_job_role_type(role_type: &str) -> Option<&'static str> {
 
 /// A key ends with the day in Melbourne, so what is open is worked out anew each day.
 pub fn build_cache_key(segments: &[&str], now: Millis) -> String {
-    let mut key = CACHE_PREFIX.to_string();
+    let mut parts = Vec::new();
     for segment in segments {
-        key.push(':');
-        key.push_str(segment);
+        parts.push(segment.as_bytes().to_vec());
     }
-    key.push(':');
-    key.push_str(melbourne_date(now).as_str());
-    key
+    text(cache::build_key(CACHE_PREFIX.as_bytes(), parts.as_slice(), melbourne_date(now).as_bytes()))
+}
+
+/// These bytes come from texts, so none is lost.
+fn text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_default()
 }
 
 /// Whether the day in Melbourne is after the close date.
@@ -74,8 +76,11 @@ pub fn build_cache_key(segments: &[&str], now: Millis) -> String {
 /// gives null, and `new Date(null)` is 1 January 1970. A date that can't be read hasn't passed.
 pub fn has_close_date_passed(close_date: Option<&str>, now: Millis) -> bool {
     match close_date {
-        // Midnight UTC is later the same day in Melbourne, so the text is its own key.
-        Some(date) => is_date(date) && melbourne_date(now).as_str() > date,
+        // Midnight UTC is later the same day in Melbourne, so its day is the text's.
+        Some(date) => {
+            let close = if is_date(date) { day_of(date) } else { None };
+            cache::has_close_date_passed(close, Some(melbourne_day(now)))
+        }
         None => true,
     }
 }
@@ -331,9 +336,7 @@ impl JobService {
             jobs.push(sanitize_job(job, now));
         }
         // No jobs at all is more likely a fault of Notion's, so it isn't cached.
-        if !jobs.is_empty() {
-            cache.set(key.as_str(), Cached::Jobs(jobs.clone()), CACHE_TTL, now);
-        }
+        keep(cache, key.as_str(), Cached::Jobs(jobs.clone()), jobs.is_empty(), CACHE_TTL, now);
         Ok(jobs)
     }
 
@@ -355,7 +358,7 @@ impl JobService {
                 found.push(job);
             }
         }
-        cache.set(key.as_str(), Cached::Jobs(found.clone()), CACHE_TTL, now);
+        keep(cache, key.as_str(), Cached::Jobs(found.clone()), false, CACHE_TTL, now);
         Ok(found)
     }
 
@@ -375,7 +378,7 @@ impl JobService {
         }
         for job in self.fetch_all(cache, now)? {
             if job.notion_id.as_str() == notion_id {
-                cache.set(key.as_str(), Cached::Job(job.clone()), CACHE_TTL, now);
+                keep(cache, key.as_str(), Cached::Job(job.clone()), false, CACHE_TTL, now);
                 return Ok(job);
             }
         }
@@ -404,12 +407,12 @@ impl JobService {
                 found.push(job);
             }
         }
-        cache.set(key.as_str(), Cached::Jobs(found.clone()), CACHE_TTL, now);
+        keep(cache, key.as_str(), Cached::Jobs(found.clone()), false, CACHE_TTL, now);
         Ok(found)
     }
 
     pub fn invalidate_cache(&mut self, cache: &mut dyn Cache) {
-        cache.invalidate(format!("{}:*", CACHE_PREFIX).as_str());
+        cache.invalidate(text(cache::family(CACHE_PREFIX.as_bytes())).as_str());
         self.meta = None;
     }
 }

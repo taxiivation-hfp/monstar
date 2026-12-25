@@ -31,7 +31,13 @@ pub fn civil_date(day: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+/// `cache::civil_date` has a contract, and covers the years 1970 to 9999.
 fn date_text(day: i64) -> String {
+    let near = day as u32;
+    if near < 2932897 && near as i64 == day {
+        let key = cache::date_key(cache::civil_date(near));
+        return String::from_utf8(key).unwrap_or_default();
+    }
     let (year, month, day) = civil_date(day);
     format!("{:04}-{:02}-{:02}", year, month, day)
 }
@@ -59,7 +65,26 @@ fn melbourne_offset(at: Millis) -> i64 {
 
 /// `YYYY-MM-DD` in Melbourne (`getDateKey`).
 pub fn melbourne_date(at: Millis) -> String {
-    date_text((at + melbourne_offset(at) * MS_PER_MINUTE).div_euclid(MS_PER_DAY))
+    date_text(melbourne_day(at) as i64)
+}
+
+/// Its day number. A time before 1970 counts as 1 January 1970.
+pub fn melbourne_day(at: Millis) -> u32 {
+    let at = if at < 0 { 0 } else { at };
+    cache::local_day(at as u64, melbourne_offset(at) as u32) as u32
+}
+
+/// The day number of a text for which `is_date` holds, from 1970 on.
+pub fn day_of(date: &str) -> Option<u32> {
+    let mut parts = Vec::new();
+    for part in date.split('-') {
+        parts.push(part.parse::<i64>().ok()?);
+    }
+    if parts.len() != 3 {
+        return None;
+    }
+    let day = day_number(parts[0], parts[1], parts[2]);
+    Some(if day < 0 { 0 } else { day as u32 })
 }
 
 /// Whether a text is a date of the form `YYYY-MM-DD`, the only one that Notion sends.
