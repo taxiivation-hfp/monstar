@@ -937,9 +937,36 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     return `${code}: ${before}, ${after}, ${again}`;
   });
 
+  await check('odd requests: review numbers and a null character', async () => {
+    const review = {
+      title: 'Odd',
+      description: 'Written by the demo check.',
+      semester: 'First semester',
+      year: 2026,
+      overallRating: 4,
+      relevancyRating: 4,
+      facultyRating: 4,
+      contentRating: 4,
+    };
+    for (const wrong of [
+      { year: 20 },
+      { year: 2025.5 },
+      { contentRating: 3.3 },
+      { overallRating: 3.14 },
+    ]) {
+      const { status } = await api('POST', '/reviews/fit3003/create', {
+        ...review,
+        ...wrong,
+      });
+      expect(status === 400, `400 for ${JSON.stringify(wrong)}, not ${status}`);
+    }
+    const { status } = await api('GET', '/units/filter?search=%00');
+    expect(status === 404, `404 for a null character, not ${status}`);
+  });
+
   await check('username: invisible characters', async () => {
     await go('user/demo_student');
-    const name = page.locator('app-profile-panel span.username');
+    const name = page.locator('app-profile-panel button.username');
     const rename = async (to) => {
       await name.click();
       const box = page.locator('app-profile-panel input.username');
@@ -963,6 +990,8 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     );
     expect(persian.status === 200, `a Persian name, not ${persian.status}`);
     expect((await change('demo_student')).status === 200, 'the old name back');
+    const wrong = await change({ $ne: null });
+    expect(wrong.status === 400, `400 for no text, not ${wrong.status}`);
   });
 
   await check('sign out', async () => {

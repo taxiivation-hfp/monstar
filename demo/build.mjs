@@ -80,6 +80,20 @@ fs.writeFileSync(
   validator
 );
 
+// Which years and ratings a review may hold
+const numbers = read(path.join(academics, 'reviews/review.numbers.ts'));
+for (const from of ["'@shared/errors/errors'", "'./review.types'"])
+  if (!numbers.includes(from)) fail(`no ${from} in review.numbers.ts`);
+fs.writeFileSync(
+  path.join(work, 'src/demo/backend/review.numbers.ts'),
+  numbers
+    .replace("'@shared/errors/errors'", "'./errors'")
+    .replace(
+      /import type \{ IReview \} from '.\/review.types'/,
+      "import type { DemoReview as IReview } from '../store'"
+    )
+);
+
 // Which invisible characters a username may hold
 const userService = read(
   path.join(root, 'backend/src/domains/identity/users/user.service.ts')

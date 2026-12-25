@@ -8,6 +8,7 @@ import {
   USER_REVIEW_UNIT_FIELDS,
 } from './backend/fields.generated';
 import { INVISIBLE, NEEDED_INVISIBLE } from './backend/invisible.generated';
+import { checkNumbers } from './backend/review.numbers';
 import { buildFilterQuery } from './backend/unit.filterHelpers';
 import { getSortCriteria, isValidSortOption } from './backend/unit.sortOptions';
 import { omit, pick } from './fields';
@@ -202,6 +203,7 @@ route('POST', '/reviews/:code/create', (call) => {
   if (db.data.reviews.some((r) => r.author === user._id && r.unit === unit._id))
     throw new Fail(409, 'You have already reviewed this unit');
 
+  checkNumbers({ ...editable(body) });
   const now = new Date().toISOString();
   const review = {
     grade: null,
@@ -226,6 +228,7 @@ route('POST', '/reviews/:code/create', (call) => {
 
 route('PUT', '/reviews/update/:id', (call) => {
   const review = ownReview(call);
+  checkNumbers({ ...editable(call.body) }, review);
   Object.assign(review, checkLengths(editable(call.body), review), {
     updatedAt: new Date().toISOString(),
   });
@@ -332,7 +335,9 @@ route('PUT', '/users/update/:id', (call) => {
   const { db, body, params } = call;
   const user = call.needUser();
   if (params['id'] !== user._id) throw new Fail(403, 'Forbidden');
-  const username = String(body.username ?? '').trim();
+  if (typeof body.username !== 'string' || !body.username)
+    throw new Fail(400, 'Username is required to update');
+  const username = body.username.trim();
   if (username.length < 3 || username.length > 20)
     throw new Fail(400, 'Username must be between 3 and 20 characters');
   if (INVISIBLE.test(username.replace(NEEDED_INVISIBLE, '')))
