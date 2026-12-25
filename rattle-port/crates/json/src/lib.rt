@@ -4,10 +4,11 @@
 //! It differs from them in three ways. Keys keep their order even if they look like numbers, a lone
 //! surrogate in a `\u` escape becomes U+FFFD, and nesting stops at `MAX_DEPTH`.
 
+use documents::Tree;
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 
-/// How many arrays and objects may be inside each other in a text.
+/// How many arrays and objects may be inside each other in a text. `crates/documents` has the same limit.
 pub const MAX_DEPTH: usize = 128;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,39 +89,34 @@ impl Value {
 /// `JSON.stringify(value)`
 pub fn stringify(value: &Value) -> String {
     let mut out = Vec::new();
-    write_value(value, &mut out);
+    documents::write(&tree(value), &mut out);
     // Every part of it is UTF-8
     String::from_utf8(out).unwrap()
 }
 
-fn write_value(value: &Value, out: &mut Vec<u8>) {
+/// The value as `crates/documents` has it, which writes and reads by contract.
+fn tree(value: &Value) -> Tree {
     match value {
-        Value::Null => out.extend_from_slice(b"null"),
-        Value::Bool(true) => out.extend_from_slice(b"true"),
-        Value::Bool(false) => out.extend_from_slice(b"false"),
-        Value::Number(number) => out.extend_from_slice(number_text(*number).as_bytes()),
-        Value::String(text) => quotes::write(text.as_bytes(), out),
-        Value::Array(items) => {
-            out.push(b'[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(b',');
-                }
-                write_value(item, out);
+        Value::Null => Tree::Word(b"null".to_vec()),
+        Value::Bool(true) => Tree::Word(b"true".to_vec()),
+        Value::Bool(false) => Tree::Word(b"false".to_vec()),
+        Value::Number(number) => Tree::Word(number_text(*number).into_bytes()),
+        Value::String(text) => Tree::Text(text.as_bytes().to_vec()),
+        Value::Array(all) => {
+            let mut items = Vec::new();
+            for item in all {
+                items.push(tree(item));
             }
-            out.push(b']');
+            Tree::Branch { is_object: false, keys: Vec::new(), items }
         }
         Value::Object(fields) => {
-            out.push(b'{');
-            for (i, (key, item)) in fields.iter().enumerate() {
-                if i > 0 {
-                    out.push(b',');
-                }
-                quotes::write(key.as_bytes(), out);
-                out.push(b':');
-                write_value(item, out);
+            let mut keys = Vec::new();
+            let mut items = Vec::new();
+            for (key, item) in fields {
+                keys.push(key.as_bytes().to_vec());
+                items.push(tree(item));
             }
-            out.push(b'}');
+            Tree::Branch { is_object: true, keys, items }
         }
     }
 }
@@ -143,167 +139,50 @@ fn number_text(number: f64) -> String {
 
 /// `JSON.parse(text)`
 pub fn parse(text: &str) -> Result<Value, Error> {
-    let mut parser = Parser { text, bytes: text.as_bytes(), at: 0 };
-    parser.skip_spaces();
-    let value = parser.value(0)?;
-    parser.skip_spaces();
-    if parser.at < parser.bytes.len() {
-        return parser.fail("text after the value");
+    match documents::parse(text.as_bytes()) {
+        Ok(tree) => match value(tree) {
+            Some(value) => Ok(value),
+            None => Err(Error { at: 0, message: "not UTF-8" }),
+        },
+        Err(at) => Err(Error { at, message: "unexpected text" }),
     }
-    Ok(value)
 }
 
-struct Parser<'a> {
-    text: &'a str,
-    bytes: &'a [u8],
-    at: usize,
-}
-
-impl<'a> Parser<'a> {
-    fn fail<T>(&self, message: &'static str) -> Result<T, Error> {
-        Err(Error { at: self.at, message })
-    }
-
-    /// The next byte, or 0 at the end. A 0 in the text is refused wherever this is used.
-    fn peek(&self) -> u8 {
-        if self.at < self.bytes.len() { self.bytes[self.at] } else { 0 }
-    }
-
-    fn skip_spaces(&mut self) {
-        while matches!(self.peek(), b' ' | b'\t' | b'\n' | b'\r') {
-            self.at += 1;
-        }
-    }
-
-    fn eat(&mut self, byte: u8) -> bool {
-        let found = self.peek() == byte;
-        if found {
-            self.at += 1;
-        }
-        found
-    }
-
-    fn value(&mut self, depth: usize) -> Result<Value, Error> {
-        match self.peek() {
-            b'{' | b'[' if depth >= MAX_DEPTH => self.fail("nested too deeply"),
-            b'{' => self.object(depth + 1),
-            b'[' => self.array(depth + 1),
-            b'"' => Ok(Value::String(self.string()?)),
-            b't' => self.word("true", Value::Bool(true)),
-            b'f' => self.word("false", Value::Bool(false)),
-            b'n' => self.word("null", Value::Null),
-            b'-' | b'0'..=b'9' => self.number(),
-            _ => self.fail("expected a value"),
-        }
-    }
-
-    fn word(&mut self, word: &str, value: Value) -> Result<Value, Error> {
-        if !self.bytes[self.at..].starts_with(word.as_bytes()) {
-            return self.fail("expected a value");
-        }
-        self.at += word.len();
-        Ok(value)
-    }
-
-    fn digits(&mut self) -> Result<(), Error> {
-        if !self.peek().is_ascii_digit() {
-            return self.fail("expected a digit");
-        }
-        while self.peek().is_ascii_digit() {
-            self.at += 1;
-        }
-        Ok(())
-    }
-
-    fn number(&mut self) -> Result<Value, Error> {
-        let start = self.at;
-        self.eat(b'-');
-        if !self.eat(b'0') {
-            self.digits()?;
-        }
-        if self.eat(b'.') {
-            self.digits()?;
-        }
-        if self.eat(b'e') || self.eat(b'E') {
-            if !self.eat(b'+') {
-                self.eat(b'-');
+/// None only for bytes that aren't UTF-8, which no part of a `str` gives.
+fn value(tree: Tree) -> Option<Value> {
+    match tree {
+        Tree::Word(word) => match word.as_slice() {
+            b"null" => Some(Value::Null),
+            b"true" => Some(Value::Bool(true)),
+            b"false" => Some(Value::Bool(false)),
+            _ => Some(Value::Number(String::from_utf8(word).ok()?.parse::<f64>().ok()?)),
+        },
+        Tree::Text(text) => Some(Value::String(String::from_utf8(text).ok()?)),
+        Tree::Branch { is_object: false, keys: _, items } => {
+            let mut all = Vec::new();
+            for item in items {
+                all.push(value(item)?);
             }
-            self.digits()?;
+            Some(Value::Array(all))
         }
-        match self.text[start..self.at].parse::<f64>() {
-            Ok(number) => Ok(Value::Number(number)),
-            Err(_) => self.fail("bad number"),
-        }
-    }
-
-    fn array(&mut self, depth: usize) -> Result<Value, Error> {
-        self.at += 1;
-        let mut items = Vec::new();
-        self.skip_spaces();
-        if self.eat(b']') {
-            return Ok(Value::Array(items));
-        }
-        loop {
-            self.skip_spaces();
-            items.push(self.value(depth)?);
-            self.skip_spaces();
-            if self.eat(b']') {
-                return Ok(Value::Array(items));
-            }
-            if !self.eat(b',') {
-                return self.fail("expected ',' or ']'");
-            }
-        }
-    }
-
-    fn object(&mut self, depth: usize) -> Result<Value, Error> {
-        self.at += 1;
-        let mut fields: Vec<(String, Value)> = Vec::new();
-        // Where each key is, so that a long object doesn't take quadratic time
-        // The keys can come from a request, and `HashMap::new` has a fixed seed in Rattle.
-        let mut places: HashMap<String, usize, RandomState> = HashMap::with_hasher(RandomState::new());
-        self.skip_spaces();
-        if self.eat(b'}') {
-            return Ok(Value::Object(fields));
-        }
-        loop {
-            self.skip_spaces();
-            if self.peek() != b'"' {
-                return self.fail("expected a key");
-            }
-            let key = self.string()?;
-            self.skip_spaces();
-            if !self.eat(b':') {
-                return self.fail("expected ':'");
-            }
-            self.skip_spaces();
-            let value = self.value(depth)?;
-            let place = places.get(&key).copied();
-            match place {
-                Some(place) => fields[place].1 = value,
-                None => {
-                    places.insert(key.clone(), fields.len());
-                    fields.push((key, value));
+        Tree::Branch { is_object: true, keys, items } => {
+            let mut fields: Vec<(String, Value)> = Vec::new();
+            // Where each key is, so that a long object doesn't take quadratic time.
+            // The keys can come from a request, and `HashMap::new` has a fixed seed in Rattle.
+            let mut places: HashMap<String, usize, RandomState> = HashMap::with_hasher(RandomState::new());
+            for (key, item) in keys.into_iter().zip(items) {
+                let key = String::from_utf8(key).ok()?;
+                let item = value(item)?;
+                let place = places.get(&key).copied();
+                match place {
+                    Some(place) => fields[place].1 = item,
+                    None => {
+                        places.insert(key.clone(), fields.len());
+                        fields.push((key, item));
+                    }
                 }
             }
-            self.skip_spaces();
-            if self.eat(b'}') {
-                return Ok(Value::Object(fields));
-            }
-            if !self.eat(b',') {
-                return self.fail("expected ',' or '}'");
-            }
-        }
-    }
-
-    /// A string, from its first quote. `crates/quotes` has the contract.
-    fn string(&mut self) -> Result<String, Error> {
-        let read = quotes::read(&self.bytes[self.at + 1..]);
-        let Some(piece) = read else { return self.fail("bad string") };
-        self.at += 1 + piece.size;
-        match String::from_utf8(piece.bytes) {
-            Ok(text) => Ok(text),
-            Err(_) => self.fail("bad string"),
+            Some(Value::Object(fields))
         }
     }
 }
@@ -361,7 +240,7 @@ mod tests {
         ] {
             assert!(parse(text).is_err(), "{text:?}");
         }
-        assert_eq!(parse("[1,]"), Err(Error { at: 3, message: "expected a value" }));
+        assert_eq!(parse("[1,]"), Err(Error { at: 3, message: "unexpected text" }));
     }
 
     #[test]
