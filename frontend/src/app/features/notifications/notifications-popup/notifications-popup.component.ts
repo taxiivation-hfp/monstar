@@ -38,8 +38,8 @@ export class NotificationsPopupComponent {
 
   // A click outside the bell and panel, or Escape, closes the panel
   @HostListener('document:click', ['$event.target'])
-  onDocumentClick(target: Node) {
-    if (!this.host.nativeElement.contains(target)) this.open = false;
+  onDocumentClick(target: EventTarget | null) {
+    if (!this.host.nativeElement.contains(target as Node)) this.open = false;
   }
 
   @HostListener('document:keydown.escape')
