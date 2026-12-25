@@ -1,0 +1,15 @@
+-- What the loops of src/ rest on.
+from Prim.Native.Nat use ℕ
+from native.List use length, replicate
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub map-append : {A B : Type 0} (f : A → B) (xs ys : List A) → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append f [] ys = refl
+map-append f (x ∷ xs) ys = ap (f x ∷◌) (map-append f xs ys)
+
+-- One mark for each item. As a `map`, a loop's step can compute it.
+pub marks : {A B : Type 0} (mark : B) (xs : List A) → replicate (length xs) mark ≡ map (λ _. mark) xs
+unfolding replicate
+marks mark [] = refl
+marks mark (x ∷ xs) = ap (mark ∷◌) (marks mark xs)

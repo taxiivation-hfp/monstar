@@ -6,6 +6,7 @@ from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
 pub mod Laws
+pub mod Steps
 
 abbrev pub raise : ℕ → ℕ
 raise b = cond (leb 97 b && leb b 122) (b - 32) b

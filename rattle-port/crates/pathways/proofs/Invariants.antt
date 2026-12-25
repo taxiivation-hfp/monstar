@@ -1,8 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.pathways.crate.given use copy-given, upper-given, sidebar-given, edge_id-given, prerequisite_codes-given
-from Rattle.pathways.specs use edge_id as id_of, flat, sidebar as sidebar_of, upper as raised
+from Rattle.pathways.crate.given use assemble-given, copy-given, upper-given, sidebar-given, edge_id-given, prerequisite_codes-given
+from Rattle.pathways.specs use
+    edge_id as id_of, edges as all_edges, flat, into, nodes as all_nodes, out_of, sidebar as sidebar_of, upper as raised
+use Rattle.pathways.types as types
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -37,4 +39,36 @@ prerequisite_codes = record {
   loop-group = λ now. now.codes ++ flat (map (λ g. g.units) now.group-iterator) ≡ flat (map (λ g. g.units) now.groups.now);
   loop-code = λ now.
       now.codes ++ (now.code-iterator ++ flat (map (λ g. g.units) now.group-iterator)) ≡ flat (map (λ g. g.units) now.groups.now);
+}
+
+-- The code of every prerequisite, in order.
+abbrev codes_of : types.Unit → List (List ℕ)
+codes_of unit = flat (map (λ (g : types.Group). g.units) unit.prerequisites)
+
+abbrev pub assemble {𝓁} : assemble-given {𝓁, _}
+assemble = record {
+  loop-code = λ now.
+      (map (λ (n : types.Node). n.id) now.nodes ++ now.code-iterator ≡ now.unit.now.code ∷ codes_of now.unit.now)
+      × (map (λ (n : types.Node). n.label) now.nodes ≡ map (λ (n : types.Node). raised n.id) now.nodes)
+      × (map (λ (n : types.Node). n.name) now.nodes ++ now.code-iterator ≡ now.unit.now.name ∷ codes_of now.unit.now)
+      × (map (λ (n : types.Node). n.kind) now.nodes ++ map (λ _. types.NodeKind.Prerequisite) now.code-iterator
+          ≡ types.NodeKind.Current ∷ map (λ _. types.NodeKind.Prerequisite) (codes_of now.unit.now))
+      × (map (λ (e : types.Edge). (e.id, e.source, e.target)) now.edges ++ into now.unit.now.code now.code-iterator
+          ≡ into now.unit.now.code (codes_of now.unit.now))
+      × (now.prerequisite_labels ++ map sidebar_of now.code-iterator ≡ map sidebar_of (codes_of now.unit.now));
+  loop-parent = λ now.
+      (map (λ (n : types.Node). n.id) now.nodes ++ map (λ (p : types.Unit). p.code) now.parent-iterator
+        ≡ all_nodes now.unit.now.code (codes_of now.unit.now) (map (λ (p : types.Unit). p.code) now.parents.now))
+      × (map (λ (n : types.Node). n.label) now.nodes ≡ map (λ (n : types.Node). raised n.id) now.nodes)
+      × (map (λ (n : types.Node). n.name) now.nodes ++ map (λ (p : types.Unit). p.name) now.parent-iterator
+          ≡ all_nodes now.unit.now.name (codes_of now.unit.now) (map (λ (p : types.Unit). p.name) now.parents.now))
+      × (map (λ (n : types.Node). n.kind) now.nodes ++ map (λ _. types.NodeKind.Parent) now.parent-iterator
+          ≡ types.NodeKind.Current
+            ∷ (map (λ _. types.NodeKind.Prerequisite) (codes_of now.unit.now)
+                ++ map (λ _. types.NodeKind.Parent) now.parents.now))
+      × (map (λ (e : types.Edge). (e.id, e.source, e.target)) now.edges
+            ++ out_of now.unit.now.code (map (λ (p : types.Unit). p.code) now.parent-iterator)
+          ≡ all_edges now.unit.now.code (codes_of now.unit.now) (map (λ (p : types.Unit). p.code) now.parents.now))
+      × (now.parent_labels ++ map sidebar_of (map (λ (p : types.Unit). p.code) now.parent-iterator)
+          ≡ map sidebar_of (map (λ (p : types.Unit). p.code) now.parents.now));
 }

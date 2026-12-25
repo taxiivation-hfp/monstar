@@ -2,6 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.pathways.crate.needs use assemble-returns-clause-kinds-goal
+from Rattle.pathways.specs use flat
+from Rattle.pathways.specs.Steps use map-append, marks
+use Rattle.pathways.types as types
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -11,4 +15,10 @@ from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc, map
 from std.Path use ap, sym, ◌∙◌
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, map-append)
+
+pub assemble-returns-clause-kinds {𝓁} : assemble-returns-clause-kinds-goal {𝓁}
+assemble-returns-clause-kinds known =
+    grind (append-nil, append_assoc,
+      marks types.NodeKind.Prerequisite (flat (map (λ (g : types.Group). g.units) known.args.unit.now.prerequisites)),
+      marks types.NodeKind.Parent known.args.parents.now)
