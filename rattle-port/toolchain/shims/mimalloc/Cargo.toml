@@ -1,0 +1,9 @@
+# The system allocator under mimalloc's name, so that building AnTT needs no C compiler.
+[package]
+name = "mimalloc"
+version = "0.1.52"
+edition = "2024"
+publish = false
+
+[features]
+no_thp = []

@@ -1,0 +1,6 @@
+# A stand-in for the few libc names that AnTT uses, so that it builds for Windows.
+[package]
+name = "libc"
+version = "0.2.189"
+edition = "2024"
+publish = false
