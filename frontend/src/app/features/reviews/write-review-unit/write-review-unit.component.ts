@@ -54,6 +54,7 @@ export class WriteReviewUnitComponent implements OnChanges {
   @ViewChild('semesterInput') semesterInput?: Dropdown;
   @ViewChild('yearInput') yearInput?: Dropdown;
   @ViewChild('descriptionInput') descriptionInput?: ElementRef;
+  @ViewChild(RatingComponent) ratingInput?: RatingComponent;
   @ViewChild('submitReviewButton', { read: ElementRef })
   submitReviewButton?: ElementRef<HTMLElement>;
 
@@ -87,6 +88,9 @@ export class WriteReviewUnitComponent implements OnChanges {
     'submit',
   ];
   stateIndex = 0;
+
+  // Gets the focus back once the dialog closes
+  private opener: Element | null = null;
 
   // Stores the last key pressed, used for resetting the rating
   lastKeyPressed: string = '';
@@ -135,7 +139,8 @@ export class WriteReviewUnitComponent implements OnChanges {
     return true;
   }
 
-  openDialog() {
+  openDialog(opener = document.activeElement) {
+    this.opener = opener;
     this.stateIndex = 0;
     this.visible = true;
     this.focusCurrentInput();
@@ -165,6 +170,10 @@ export class WriteReviewUnitComponent implements OnChanges {
     this.stateIndex = 0;
     this.visible = false;
     this.messageService.clear('helper-toast');
+
+    const focused = document.activeElement;
+    if (focused === document.body || focused?.closest('.p-dialog'))
+      (this.opener as HTMLElement | null)?.focus({ preventScroll: true });
   }
 
   nextState() {
@@ -230,6 +239,11 @@ export class WriteReviewUnitComponent implements OnChanges {
             this.yearInput?.show();
           }
           break;
+        case 'contentRating':
+        case 'facultyRating':
+        case 'relevancyRating':
+          this.ratingInput?.focus();
+          break;
         case 'submit':
           this.submitReviewButton?.nativeElement
             .querySelector('button')
@@ -280,8 +294,18 @@ export class WriteReviewUnitComponent implements OnChanges {
 
     // * Enter key handling
     if (event.key === 'Enter') {
+      const target = event.target instanceof Element ? event.target : null;
+      // Still the press that picked "Edit" in the menu of a review
+      if (target?.closest('.p-menu')) return;
       // Allow SHIFT + ENTER in the description state
       if (currentState === 'description' && event.shiftKey) {
+        return;
+      }
+      // Close, Back and Next do their own job, also on the last step
+      const button = target?.closest('button');
+      if (button && !this.submitReviewButton?.nativeElement.contains(button)) {
+        // PrimeNG has already handled this key on the buttons of the title bar
+        if (button.matches('.p-dialog-header-icon')) event.preventDefault();
         return;
       }
       event.preventDefault();

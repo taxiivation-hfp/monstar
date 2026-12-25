@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { Component, ElementRef, EventEmitter, Input, Output, ViewChild } from '@angular/core';
 
 @Component({
   selector: 'app-rating',
@@ -11,10 +11,35 @@ import { Component, EventEmitter, Input, Output } from '@angular/core';
 export class RatingComponent {
   // The current rating value, e.g 3.5
   @Input() rating: number = 0;
+  // Id of the element with the question
+  @Input() labelledBy?: string;
   // Emit rating change
   @Output() ratingChange = new EventEmitter<number>();
   // Rating on hover
   hoverRating: number = 0;
+
+  @ViewChild('slider') private slider!: ElementRef<HTMLElement>;
+
+  focus() {
+    this.slider.nativeElement.focus();
+  }
+
+  /** Moves by half a star with the arrow keys, like any slider */
+  onKeydown(event: KeyboardEvent) {
+    const next = {
+      ArrowRight: this.rating + 0.5,
+      ArrowUp: this.rating + 0.5,
+      ArrowLeft: this.rating - 0.5,
+      ArrowDown: this.rating - 0.5,
+      Home: 0,
+      End: 5,
+    }[event.key];
+    if (next === undefined) return;
+
+    event.preventDefault();
+    this.rating = Math.min(Math.max(next, 0), 5);
+    this.ratingChange.emit(this.rating);
+  }
 
   /**
    * * Get the type of star to display
