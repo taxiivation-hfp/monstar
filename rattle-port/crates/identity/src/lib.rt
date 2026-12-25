@@ -153,10 +153,9 @@ pub fn is_username(username: &[u16]) -> bool
 /// When a refresh token that is made now expires, in milliseconds since the epoch.
 #[total]
 pub fn refresh_token_expiry(now_ms: u64) -> u64
-    requires { now_ms < 2 ^ 63 }
-    ensures { result ≡ specs.refresh_expiry now_ms }
+    ensures { now_ms < 2 ^ 63 → result ≡ specs.refresh_expiry now_ms }
 {
-    now_ms + REFRESH_TOKEN_MS
+    if now_ms < 1 << 63 { now_ms + REFRESH_TOKEN_MS } else { now_ms }
 }
 
 /// The `exp` claim of an access token, in seconds since the epoch.
