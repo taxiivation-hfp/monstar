@@ -10,7 +10,7 @@ check() { [ -z "$OUT" ] || { set +e
 major() { # from, to, core, cli, cdk, eslint, typescript, zone, primeng, extra...
   from=$1 to=$2; a=dependencies.@angular d=devDependencies.@angular
   npm pkg set $a/{animations,common,compiler,core,forms,platform-browser,platform-browser-dynamic,router}=$3 $a/cdk=$5 $d/compiler-cli=$3 $d/cli=$4 $d-devkit/build-angular=$4 \
-    $d-eslint/{builder,eslint-plugin,eslint-plugin-template,schematics,template-parser}=^$6 devDependencies.typescript=$7 dependencies.zone.js=$8 dependencies.primeng=$9 "${@:10}"
+    $d-eslint/{builder,eslint-plugin,eslint-plugin-template,schematics,template-parser}=^$6 devDependencies.typescript=$7 "dependencies[zone.js]=$8" dependencies.primeng=$9 "${@:10}"
   rm -rf node_modules; npm install --no-audit --no-fund; save "build(frontend): update angular to $to and primeng to match"
   for p in core cli cdk; do npx ng update @angular/$p --migrate-only --from=$from --to=$to --allow-dirty; done
   save "refactor(frontend): run the official angular $to migrations"; }
