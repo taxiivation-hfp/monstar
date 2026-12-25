@@ -261,7 +261,7 @@ $padding: 40px;
   .dropdown-container {
     position: relative;
 
-    ::ng-deep .p-dropdown {
+    ::ng-deep .p-select {
       width: 15rem;
       height: 2.5rem;
       align-items: center;
@@ -275,12 +275,12 @@ $padding: 40px;
 }
 
 // Make sure the dropdown panel isn't too wide
-::ng-deep .p-dropdown-panel {
+::ng-deep .p-select-overlay {
   max-width: 200px;
 }
 
 // Make sure the dropdown items are smaller font size and other styles
-::ng-deep .p-dropdown-panel .p-dropdown-items .p-dropdown-item {
+::ng-deep .p-select-overlay .p-select-list .p-select-option {
   font-size: 0.9rem;
   white-space: nowrap;
   overflow: hidden;
@@ -333,7 +333,7 @@ $padding: 40px;
     }
 
     // Rows per page
-    .p-dropdown {
+    .p-select {
       height: 2.4rem;
       margin-left: 0.5rem;
       align-items: center;
@@ -413,7 +413,7 @@ $padding: 40px;
         height: 2.1rem;
       }
 
-      .p-dropdown {
+      .p-select {
         height: 2.1rem;
         margin-left: 0.25rem;
       }

@@ -24,7 +24,7 @@ import {
 } from './jobs-board.seo';
 import { ButtonModule } from 'primeng/button';
 import { ChipModule } from 'primeng/chip';
-import { DropdownModule } from 'primeng/dropdown';
+import { SelectModule } from 'primeng/select';
 import { ScrollPanelModule } from 'primeng/scrollpanel';
 import { SkeletonModule } from 'primeng/skeleton';
 import { TagModule } from 'primeng/tag';
@@ -39,7 +39,7 @@ import { buildOrgLogoMap } from './string-similarity';
     CommonModule,
     FormsModule,
     ButtonModule,
-    DropdownModule,
+    SelectModule,
     ScrollPanelModule,
     SkeletonModule,
     TagModule,

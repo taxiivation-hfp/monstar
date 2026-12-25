@@ -214,10 +214,10 @@ export class ReviewCardComponent implements OnInit {
   /* ----------------------------- Review deletion ---------------------------- */
 
   accept() {
-    this.confirmPopup.accept();
+    this.confirmPopup.onAccept();
   }
   reject() {
-    this.confirmPopup.reject();
+    this.confirmPopup.onReject();
   }
 
   confirmDeletion() {

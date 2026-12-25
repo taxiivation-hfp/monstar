@@ -17,9 +17,9 @@ import { IUnit } from '@features/units/unit.schema';
 import { MessageService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
 import { Dialog, DialogModule } from 'primeng/dialog';
-import { Dropdown, DropdownModule } from 'primeng/dropdown';
+import { Select, SelectModule } from 'primeng/select';
 import { InputTextModule } from 'primeng/inputtext';
-import { InputTextareaModule } from 'primeng/inputtextarea';
+import { TextareaModule } from 'primeng/textarea';
 import { ToastModule } from 'primeng/toast';
 import { ViewportService } from '@shared/viewport.service';
 import { RatingComponent } from '../rating/rating.component';
@@ -33,8 +33,8 @@ import { RatingComponent } from '../rating/rating.component';
     DialogModule,
     ButtonModule,
     InputTextModule,
-    InputTextareaModule,
-    DropdownModule,
+    TextareaModule,
+    SelectModule,
     ToastModule,
     RatingComponent,
   ],
@@ -54,8 +54,8 @@ import { RatingComponent } from '../rating/rating.component';
 export class WriteReviewUnitComponent {
   // View children for the input fields and buttons
   @ViewChild('titleInput') titleInput?: ElementRef;
-  @ViewChild('semesterInput') semesterInput?: Dropdown;
-  @ViewChild('yearInput') yearInput?: Dropdown;
+  @ViewChild('semesterInput') semesterInput?: Select;
+  @ViewChild('yearInput') yearInput?: Select;
   @ViewChild('descriptionInput') descriptionInput?: ElementRef;
   @ViewChild('relevancyRatingInput') relevancyRatingInput!: ElementRef;
   @ViewChild('facultyRatingInput') facultyRatingInput!: ElementRef;

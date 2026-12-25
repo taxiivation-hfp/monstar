@@ -119,13 +119,13 @@
   }
 
   // Start and end groups
-  .p-toolbar-group-start,
-  .p-toolbar-group-end {
+  .p-toolbar-start,
+  .p-toolbar-end {
     flex: 1;
   }
 
   // Center group
-  .p-toolbar-group-center {
+  .p-toolbar-center {
     flex: 2;
     display: flex;
     justify-content: center;

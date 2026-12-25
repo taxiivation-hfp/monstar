@@ -124,7 +124,7 @@
   }
 
   :host ::ng-deep .left-column-scroll {
-    .p-scrollpanel-wrapper .p-scrollpanel-content {
+    .p-scrollpanel-content-container .p-scrollpanel-content {
       padding-right: 1.4rem !important;
     }
     .p-scrollpanel-bar-y {

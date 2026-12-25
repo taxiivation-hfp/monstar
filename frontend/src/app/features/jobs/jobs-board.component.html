@@ -9,7 +9,7 @@
 <div #jobsBoardContainer class="jobs-board-container">
   <!-- Toolbar -->
   <p-toolbar styleClass="jobs-toolbar">
-    <div class="p-toolbar-group-start">
+    <div class="p-toolbar-start">
       <div>
         <h2 class="jobs-title">Monash University Student Roles</h2>
         <span class="jobs-attribution"
@@ -24,23 +24,23 @@
         >
       </div>
     </div>
-    <div class="p-toolbar-group-end filters">
-      <p-dropdown
+    <div class="p-toolbar-end filters">
+      <p-select
         [options]="statusOptions"
         [(ngModel)]="statusFilter"
         optionLabel="label"
         optionValue="value"
         (onChange)="applyFilters()"
         styleClass="filter-dropdown"
-      ></p-dropdown>
-      <p-dropdown
+      ></p-select>
+      <p-select
         [options]="roleTypeOptions"
         [(ngModel)]="roleTypeFilter"
         optionLabel="label"
         optionValue="value"
         (onChange)="applyFilters()"
         styleClass="filter-dropdown"
-      ></p-dropdown>
+      ></p-select>
     </div>
   </p-toolbar>
 

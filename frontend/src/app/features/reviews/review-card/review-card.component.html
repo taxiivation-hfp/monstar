@@ -1,7 +1,7 @@
 @let state = state$ | async;
 
 <!-- === Confirmation Popup === -->
-<p-confirmPopup #confirmPopupRef defaultFocus="reject">
+<p-confirmpopup #confirmPopupRef defaultFocus="reject">
   <ng-template pTemplate="headless" let-message let-test>
     <div class="border-round p-3">
       <!-- Delete review if this is the current user's review -->
@@ -26,7 +26,7 @@
       }
     </div>
   </ng-template>
-</p-confirmPopup>
+</p-confirmpopup>
 
 <!-- Presents the user with the option to delete or update their review-->
 <p-menu

@@ -88,7 +88,7 @@
           @switch (stateList[stateIndex]) {
             <!-- * Title -->
             @case ('title') {
-              <span class="p-text-secondary block mb-3"
+              <span class="text-color-secondary block mb-3"
                 >Give your review a title (sum it up)</span
               >
 
@@ -104,14 +104,14 @@
             }
             <!-- * Description -->
             @case ('description') {
-              <span class="p-text-secondary block mb-3"
+              <span class="text-color-secondary block mb-3"
                 >Describe your experience with this unit</span
               >
 
               <div class="flex flex-column mb-4 centered-container">
                 <textarea
                   #descriptionInput
-                  pInputTextarea
+                  pTextarea
                   id="reviewDescription"
                   [(ngModel)]="review.description"
                   [style]="{
@@ -127,12 +127,12 @@
             }
             <!-- * Semester -->
             @case ('semester') {
-              <span class="p-text-secondary block mb-3"
+              <span class="text-color-secondary block mb-3"
                 >What semester did you take this unit?</span
               >
 
               <div class="flex flex-column mb-4 centered-container">
-                <p-dropdown
+                <p-select
                   #semesterInput
                   [options]="semesterOptions"
                   [(ngModel)]="review.semester"
@@ -143,17 +143,17 @@
                   optionLabel="label"
                   optionValue="value"
                   placeholder="Select a semester"
-                ></p-dropdown>
+                ></p-select>
               </div>
             }
             <!-- * Year -->
             @case ('year') {
-              <span class="p-text-secondary block mb-3"
+              <span class="text-color-secondary block mb-3"
                 >What year did you take this unit?</span
               >
 
               <div class="flex flex-column mb-4 centered-container">
-                <p-dropdown
+                <p-select
                   #yearInput
                   [options]="yearOptions"
                   [(ngModel)]="review.year"
@@ -162,12 +162,12 @@
                   optionLabel="label"
                   optionValue="value"
                   placeholder="Select a year"
-                ></p-dropdown>
+                ></p-select>
               </div>
             }
             <!-- * Content Rating -->
             @case ('contentRating') {
-              <span class="p-text-secondary block mb-4"
+              <span class="text-color-secondary block mb-4"
                 >How much did you enjoy this unit?</span
               >
 
@@ -182,7 +182,7 @@
             }
             <!-- * Faculty Rating -->
             @case ('facultyRating') {
-              <span class="p-text-secondary block mb-4"
+              <span class="text-color-secondary block mb-4"
                 >How manageable was the unit content?</span
               >
 
@@ -197,7 +197,7 @@
             }
             <!-- * Relevancy Rating -->
             @case ('relevancyRating') {
-              <span class="p-text-secondary block mb-4"
+              <span class="text-color-secondary block mb-4"
                 >How useful was it for your future career or studies?</span
               >
 
@@ -212,7 +212,7 @@
             }
             <!-- * Submit Review -->
             @case ('submit') {
-              <span class="p-text-secondary block mb-3"
+              <span class="text-color-secondary block mb-3"
                 >Ready to {{ editMode ? 'edit' : 'post' }} your review?</span
               >
 

@@ -47,7 +47,7 @@ describe('ReviewCardComponent', () => {
   const trigger = () =>
     fixture.nativeElement.querySelector('.top-right-button') as HTMLElement;
 
-  const popup = () => document.querySelector('.p-confirm-popup');
+  const popup = () => document.querySelector('.p-confirmpopup');
 
   const popupButton = (label: string) =>
     Array.from(popup()?.querySelectorAll('button') ?? []).find(
@@ -57,7 +57,7 @@ describe('ReviewCardComponent', () => {
   const pickDelete = async () => {
     trigger().click();
     await settle();
-    Array.from(document.querySelectorAll<HTMLElement>('.p-menuitem-link'))
+    Array.from(document.querySelectorAll<HTMLElement>('.p-menu-item-link'))
       .find((link) => link.textContent?.trim() === 'Delete')!
       .click();
     await settle();

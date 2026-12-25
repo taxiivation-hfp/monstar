@@ -113,13 +113,13 @@
     // Responsive input widths
     input[type='text'],
     textarea,
-    p-dropdown {
+    p-select {
       width: 100% !important;
       max-width: 22rem;
     }
 
     // Adjust dropdown width for mobile
-    ::ng-deep .p-dropdown {
+    ::ng-deep .p-select {
       width: 100% !important;
       max-width: 22rem;
     }

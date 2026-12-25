@@ -15,8 +15,8 @@ import { SeoService } from '@shared/seo.service';
 import { ViewportService } from '@shared/viewport.service';
 import { CAMPUSES, SEMESTERS } from '../enums';
 import { ButtonModule } from 'primeng/button';
-import { Dropdown, DropdownModule } from 'primeng/dropdown';
-import { InputSwitchModule } from 'primeng/inputswitch';
+import { Select, SelectModule } from 'primeng/select';
+import { ToggleSwitchModule } from 'primeng/toggleswitch';
 import { InputTextModule } from 'primeng/inputtext';
 import { MultiSelectModule } from 'primeng/multiselect';
 import { PaginatorModule, PaginatorState } from 'primeng/paginator';
@@ -49,8 +49,8 @@ let openedUnit: string | undefined;
     PaginatorModule,
     SkeletonModule,
     CommonModule,
-    InputSwitchModule,
-    DropdownModule,
+    ToggleSwitchModule,
+    SelectModule,
     MultiSelectModule,
     ScrollTopModule,
   ],
@@ -59,7 +59,7 @@ let openedUnit: string | undefined;
   styleUrl: './unit-list.component.scss',
 })
 export class UnitListComponent implements OnInit, OnDestroy {
-  @ViewChild('sortByDropdown') sortByDropdown!: Dropdown;
+  @ViewChild('sortByDropdown') sortByDropdown!: Select;
   isSortByFocused: boolean = false;
   isSearchFocused: boolean = false;
 

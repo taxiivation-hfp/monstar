@@ -14,7 +14,7 @@
   max-width: 100%;
 }
 
-:host ::ng-deep .p-chip-text {
+:host ::ng-deep .p-chip-label {
   // Make the chip smaller
   font-size: 0.75rem;
   // A name with no short label truncates instead of wrapping out of the card

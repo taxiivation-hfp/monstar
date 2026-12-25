@@ -20,7 +20,7 @@ import { MessageService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
 import { KnobModule } from 'primeng/knob';
 import { ListboxModule } from 'primeng/listbox';
-import { OverlayPanel, OverlayPanelModule } from 'primeng/overlaypanel';
+import { Popover, PopoverModule } from 'primeng/popover';
 import { RippleModule } from 'primeng/ripple';
 import { SkeletonModule } from 'primeng/skeleton';
 import { ToastModule } from 'primeng/toast';
@@ -44,7 +44,7 @@ import { WriteReviewUnitComponent } from '@features/reviews/write-review-unit/wr
     TooltipModule,
     KnobModule,
     RippleModule,
-    OverlayPanelModule,
+    PopoverModule,
     ListboxModule,
     SkeletonModule,
   ],
@@ -83,7 +83,7 @@ export class UnitReviewHeaderComponent implements OnDestroy, OnChanges {
     { name: 'Most Likes', value: 'most-likes' },
     { name: 'Most Dislikes', value: 'most-dislikes' },
   ];
-  @ViewChild('sortMenu') sortMenu!: OverlayPanel;
+  @ViewChild('sortMenu') sortMenu!: Popover;
 
   get viewportType() {
     return this.viewportService.type();
