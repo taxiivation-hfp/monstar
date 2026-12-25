@@ -1,0 +1,58 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.catalogue.crate.given use starts-given, contains-given, allows-given, allows_level-given, has_offering-given, by_text-given, select-given
+from Rattle.catalogue.specs use all_below, among, among_numbers, by_text as text_order, contains as has_text, has_offering as offered, starts as starts_with
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub starts {𝓁} : starts-given {𝓁, _}
+starts = record {
+  loop-i = λ now.
+      (length now.wanted.now ≤ length now.text.now)
+      × (starts_with (drop now.i now.text.now) (drop now.i now.wanted.now) ≡ starts_with now.text.now now.wanted.now);
+  loop-i-measure = λ now. length now.wanted - now.i;
+}
+
+abbrev pub contains {𝓁} : contains-given {𝓁, _}
+contains = record {
+  loop-at = λ now. has_text (drop now.at now.text.now) now.wanted.now ≡ has_text now.text.now now.wanted.now;
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub allows {𝓁} : allows-given {𝓁, _}
+allows = record {
+  loop-it = λ now. among now.it-iterator now.value.now ≡ among now.wanted.now now.value.now;
+}
+
+abbrev pub allows_level {𝓁} : allows_level-given {𝓁, _}
+allows_level = record {
+  loop-it = λ now. among_numbers now.it-iterator now.level ≡ among_numbers now.wanted.now now.level;
+}
+
+abbrev pub has_offering {𝓁} : has_offering-given {𝓁, _}
+has_offering = record {
+  loop-it = λ now.
+      offered now.semesters.now now.campuses.now (map (λ it. (it.period, it.location)) now.it-iterator)
+      ≡ offered now.semesters.now now.campuses.now (map (λ it. (it.period, it.location)) now.offerings.now);
+}
+
+abbrev pub by_text {𝓁} : by_text-given {𝓁, _}
+by_text = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now) × (now.i ≤ length now.b.now)
+      × (text_order (drop now.i now.a.now) (drop now.i now.b.now) now.rest ≡ text_order now.a.now now.b.now now.rest);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub select {𝓁} : select-given {𝓁, _}
+select = record {
+  loop-i = λ now. (now.i ≤ length now.units.now) × (length now.found ≤ now.i) × (all_below (length now.units.now) now.found ≡ true);
+  loop-i-measure = λ now. length now.units - now.i;
+}

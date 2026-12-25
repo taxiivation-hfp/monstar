@@ -1,0 +1,47 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.identity.crate.given use letters_end-given, trim-given, may_change_account-given, is_student_email-given, is_staff_email-given
+from Rattle.identity.specs use same
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub letters_end {𝓁} : letters_end-given {𝓁, _}
+letters_end = record {
+  loop-end = λ now. (now.from ≤ now.end) × (now.end ≤ length now.text.now);
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub trim {𝓁} : trim-given {𝓁, _}
+trim = record {
+  loop-start = λ now. now.start ≤ length now.text.now;
+  loop-start-measure = λ now. length now.text - now.start;
+  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.text.now);
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub may_change_account {𝓁} : may_change_account-given {𝓁, _}
+may_change_account = record {
+  loop-i = λ now.
+      (length now.requester.now ≡ length now.target.now)
+      × (same (drop now.i now.requester.now) (drop now.i now.target.now) ≡ same now.requester.now now.target.now);
+  loop-i-measure = λ now. length now.requester - now.i;
+}
+
+abbrev pub is_student_email {𝓁} : is_student_email-given {𝓁, _}
+is_student_email = record {
+  loop-i = λ now. length now.email.now ≡ 27;
+  loop-i-measure = λ now. 27 - now.i;
+}
+
+abbrev pub is_staff_email {𝓁} : is_staff_email-given {𝓁, _}
+is_staff_email = record {
+  loop-i = λ now. now.at + 11 ≡ length now.email.now;
+  loop-i-measure = λ now. 10 - now.i;
+}

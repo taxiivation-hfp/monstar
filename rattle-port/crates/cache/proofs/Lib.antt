@@ -1,0 +1,31 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.cache.specs use any_suffix
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, sym, ◌∙◌
+
+-- One more place where the rest of a pattern doesn't fit.
+pub any_suffix-next : (fits : List ℕ → Bool) (key : List ℕ) (i : ℕ)
+    → i < length key
+    → fits (drop i key) ≡ false
+    → any_suffix fits (drop i key) ≡ any_suffix fits (drop (i + 1) key)
+any_suffix-next fits [] i h no = absurd (omega h)
+any_suffix-next fits (x ∷ xs) zero h no = grind (no)
+any_suffix-next fits (x ∷ xs) (suc i) h no = grind (any_suffix-next fits xs i (omega h) no)
+
+pub any_suffix-hit : (fits : List ℕ → Bool) (key : List ℕ) → fits key ≡ true → any_suffix fits key ≡ true
+any_suffix-hit fits [] yes = yes
+any_suffix-hit fits (x ∷ xs) yes = grind (yes)
+
+pub any_suffix-end : (fits : List ℕ → Bool) → fits [] ≡ false → any_suffix fits [] ≡ false
+any_suffix-end fits no = no
+
+pub ruleset default_tactic = (auto, any_suffix-end, any_suffix-hit, any_suffix-next, append-nil, append_assoc, drop_next, drop_of_length-le)

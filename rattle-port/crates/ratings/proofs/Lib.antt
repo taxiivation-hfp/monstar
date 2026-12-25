@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.ratings.specs use average as average_of, sum as total_of
+from Rattle.ratings.specs.Laws use average-bound, sum-bound
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, sym, ◌∙◌
+
+pub average-of-none : (xs : List ℕ) → length xs ≡ 0 → average_of xs ≡ 0
+average-of-none [] h = refl
+average-of-none (x ∷ xs) h = absurd (omega h)
+
+pub average-of-some : (xs : List ℕ) → 0 < length xs → average_of xs ≡ total_of xs * 500 / length xs
+average-of-some [] h = absurd (omega h)
+average-of-some (x ∷ xs) h = refl
+
+pub ruleset default_tactic = (auto, average-bound, average-of-none, average-of-some, sum-bound)

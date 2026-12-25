@@ -1,0 +1,53 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.periods.crate.given use short_name-given, full_name-given, rank-given, contains-given, insert-given, short_period_names-given
+from Rattle.periods.specs use distinct, full_in, insert as put_in, is_before, member, rank_in, short_in, short_name as short_of, sort_onto, table
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub short_name {𝓁} : short_name-given {𝓁, _}
+short_name = record {
+  loop-at = λ now. short_in (drop now.at table) now.name.now ≡ short_in table now.name.now;
+  loop-at-measure = λ now. 46 - now.at;
+}
+
+abbrev pub full_name {𝓁} : full_name-given {𝓁, _}
+full_name = record {
+  loop-at = λ now. full_in (drop now.at table) now.name.now ≡ full_in table now.name.now;
+  loop-at-measure = λ now. 46 - now.at;
+}
+
+abbrev pub rank {𝓁} : rank-given {𝓁, _}
+rank = record {
+  loop-at = λ now. (now.at ≤ 46) × (now.at + rank_in (drop now.at table) now.short.now ≡ rank_in table now.short.now);
+  loop-at-measure = λ now. 46 - now.at;
+}
+
+abbrev pub contains {𝓁} : contains-given {𝓁, _}
+contains = record {
+  loop-it = λ now. member now.name.now now.it-iterator ≡ member now.name.now now.names.now;
+}
+
+abbrev pub insert {𝓁} : insert-given {𝓁, _}
+insert = record {
+  loop-at = λ now.
+      (now.at ≤ length now.sorted.old) × (now.sorted.old ≡ now.args.sorted.old)
+      × (take now.at now.sorted.old ++ put_in is_before now.name.now (drop now.at now.sorted.old)
+          ≡ put_in is_before now.name.now now.sorted.old);
+  loop-at-measure = λ now. length now.sorted - now.at;
+}
+
+abbrev pub short_period_names {𝓁} : short_period_names-given {𝓁, _}
+short_period_names = record {
+  loop-period = λ now.
+      (now.once ≡ distinct now.periods.now)
+      × (sort_onto is_before now.sorted (map short_of now.period-iterator)
+          ≡ sort_onto is_before [] (map short_of now.once));
+}

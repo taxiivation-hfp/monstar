@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.identity.specs use same
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, sym, ◌∙◌
+
+-- `==` on slices is the spec's `same`.
+pub eq-is-same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same xs ys
+eq-is-same [] [] = refl
+eq-is-same [] (y ∷ ys) = refl
+eq-is-same (x ∷ xs) [] = refl
+eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
+
+pub same-length : (xs ys : List ℕ) → length xs ≢ length ys → same xs ys ≡ false
+same-length [] [] h = absurd (h refl)
+same-length [] (y ∷ ys) h = refl
+same-length (x ∷ xs) [] h = refl
+same-length (x ∷ xs) (y ∷ ys) h = grind (same-length xs ys λ e. h (omega e))
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, eq-is-same, same-length)

@@ -1,0 +1,55 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.similarity.crate.given use all_are_short-given, bigrams-given, take_one-given, normalise-given, find_last-given, nearest-given
+from Rattle.similarity.specs use all_short, dice, fraction, has, nearest as nearest_of, remove
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub all_are_short {𝓁} : all_are_short-given {𝓁, _}
+all_are_short = record {
+  loop-name = λ now. all_short now.name-iterator ≡ all_short now.names.now;
+}
+
+abbrev pub bigrams {𝓁} : bigrams-given {𝓁, _}
+bigrams = record {
+  loop-i = λ now. 1 ≤ now.i;
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub take_one {𝓁} : take_one-given {𝓁, _}
+take_one = record {
+  loop-i = λ now.
+      (now.pool.old ≡ now.args.pool.old) × (now.i ≤ length now.pool.old)
+      × (has now.key (drop now.i now.pool.old) ≡ has now.key now.pool.old)
+      × (take now.i now.pool.old ++ remove now.key (drop now.i now.pool.old) ≡ remove now.key now.pool.old);
+  loop-i-measure = λ now. length now.pool - now.i;
+}
+
+abbrev pub normalise {𝓁} : normalise-given {𝓁, _}
+normalise = record {
+  loop-start = λ now. now.start ≤ length now.text.now;
+  loop-start-measure = λ now. length now.text - now.start;
+  loop-start-2 = λ now. (now.start ≤ now.end) × (now.end ≤ length now.text.now);
+  loop-start-2-measure = λ now. now.end;
+}
+
+abbrev pub find_last {𝓁} : find_last-given {𝓁, _}
+find_last = record {
+  loop-i = λ now. now.i ≤ length now.names.now;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub nearest {𝓁} : nearest-given {𝓁, _}
+nearest = record {
+  loop-name = λ now.
+      (length now.key.now < 2 ^ 30) × (length now.best.now < 2 ^ 30) × (all_short now.name-iterator ≡ true)
+      × (fraction now.top.part now.top.whole ≡ dice now.key.now now.best.now) × (now.top.part < 2 ^ 32) × (now.top.whole < 2 ^ 32)
+      × (nearest_of now.key.now now.name-iterator now.best.now ≡ nearest_of now.key.now now.names.now []);
+}

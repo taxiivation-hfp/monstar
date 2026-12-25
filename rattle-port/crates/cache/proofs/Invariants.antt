@@ -1,0 +1,44 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.cache.crate.given as given
+from Rattle.cache.crate.given use append-given, join-given, glob_matches-given, tests-every_day_in_order-given
+from Rattle.cache.specs use any_suffix, glob, joined, joined_rest
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub append {𝓁} : append-given {𝓁, _}
+append = record {
+  loop-byte = λ now. now.to.old ++ now.byte-iterator ≡ now.args.to.old ++ now.bytes.now;
+}
+
+abbrev pub join {𝓁} : join-given {𝓁, _}
+join = record {
+  loop-segment = λ now.
+      now.out ++ cond now.first (joined now.segment-iterator) (joined_rest now.segment-iterator) ≡ joined now.segments.now;
+}
+
+abbrev pub glob_matches {𝓁} : glob_matches-given {𝓁, _}
+glob_matches = record {
+  loop-start = λ now.
+      (0 < length now.pattern.now) × (now.start ≤ length now.key.now + 1)
+      × (now.start ≤ length now.key.now
+          → any_suffix (glob (drop 1 now.pattern.now)) (drop now.start now.key.now)
+            ≡ any_suffix (glob (drop 1 now.pattern.now)) now.key.now)
+      × (now.start ≡ length now.key.now + 1 → any_suffix (glob (drop 1 now.pattern.now)) now.key.now ≡ false);
+  loop-start-measure = λ now. length now.key + 1 - now.start;
+}
+
+abbrev pub tests-every_day_in_order {𝓁} : tests-every_day_in_order-given {𝓁, _}
+tests-every_day_in_order = record {
+  loop-number = λ now. (now.day ≤ 31) × (now.month ≤ 12) × (now.year ≤ 1970 + now.number);
+}
+
+abbrev pub glob_matches-size {𝓁} : given.glob_matches-size-type {𝓁}
+glob_matches-size pattern key = length pattern
