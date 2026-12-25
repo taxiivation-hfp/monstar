@@ -27,7 +27,7 @@ eq-is-same [] (y ∷ ys) = refl
 eq-is-same (x ∷ xs) [] = refl
 eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
 
-pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, eq-is-same, same-length, student-letter, student-digit,
+pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, eq-is-same, same-length, student-letter, student-digit,
     student-domain, student-end, take_of_length-le)
 
 -- ---- Trimming

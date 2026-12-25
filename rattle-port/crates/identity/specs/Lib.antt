@@ -1,4 +1,5 @@
--- What `identity` promises. Text is a list of bytes: 46 is `.` and 64 is `@`.
+-- What `identity` promises. An email is a list of bytes: 46 is `.` and 64 is `@`. A username
+-- is a list of UTF-16 units, as JavaScript counts them.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌
 from native.Bool use eqb, leb, ltb
 from native.List use length, take
@@ -63,8 +64,11 @@ until stop (x ∷ xs) = cond (eqb x stop) [] (x ∷ until stop xs)
 abbrev pub default_username : List ℕ → List ℕ
 default_username email = cond (is_staff email) (until 46 email) (take 8 email)
 
+-- Everything that JavaScript's `trim` drops. Each is one UTF-16 unit.
 abbrev pub is_space : ℕ → Bool
-is_space byte = eqb byte 32 || (leb 9 byte && leb byte 13)
+is_space unit =
+    eqb unit 32 || (leb 9 unit && leb unit 13) || eqb unit 160 || eqb unit 5760 || (leb 8192 unit && leb unit 8202) || eqb unit 8232 || eqb unit 8233
+    || eqb unit 8239 || eqb unit 8287 || eqb unit 12288 || eqb unit 65279
 
 abbrev pub trim_start : List ℕ → List ℕ
 trim_start [] = []

@@ -108,15 +108,26 @@ pub fn default_username(email: &[u8]) -> &[u8]
     }
 }
 
+/// Everything that JavaScript's `trim` drops. Each is one UTF-16 unit.
 #[total]
-fn is_space(byte: u8) -> bool
-    ensures { result ≡ specs.is_space byte }
+fn is_space(unit: u16) -> bool
+    ensures { result ≡ specs.is_space unit }
 {
-    byte == 32 || (9 <= byte && byte <= 13)
+    unit == 32
+        || (9 <= unit && unit <= 13)
+        || unit == 160
+        || unit == 5760
+        || (8192 <= unit && unit <= 8202)
+        || unit == 8232
+        || unit == 8233
+        || unit == 8239
+        || unit == 8287
+        || unit == 12288
+        || unit == 65279
 }
 
 #[total]
-pub fn trim(text: &[u8]) -> &[u8]
+pub fn trim(text: &[u16]) -> &[u16]
     ensures { result.now ≡ specs.trimmed text.now }
 {
     let mut start = 0;
@@ -132,7 +143,7 @@ pub fn trim(text: &[u8]) -> &[u8]
 
 /// Whether `updateUser` takes this username, before it looks for a user who has it.
 #[total]
-pub fn is_username(username: &[u8]) -> bool
+pub fn is_username(username: &[u16]) -> bool
     ensures { result ≡ specs.is_username username.now }
 {
     let length = trim(username).len();
@@ -183,6 +194,18 @@ pub fn may_change_account(requester: &[u8], is_admin: bool, target: &[u8]) -> bo
         i += 1;
     }
     true
+}
+
+/// ASCII text as UTF-16 units.
+#[total]
+pub fn wide(ascii: &[u8]) -> Vec<u16>
+    ensures { result ≡ ascii.now }
+{
+    let mut units = Vec::new();
+    for &byte in ascii {
+        units.push(byte as u16);
+    }
+    units
 }
 
 #[cfg(test)]
@@ -238,12 +261,14 @@ mod tests {
 
     #[test]
     fn usernames() {
-        assert!(trim(b" \tab c\n") == b"ab c");
-        assert!(trim(b"   ") == b"");
-        assert!(!is_username(b" ab  "));
-        assert!(is_username(b" abc "));
-        assert!(is_username(b"12345678901234567890"));
-        assert!(!is_username(b"123456789012345678901"));
+        assert!(trim(&wide(b" \tab c\n")) == &wide(b"ab c")[..]);
+        assert!(trim(&wide(b"   ")).len() == 0);
+        // A byte order mark and an ideographic space
+        assert!(trim(&[65279, 97, 12288]) == &[97]);
+        assert!(!is_username(&wide(b" ab  ")));
+        assert!(is_username(&wide(b" abc ")));
+        assert!(is_username(&wide(b"12345678901234567890")));
+        assert!(!is_username(&wide(b"123456789012345678901")));
     }
 
     #[test]

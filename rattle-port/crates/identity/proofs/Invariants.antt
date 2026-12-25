@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.identity.crate.given use letters_end-given, trim-given, may_change_account-given, is_student_email-given, is_staff_email-given
+from Rattle.identity.crate.given use wide-given, letters_end-given, trim-given, may_change_account-given, is_student_email-given, is_staff_email-given
 from Rattle.identity.specs use is_staff, is_student, run, same, staff_domain, trim_end, trim_start
 from Rattle.identity.specs.Steps use phase
 from Prim.Native.Nat use suc, zero
@@ -53,4 +53,9 @@ is_staff_email = record {
       (now.at + 11 ≡ length now.email.now) × (now.i ≤ 10)
       × (same (drop now.i staff_domain) (drop (now.at + 1 + now.i) now.email.now) ≡ is_staff now.email.now);
   loop-i-measure = λ now. 10 - now.i;
+}
+
+abbrev pub wide {𝓁} : wide-given {𝓁, _}
+wide = record {
+  loop-byte = λ now. now.units ++ now.byte-iterator ≡ now.ascii.now;
 }

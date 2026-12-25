@@ -147,21 +147,18 @@ pub fn update_user(
     if trimmed.is_empty() {
         return Err(bad_request("Username is required to update"));
     }
-    let trimmed = trimmed.trim();
-    // JavaScript's length.
-    let mut length = 0;
-    for c in trimmed.chars() {
-        length += c.len_utf16();
-    }
-    if length < 3 || length > 20 {
+    // JavaScript trims and counts UTF-16 units.
+    let units: Vec<u16> = trimmed.encode_utf16().collect();
+    let trimmed = String::from_utf16_lossy(identity::trim(&units));
+    if !identity::is_username(&units) {
         return Err(bad_request("Username must be between 3 and 20 characters"));
     }
-    if let Some(existing) = store::users::find_by_username(db, trimmed) {
+    if let Some(existing) = store::users::find_by_username(db, trimmed.as_str()) {
         if existing.id != user.id {
             return Err(conflict(format!("Username '{}' is already taken", trimmed).as_str()));
         }
     }
-    user.username = trimmed.to_string();
+    user.username = trimmed;
     if let Some(stored) = store::users::find_by_id_mut(db, user.id) {
         stored.username = user.username.clone();
     }
