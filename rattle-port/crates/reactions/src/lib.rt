@@ -65,6 +65,44 @@ pub fn toggle(reaction: &[u8], now: Reactions) -> Reactions
     }
 }
 
+/// `toggle` for counts from a store, which may have drifted. A count that lacks this user's own reaction is first raised to
+/// it, so none goes below 0, and one at the end of `u64` is lowered by one.
+#[total]
+pub fn toggle_stored(reaction: &[u8], now: Reactions) -> Reactions
+    ensures {
+        specs.counted (specs.state now.liked now.disliked now.likes now.dislikes) ≡ true
+        → now.likes + 1 < 2 ^ 64
+        → now.dislikes + 1 < 2 ^ 64
+        → specs.state result.liked result.disliked result.likes result.dislikes
+          ≡ specs.toggle reaction.now (specs.state now.liked now.disliked now.likes now.dislikes)
+    }
+{
+    toggle(
+        reaction,
+        Reactions {
+            liked: now.liked,
+            disliked: now.disliked,
+            likes: held(now.likes, now.liked),
+            dislikes: held(now.dislikes, now.disliked),
+        },
+    )
+}
+
+#[total]
+fn held(count: u64, is_mine: bool) -> u64
+    ensures counted { leb (specs.count is_mine) result ≡ true }
+    ensures room { result + 1 < 2 ^ 64 }
+    ensures kept { leb (specs.count is_mine) count ≡ true → count + 1 < 2 ^ 64 → result ≡ count }
+{
+    if count == 0 && is_mine {
+        1
+    } else if count == u64::MAX {
+        count - 1
+    } else {
+        count
+    }
+}
+
 /// Whether the author gets a "liked your review" notification. Nobody is told of their own like.
 #[total]
 pub fn creates_notification(reaction: &[u8], now: Reactions, is_author: bool) -> bool
@@ -173,6 +211,12 @@ mod tests {
         assert!(is(toggle(b"dislike", state(false, true, 5, 2)), false, false, 5, 1));
         assert!(is(toggle(b"like", state(false, true, 5, 2)), true, false, 6, 1));
         assert!(is(toggle(b"love", state(false, true, 5, 2)), false, true, 5, 2));
+    }
+
+    #[test]
+    fn drifted_counts() {
+        assert!(is(toggle_stored(b"like", state(true, false, 0, 2)), false, false, 0, 2));
+        assert!(is(toggle_stored(b"like", state(false, true, 3, 2)), true, false, 4, 1));
     }
 
     #[test]
