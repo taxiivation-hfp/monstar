@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { AuthState, IUser } from './user.schema';
 import { environment } from 'environments/environment';
-import { BehaviorSubject, map, Observable, tap } from 'rxjs';
+import { BehaviorSubject, finalize, map, Observable, tap } from 'rxjs';
 
 interface UserResponse {
   message: string;
@@ -174,6 +174,13 @@ export class UserService {
           this._currentUser.next(user);
         })
       );
+  }
+
+  /** Restores the session on startup, without making the page wait for it. */
+  checkSession(): void {
+    this.validateSession()
+      .pipe(finalize(() => this.sessionChecked.set(true)))
+      .subscribe({ error: () => undefined }); // Not logged in
   }
 
   deleteAccount(userId: string): Observable<{ message: string }> {

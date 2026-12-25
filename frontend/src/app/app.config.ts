@@ -13,24 +13,15 @@ import {
   withNavigationErrorHandler,
   withPreloading,
 } from '@angular/router';
-import { catchError, finalize, of } from 'rxjs';
 import { routes } from './app.routes';
 import { authInterceptor } from '@features/users/auth.interceptor';
 import { csrfInterceptor } from '@shared/csrf.interceptor';
 import { navigationErrorHandler } from '@shared/navigation-error.handler';
 import { UserService } from '@features/users/user.service';
 
-export function initializeAuth(userService: UserService) {
+function initializeAuth(userService: UserService) {
   // Returns nothing to wait for, so the page shows while the check runs
-  return () => {
-    userService
-      .validateSession()
-      .pipe(
-        catchError(() => of(null)), // Silently fail if not logged in
-        finalize(() => userService.sessionChecked.set(true))
-      )
-      .subscribe();
-  };
+  return () => userService.checkSession();
 }
 
 export const appConfig: ApplicationConfig = {
