@@ -80,7 +80,7 @@ level-added all after x left rest value n next pushed same =
 
 length-more : (all : List ℕ) (value more : ℕ) → length (all ++ (value ∷ [])) + more ≡ length all + suc more
 length-more [] value more = omega
-length-more (_ ∷ all) value more = ap suc (length-more all value more)
+length-more (_ ∷ all) value more = let e = length-more all value more in omega e
 
 length-added : (all after : List ℕ) (x : Float) (left rest : List Float) (value : ℕ)
     → left ≡ x ∷ rest
