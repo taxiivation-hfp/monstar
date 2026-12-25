@@ -4,7 +4,8 @@
 //!
 //! A DEMO. Signing in is fake, so anyone who reaches this server can be anyone. That is why it only listens on 127.0.0.1.
 //!
-//! `PORT`, `DEVELOPMENT` and `PRODUCTION_MACHINE` are read as in the original. `CHANGELOG` is the path of `changelog.json`.
+//! `PORT`, `DEVELOPMENT` and `PRODUCTION_MACHINE` are read as in the original. `CHANGELOG` is the path of `changelog.json`,
+//! and `UNITS` of a scrape such as `processed_units.json`. Without it there are only a few units.
 //!
 //! TODO: the log of failed requests, and stopping cleanly.
 
@@ -20,6 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use server::app::{App, Config};
 use server::csrf::insecure_random_text;
 use server::http::{Refusal, Response, is_for_loopback, read_request};
+use services::unit_sync::{Scrape, read_scrape};
 use services::{seed, tags};
 use store::Db;
 use web::changelog::Entry;
@@ -38,7 +40,17 @@ fn main() {
     };
 
     let mut db = Db::new(now());
-    if let Err(error) = seed::seed(&mut db, &seed::sample_scrape(), 1) {
+    let scrape = match env::var("UNITS") {
+        Ok(path) => match read_units(&path) {
+            Ok(scrape) => scrape,
+            Err(reason) => {
+                println!("Could not read {}: {}", path, reason);
+                return;
+            }
+        },
+        Err(_) => seed::sample_scrape(),
+    };
+    if let Err(error) = seed::seed(&mut db, &scrape, 1) {
         println!("Could not make the sample data: {}", error.message());
         return;
     }
@@ -118,6 +130,22 @@ fn now() -> i64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(since) => since.as_millis() as i64,
         Err(_) => 0,
+    }
+}
+
+/// A scrape, or why it can't be read.
+fn read_units(path: &str) -> Result<Scrape, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => return Err(format!("{}", error)),
+    };
+    let data = match json::parse(&text) {
+        Ok(data) => data,
+        Err(error) => return Err(format!("{} at {}", error.message, error.at)),
+    };
+    match read_scrape(&data) {
+        Ok(scrape) => Ok(scrape),
+        Err(error) => Err(error.message().to_string()),
     }
 }
 
