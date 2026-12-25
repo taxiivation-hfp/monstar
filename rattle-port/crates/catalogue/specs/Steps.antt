@@ -1,6 +1,6 @@
 -- What the loops of src/ rest on: one step of each.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.catalogue.specs use all_below, allows, among, by, by_text, contains, page, same, starts
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.catalogue.specs use all_below, allows, among, by, by_text, contains, lower, page, same, starts
 from native.Bool use eqb, ltb, ltb-eq-true_iff
 from native.List use drop, get_elem?, length, length-drop, length-take, take, take-append-drop
 from std.Bool use Bool, and-eq-true_iff, false, true, ◌&&◌, ◌||◌
@@ -37,7 +37,7 @@ starts-short [] [] h = absurd (omega h)
 starts-short (x ∷ xs) [] h = absurd (omega h)
 starts-short [] (y ∷ ys) h = refl
 starts-short (x ∷ xs) (y ∷ ys) h =
-    ap (λ b. starts [ x ] [ y ] && b) (starts-short xs ys (omega h)) ∙ and-false (starts [ x ] [ y ])
+    ap (eqb (lower x) (lower y) &&◌) (starts-short xs ys (omega h)) ∙ and-false (eqb (lower x) (lower y))
 
 pub contains-next : (text wanted : List ℕ) (at : ℕ)
     → at < length text
