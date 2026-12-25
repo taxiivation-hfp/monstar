@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Rattle.alloc.specs.Lemmas.Global use always_ends
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
@@ -25,7 +26,9 @@ pub ruleset default_tactic = (auto, append-nil, append_assoc, drop-drop, drop_ne
 
 -- Dropping a value ends, because what is inside is smaller.
 pub Tree-impl-Drop-drop-drop-value-items-ends {𝓁} : Tree-impl-Drop-drop-drop-value-items-ends-goal {𝓁}
-Tree-impl-Drop-drop-drop-value-items-ends known = λ _ limit within index item found.
-    let whole = ap size known.in-Branch.is in
-    let smaller = item-smaller known.in-Branch.items index item found in
-    (record {}, omega (whole, smaller, within))
+Tree-impl-Drop-drop-drop-value-items-ends known = λ _ limit within.
+    ((λ index item found.
+        let whole = ap size known.in-Branch.is in
+        let smaller = item-smaller known.in-Branch.items index item found in
+        (record {}, omega (whole, smaller, within))),
+      (always_ends, λ _. tt))
