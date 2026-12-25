@@ -46,6 +46,10 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     // Pages answers every deep link with 404.html and that status
     if (/status of 404/.test(message.text()) && !/\.\w+$/.test(pathname))
       return;
+    // GitHub limits how often one address may ask, and runners share theirs. The
+    // about page then shows its own list
+    if (/status of 403/.test(message.text()) && /contributors$/.test(pathname))
+      return;
     problems.push(`${message.text()} ${pathname}`);
   });
   page.on('pageerror', (error) => problems.push(`uncaught: ${error.message}`));
@@ -675,7 +679,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
       `each error, not ${statuses}`
     );
     // As it was, for the checks that follow
-    await go('about');
+    await go('privacy');
     const again = { version: after.version, data: before.data };
     await api('PUT', saves('grades'), again);
     return `version ${version} to ${after.version}; ${statuses}`;
