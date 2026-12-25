@@ -186,10 +186,9 @@ pub fn find_page(db: &Db, filter: &UnitFilter, sort: UnitSort, offset: usize, li
     for unit in &db.units {
         entries.push(entry(unit));
     }
-    let found = catalogue::select(&wanted(filter), entries.as_slice());
-    let sorted = catalogue::arrange(sort_of(sort), entries.as_slice(), found.as_slice());
+    let found = catalogue::find(&wanted(filter), sort_of(sort), entries.as_slice());
     let mut units = Vec::new();
-    for at in catalogue::page(sorted.as_slice(), offset, limit) {
+    for at in catalogue::page(found.as_slice(), offset, limit) {
         units.push(db.units[*at].clone());
     }
     UnitPage { units, total: found.len() }

@@ -5,7 +5,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.catalogue.crate.needs use
     allows_school-returns-goal, allows_school-returns-then-not-eq-goal, arrange-loop-unit-init-goal,
-    arrange-loop-unit-preserved-goal, by_text-returns-goal, page-returns-goal
+    arrange-loop-unit-preserved-goal, by_text-returns-goal, goes_ahead-in_bounds-units-2-goal, page-returns-goal
 from Rattle.catalogue.specs use all_below, among, allows as allowed, same
 from Rattle.catalogue.specs.Laws use page-bound
 from Rattle.catalogue.specs.Steps use
@@ -58,6 +58,10 @@ pub by_text-returns {𝓁} : by_text-returns-goal {𝓁}
 by_text-returns known =
     grind_qf (left-end known.args.a.now known.args.b.now known.loop-i.i known.args.rest,
       right-end known.args.a.now known.args.b.now known.loop-i.i known.args.rest)
+
+pub goes_ahead-in_bounds-units-2 {𝓁} : goes_ahead-in_bounds-units-2-goal {𝓁}
+goes_ahead-in_bounds-units-2 known =
+    grind_qf (all_below-at (length known.args.units.now) known.args.sorted.now known.args.at {x = known.element-sorted.value})
 
 pub arrange-loop-unit-init {𝓁} : arrange-loop-unit-init-goal {𝓁}
 arrange-loop-unit-init known = grind_qf (L.Perm.refl known.args.picked.now)

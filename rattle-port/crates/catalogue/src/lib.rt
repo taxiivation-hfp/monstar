@@ -370,6 +370,43 @@ pub fn arrange(sort: Sort, units: &[Entry], picked: &[usize]) -> Vec<usize>
 
 // ---- Pages
 
+/// The search: the units that match, in the order asked for.
+#[total]
+pub fn find(filter: &Filter, sort: Sort, units: &[Entry]) -> Vec<usize>
+    ensures matching {
+        Perm
+            (specs.picked
+            (specs.matches
+            (record {
+              search = filter.now.search;
+              faculties = filter.now.faculties;
+              levels = filter.now.levels;
+              semesters = filter.now.semesters;
+              campuses = filter.now.campuses;
+              show_reviewed = filter.now.show_reviewed;
+              show_unreviewed = filter.now.show_unreviewed;
+              hide_no_offerings = filter.now.hide_no_offerings;
+            }))
+            0
+            (map (λ (unit : types.Entry). record {
+              code = unit.code;
+              name = unit.name;
+              school = unit.school;
+              level = unit.level;
+              offerings = map (λ it. (it.period, it.location)) unit.offerings;
+              reviews = unit.reviews;
+            }) units.now))
+            result
+    }
+    ensures ordered {
+        specs.ordered (specs.ahead sort (map (λ (unit : types.Entry). (unit.code, unit.reviews, unit.rating, unit.id)) units.now)) result
+        ≡ true
+    }
+{
+    let found = select(filter, units);
+    arrange(sort, units, found.as_slice())
+}
+
 /// `$skip` and `$limit`.
 #[total]
 pub fn page(items: &[usize], offset: usize, limit: usize) -> &[usize]
