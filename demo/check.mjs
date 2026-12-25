@@ -155,6 +155,67 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     return `${all}, ${it}, ${second}`;
   });
 
+  // What the faculty tiles show: a name or a code, and a count
+  const tiles = () =>
+    page.locator('.tile').evaluateAll((all) =>
+      all.map((tile) => {
+        const text = (part) => tile.querySelector(part).innerText.trim();
+        const box = (part) => tile.querySelector(part).getBoundingClientRect();
+        const label = getComputedStyle(tile.querySelector('.code')).display;
+        const shown = label === 'none' ? '.name' : '.code';
+        return {
+          coded: shown === '.code',
+          label: text(shown),
+          count: text('.reviewed'),
+          fits:
+            box(shown).right <= tile.getBoundingClientRect().right &&
+            box('.reviewed').bottom <= box(shown).top + 1 &&
+            box('.reviewed').left >= box('i').right,
+        };
+      })
+    );
+  const countsShown = () =>
+    page.locator('.tile .reviewed', { hasText: /\d/ }).nth(9).waitFor();
+
+  await check('faculty tiles: codes and review counts', async () => {
+    if (size === 'tablet') await page.setViewportSize({ width: 820, height });
+    await go('list');
+    await total();
+    await countsShown();
+    const all = await tiles();
+    await page.waitForTimeout(400);
+    await shot('tiles');
+    const coded = size !== 'desktop';
+    expect(
+      all.every((tile) => tile.coded === coded),
+      coded ? 'codes' : 'names'
+    );
+    const bad = all.filter((tile) => !tile.fits).map((tile) => tile.label);
+    expect(!bad.length, `room for the label and the count, not in ${bad}`);
+    const strip = page.locator('.tiles');
+    await strip.evaluate((el) => el.scrollTo(el.scrollWidth, 0));
+    await page.waitForTimeout(300);
+    await shot('tiles-end');
+
+    // The same number as the list finds
+    for (const [n, faculty] of [
+      [5, 'Information Technology'],
+      [9, 'Science'],
+      [6, 'Law'],
+    ]) {
+      await go(`list?faculty=${encodeURIComponent(faculty)}&reviews=yes`);
+      await page.locator('.results h2', { hasText: /\d/ }).waitFor();
+      await countsShown();
+      const found = parseInt(await page.locator('.results h2').innerText(), 10);
+      expect(
+        found === Number(all[n].count),
+        `${all[n].count} for ${faculty}, the list has ${found}`
+      );
+    }
+    await page.setViewportSize({ width, height });
+    return all.map((tile) => `${tile.label} ${tile.count}`).join(', ');
+  });
+
   await check('teaching period, campus and sort menus', async () => {
     await go('list');
     await total();
@@ -499,13 +560,18 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await toast.waitFor();
     await page.waitForTimeout(500);
     await shot('notifications-failed');
+    const [message, button] = [
+      await page.locator('.p-toast-message').first().boundingBox(),
+      await page.locator('.panel .clear').boundingBox(),
+    ];
+    expect(
+      message.y > button.y + button.height,
+      `the message (${message.y}px) below "Clear all" (${button.y}px)`
+    );
     expect((await cards.count()) === before - 1, 'the list still there');
     await page.evaluate(() => sessionStorage.removeItem('demo-fail'));
-    // It covers the button, and stays for as long as the pointer is on it
-    await page.mouse.move(5, height / 2);
-    await toast.waitFor({ state: 'detached', timeout: 15000 });
-    if (!(await page.locator('.panel .clear').isVisible()))
-      await page.locator('.bell').click();
+    // At once, while the message is still there
+    expect(await toast.isVisible(), 'the message still there');
     await page.locator('.panel .clear').click();
     await page.locator('.panel .empty').waitFor();
     return `${before} at first`;
@@ -838,6 +904,66 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
       );
       return overflow > 0 ? `${overflow}px wider than the screen` : undefined;
     });
+
+  await check('faculty tiles count a new review', async () => {
+    const { body: live } = await api('GET', '/units/live');
+    const { body: index } = await api('GET', '/units/index');
+    const code = index.codes.find(
+      (code) => /^fit3/.test(code) && !live[code]?.[0]
+    );
+    const count = async () => {
+      await go('list');
+      await countsShown();
+      await page.waitForTimeout(800);
+      return Number((await tiles())[5].count);
+    };
+    const before = await count();
+    const made = await api('POST', `/reviews/${code}/create`, {
+      title: 'Counted',
+      description: 'Written by the demo check.',
+      semester: 'First semester',
+      year: 2026,
+      overallRating: 4,
+      relevancyRating: 4,
+      facultyRating: 4,
+      contentRating: 4,
+    });
+    expect(made.status === 200, `the review saved, not ${made.status}`);
+    const after = await count();
+    expect(after === before + 1, `${before + 1}, not ${after}`);
+    await api('DELETE', `/reviews/delete/${made.body._id}`);
+    const again = await count();
+    expect(again === before, `${before} again, not ${again}`);
+    return `${code}: ${before}, ${after}, ${again}`;
+  });
+
+  await check('username: invisible characters', async () => {
+    await go('user/demo_student');
+    const name = page.locator('app-profile-panel span.username');
+    const rename = async (to) => {
+      await name.click();
+      const box = page.locator('app-profile-panel input.username');
+      await page.waitForTimeout(300);
+      await box.fill(to);
+      await box.press('Enter');
+    };
+    await name.waitFor();
+    await rename('demo\u200bstudent');
+    const refusal = page.locator('app-profile-panel .edit-error');
+    await refusal.filter({ hasText: 'invisible characters' }).waitFor();
+    await shot('username-refused');
+    const { body: me } = await api('GET', '/users/me');
+    expect(me.username === 'demo_student', `the old name, not ${me.username}`);
+
+    // Persian needs one of them between its letters
+    const change = (username) =>
+      api('PUT', `/users/update/${me._id}`, { username });
+    const persian = await change(
+      '\u0645\u06cc\u200c\u062e\u0648\u0627\u0646\u0645'
+    );
+    expect(persian.status === 200, `a Persian name, not ${persian.status}`);
+    expect((await change('demo_student')).status === 200, 'the old name back');
+  });
 
   await check('sign out', async () => {
     await go('user/demo_student');

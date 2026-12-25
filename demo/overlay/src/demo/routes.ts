@@ -7,6 +7,7 @@ import {
   REQUIRED_BY_FIELDS,
   USER_REVIEW_UNIT_FIELDS,
 } from './backend/fields.generated';
+import { INVISIBLE, NEEDED_INVISIBLE } from './backend/invisible.generated';
 import { buildFilterQuery } from './backend/unit.filterHelpers';
 import { getSortCriteria, isValidSortOption } from './backend/unit.sortOptions';
 import { omit, pick } from './fields';
@@ -334,6 +335,8 @@ route('PUT', '/users/update/:id', (call) => {
   const username = String(body.username ?? '').trim();
   if (username.length < 3 || username.length > 20)
     throw new Fail(400, 'Username must be between 3 and 20 characters');
+  if (INVISIBLE.test(username.replace(NEEDED_INVISIBLE, '')))
+    throw new Fail(400, 'Username cannot contain invisible characters');
   if (db.data.users.some((u) => u !== user && u.username === username))
     throw new Fail(409, `Username '${username}' is already taken`);
   user.username = username;

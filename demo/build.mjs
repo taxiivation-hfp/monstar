@@ -80,6 +80,22 @@ fs.writeFileSync(
   validator
 );
 
+// Which invisible characters a username may hold
+const userService = read(
+  path.join(root, 'backend/src/domains/identity/users/user.service.ts')
+);
+fs.writeFileSync(
+  path.join(work, 'src/demo/backend/invisible.generated.ts'),
+  ['INVISIBLE', 'NEEDED_INVISIBLE']
+    .map((name) => {
+      const [, rule] =
+        new RegExp(`^const ${name} =\\s+(/.+/g?u);$`, 'm').exec(userService) ??
+        fail(`no ${name} in user.service.ts`);
+      return `export const ${name} = ${rule};\n`;
+    })
+    .join('')
+);
+
 // Which fields each answer has, taken from the backend's queries. A page that
 // reads a field the backend no longer sends must break here too
 const unitQueries = read(path.join(academics, 'units/unit.repository.ts'));
