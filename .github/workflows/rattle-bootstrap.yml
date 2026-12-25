@@ -27,8 +27,8 @@ env:
   ORIGINAL: 86cfb2b348e965ff5e96db2b721eac292416d594 # the commit of wiredmonash/monstar that the port is compared with
   RESUME: "51805213449" # the run whose state-bootstrap has the compiler
   BAZEL_FROM: "51805213449" # the run whose bazel-cache has what Bazel built and proved
-  ONLY: servers # `servers` only compares the servers, in minutes and without a proof. Empty does everything.
-  TRY: catalogue pathways ratings scraper server reactions identity cache store services web # what a run that only compares the servers tries to prove
+  ONLY: proofs # `proofs` only tries the proofs of TRY, and `servers` also compares the servers. Empty does everything.
+  TRY: catalogue store services web server
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
@@ -151,15 +151,21 @@ jobs:
           ls -l $RATTLE/rattle/bazel-bin/crates/server_main/
           cat $RATTLE/rattle/bazel-bin/crates/server_main/*.axioms || echo 'no list of axioms'
           rattle-port/tools/check-server.sh $RATTLE/rattle/bazel-bin/crates/server_main/server_main
+      - name: Trials of the proofs # in seconds, and a pass is no verdict
+        id: tries
+        if: env.ONLY != ''
+        continue-on-error: true
+        env:
+          BAZEL_CACHE: /home/runner/bazel
+        run: |
+          cp $RATTLE/rattle/build/stage2/rattle $RATTLE/rattle/build/rattle
+          rattle-port/tools/check-code.sh dev $TRY
       - name: Server, without its proofs
         id: trial
         if: env.ONLY == 'servers'
         env:
           BAZEL_CACHE: /home/runner/bazel
         run: |
-          cp $RATTLE/rattle/build/stage2/rattle $RATTLE/rattle/build/rattle
-          # Trials of the proofs take seconds. Their failures are only reported here, since a trial is no verdict.
-          [ -z "$TRY" ] || rattle-port/tools/check-code.sh dev $TRY || true
           rattle-port/tools/check-code.sh program server_main
           cd backend && npm ci --no-audit --no-fund > $WORK/npm-backend.log 2>&1 || { tail -30 $WORK/npm-backend.log; exit 1; }
       - name: Compare the servers
@@ -179,5 +185,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: results, path: /home/runner/work-port, retention-days: 14 }
-      - if: steps.laws.outcome == 'failure' || steps.crates.outcome == 'failure' || steps.compare.outcome == 'failure' || steps.server.outcome == 'failure' || steps.servers.outcome == 'failure'
+      - if: steps.tries.outcome == 'failure' || steps.laws.outcome == 'failure' || steps.crates.outcome == 'failure' || steps.compare.outcome == 'failure' || steps.server.outcome == 'failure' || steps.servers.outcome == 'failure'
         run: exit 1
