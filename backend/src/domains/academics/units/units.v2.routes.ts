@@ -32,13 +32,6 @@ router.get(
 );
 
 router.get(
-  '/planner',
-  // #swagger.tags = ['Units V2']
-  // #swagger.summary = 'Get every unit with the rules the course planner checks'
-  getPlannerCatalogue
-);
-
-router.get(
   '/index',
   // #swagger.tags = ['Units V2']
   // #swagger.summary = 'Get the handbook fields the unit list searches, for all units'
@@ -50,6 +43,16 @@ router.get(
   // #swagger.tags = ['Units V2']
   // #swagger.summary = 'Get the review count, average rating and tags of units that have any'
   UnitController.getLive
+);
+
+router.get(
+  '/planner',
+  // #swagger.tags = ['Units V2']
+  // #swagger.summary = 'Get every unit with the rules the course planner checks'
+  getPlannerCatalogue
+);
+
+router.get(
   '/planner/:unitCode/written-rules',
   // #swagger.tags = ['Units V2']
   // #swagger.summary = 'Get the rules of a unit that are only text'
