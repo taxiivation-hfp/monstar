@@ -260,6 +260,16 @@ class UserRepository {
     );
   }
 
+  /**
+   * Remove every user's like or dislike of a review
+   */
+  static async removeReviewReactions(reviewId: Id) {
+    return await User.updateMany(
+      { $or: [{ likedReviews: reviewId }, { dislikedReviews: reviewId }] },
+      { $pull: { likedReviews: reviewId, dislikedReviews: reviewId } }
+    );
+  }
+
   /* ------------------------------ Notifications ----------------------------- */
 
   /**
@@ -282,6 +292,15 @@ class UserRepository {
       { $pull: { notifications: notificationId } },
       { new: true }
     );
+  }
+
+  /**
+   * Remove several notifications from user's notifications array
+   */
+  static async removeNotifications(userId: Id, notificationIds: Id[]) {
+    return await User.findByIdAndUpdate(userId, {
+      $pull: { notifications: { $in: notificationIds } },
+    });
   }
 }
 
