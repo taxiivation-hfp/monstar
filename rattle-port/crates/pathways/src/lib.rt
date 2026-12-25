@@ -180,6 +180,11 @@ pub fn assemble(unit: &Unit, parents: &[Unit]) -> UnitMap
             (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
             (map (λ (p : types.Unit). p.code) parents.now)
     }
+    ensures edge_kinds {
+        map (λ (e : types.Edge). e.kind) result.edges
+            ≡ replicate (length (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))) types.EdgeKind.FromPrerequisite
+                ++ replicate (length parents.now) types.EdgeKind.ToParent
+    }
     ensures needed {
         result.prerequisite_num_req ≡ specs.first_or_zero (map (λ (g : types.Group). g.num_req) unit.now.prerequisites)
     }

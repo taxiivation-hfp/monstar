@@ -55,6 +55,8 @@ assemble = record {
           ≡ types.NodeKind.Current ∷ map (λ _. types.NodeKind.Prerequisite) (codes_of now.unit.now))
       × (map (λ (e : types.Edge). (e.id, e.source, e.target)) now.edges ++ into now.unit.now.code now.code-iterator
           ≡ into now.unit.now.code (codes_of now.unit.now))
+      × (map (λ (e : types.Edge). e.kind) now.edges ++ map (λ _. types.EdgeKind.FromPrerequisite) now.code-iterator
+          ≡ map (λ _. types.EdgeKind.FromPrerequisite) (codes_of now.unit.now))
       × (now.prerequisite_labels ++ map sidebar_of now.code-iterator ≡ map sidebar_of (codes_of now.unit.now));
   loop-parent = λ now.
       (map (λ (n : types.Node). n.id) now.nodes ++ map (λ (p : types.Unit). p.code) now.parent-iterator
@@ -69,6 +71,9 @@ assemble = record {
       × (map (λ (e : types.Edge). (e.id, e.source, e.target)) now.edges
             ++ out_of now.unit.now.code (map (λ (p : types.Unit). p.code) now.parent-iterator)
           ≡ all_edges now.unit.now.code (codes_of now.unit.now) (map (λ (p : types.Unit). p.code) now.parents.now))
+      × (map (λ (e : types.Edge). e.kind) now.edges ++ map (λ _. types.EdgeKind.ToParent) now.parent-iterator
+          ≡ map (λ _. types.EdgeKind.FromPrerequisite) (codes_of now.unit.now)
+            ++ map (λ _. types.EdgeKind.ToParent) now.parents.now)
       × (now.parent_labels ++ map sidebar_of (map (λ (p : types.Unit). p.code) now.parent-iterator)
           ≡ map sidebar_of (map (λ (p : types.Unit). p.code) now.parents.now));
 }

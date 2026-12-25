@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.pathways.crate.needs use assemble-returns-clause-kinds-goal
+from Rattle.pathways.crate.needs use
+    assemble-returns-clause-edge_kinds-goal, assemble-returns-clause-kinds-goal
 from Rattle.pathways.specs use flat
 from Rattle.pathways.specs.Steps use map-append, marks
 use Rattle.pathways.types as types
@@ -22,3 +23,9 @@ assemble-returns-clause-kinds known =
     grind (append-nil, append_assoc,
       marks types.NodeKind.Prerequisite (flat (map (λ (g : types.Group). g.units) known.args.unit.now.prerequisites)),
       marks types.NodeKind.Parent known.args.parents.now)
+
+pub assemble-returns-clause-edge_kinds {𝓁} : assemble-returns-clause-edge_kinds-goal {𝓁}
+assemble-returns-clause-edge_kinds known =
+    grind (append-nil, append_assoc,
+      marks types.EdgeKind.FromPrerequisite (flat (map (λ (g : types.Group). g.units) known.args.unit.now.prerequisites)),
+      marks types.EdgeKind.ToParent known.args.parents.now)
