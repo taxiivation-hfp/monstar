@@ -1,6 +1,15 @@
 import { IUnit } from '@features/units/unit.schema';
+import {
+  NOT_ON_CARDS,
+  PAGE_AUTHOR_FIELDS,
+  POPULAR_AUTHOR_FIELDS,
+  POPULAR_UNIT_FIELDS,
+  REQUIRED_BY_FIELDS,
+  USER_REVIEW_UNIT_FIELDS,
+} from './backend/fields.generated';
 import { buildFilterQuery } from './backend/unit.filterHelpers';
 import { getSortCriteria, isValidSortOption } from './backend/unit.sortOptions';
+import { omit, pick } from './fields';
 import { matches } from './matches';
 import { Call, Fail, route } from './router';
 import { demoStudent, likeNotification } from './seed';
@@ -9,18 +18,7 @@ import { DEMO_USER_ID, DemoReview, DemoUser, newId, Store } from './store';
 /* ----------------------------------- Units ---------------------------------- */
 
 const cardFields = (unit: IUnit) => ({
-  _id: unit._id,
-  unitCode: unit.unitCode,
-  name: unit.name,
-  level: unit.level,
-  avgOverallRating: unit.avgOverallRating,
-  offerings:
-    unit.offerings?.map(({ location, period }) => ({ location, period })) ??
-    null,
-  handbookYear: unit.handbookYear,
-  discontinued: unit.discontinued,
-  tags: unit.tags,
-  reviews: unit.reviews,
+  ...omit(unit, NOT_ON_CARDS),
   reviewCount: unit.reviews.length,
 });
 
@@ -46,7 +44,7 @@ route('GET', '/units/:code', (call) => {
     ...unit,
     reviews: call.db.data.reviews
       .filter((review) => review.unit === unit._id)
-      .map((review) => withAuthor(call.db, review)),
+      .map((review) => withAuthor(call.db, review, PAGE_AUTHOR_FIELDS)),
   };
 });
 
@@ -95,7 +93,7 @@ route('GET', '/units/:code/required-by', (call) => {
     .filter((unit) =>
       unit.requisites.prerequisites.some((group) => group.units.includes(code))
     )
-    .map(({ _id, unitCode, name }) => ({ _id, unitCode, name }));
+    .map((unit) => pick(unit, REQUIRED_BY_FIELDS));
 });
 
 /* ---------------------------------- Reviews --------------------------------- */
@@ -139,23 +137,19 @@ const checkLengths = (fields: Partial<DemoReview>, stored?: DemoReview) => {
   return fields;
 };
 
-const withAuthor = (db: Store, review: DemoReview) => {
+const withAuthor = (db: Store, review: DemoReview, fields: string) => {
   const author = db.user(review.author);
   return {
     ...review,
-    author: author && {
-      _id: author._id,
-      username: author.username,
-      profileImg: author.profileImg,
-    },
+    author: author && pick(author, fields),
   };
 };
 
-const withUnit = (db: Store, review: DemoReview) => {
+const withUnit = (db: Store, review: DemoReview, fields: string) => {
   const unit = db.units.find((u) => u._id === review.unit)!;
   return {
     ...review,
-    unit: { _id: unit._id, unitCode: unit.unitCode, name: unit.name },
+    unit: pick(unit, fields),
   };
 };
 
@@ -188,15 +182,15 @@ route('GET', '/reviews/popular', ({ db, query }) =>
     .sort((a, b) => b.likes - a.likes)
     .slice(0, Number(query.get('n') ?? 10))
     .map((review) => ({
-      ...withUnit(db, review),
-      author: withAuthor(db, review).author,
+      ...withUnit(db, review, POPULAR_UNIT_FIELDS),
+      author: withAuthor(db, review, POPULAR_AUTHOR_FIELDS).author,
     }))
 );
 
 route('GET', '/reviews/user/:id', ({ db, params }) =>
   db.data.reviews
     .filter((review) => review.author === params['id'])
-    .map((review) => withUnit(db, review))
+    .map((review) => withUnit(db, review, USER_REVIEW_UNIT_FIELDS))
 );
 
 route('POST', '/reviews/:code/create', (call) => {

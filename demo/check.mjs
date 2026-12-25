@@ -18,7 +18,8 @@ const VIEWPORTS = [
 const FORBIDDEN = /(^|\.)(wired\.org\.au|accounts\.google\.com|vercel\.app)$/;
 
 // Angular logs what a component throws as "ERROR TypeError: ..."
-const FATAL = /^(forbidden|uncaught|ERROR \w*Error):|501|no answer|NG0/;
+const FATAL =
+  /^(forbidden|uncaught|ERROR \w*Error):|501|no answer|NG0|status of [45]/;
 
 const results = [];
 const hosts = new Set();
@@ -40,7 +41,12 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
       problems.push(`forbidden: ${request.url()}`);
   });
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(message.text());
+    if (message.type() !== 'error') return;
+    const { pathname } = new URL(message.location().url || url);
+    // Pages answers every deep link with 404.html and that status
+    if (/status of 404/.test(message.text()) && !/\.\w+$/.test(pathname))
+      return;
+    problems.push(`${message.text()} ${pathname}`);
   });
   page.on('pageerror', (error) => problems.push(`uncaught: ${error.message}`));
 
@@ -198,6 +204,47 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     return `${seen.join(', ')}; algoritms: ${close}`;
   });
 
+  await check('unit list loads on scroll and keeps the place', async () => {
+    await go('list');
+    await total();
+    const cards = page.locator('.unit-card-wrapper');
+    const first = await cards.count();
+    const down = () =>
+      page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    for (
+      let i = 0;
+      i < 60 && !(await page.locator('button.more').count());
+      i++
+    ) {
+      await down();
+      await page.waitForTimeout(150);
+    }
+    await page.locator('button.more').waitFor();
+    const button = await cards.count();
+    expect(button > first, `more than the first ${first} cards`);
+    await page.locator('button.more').scrollIntoViewIfNeeded();
+    await shot('list-more');
+    await page.locator('button.more').click();
+    await page.waitForTimeout(800);
+    expect((await cards.count()) > button, `more than ${button} cards`);
+
+    const card = cards.nth(60);
+    const code = await card.getAttribute('data-unit');
+    await card.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(600);
+    await card.locator('a').click();
+    await page.waitForURL(`**/unit/${code}`);
+    await page.locator('app-unit-review-header .unit-code').first().waitFor();
+    await page.goBack();
+    const back = page.locator(`[data-unit=${code}]`);
+    await back.waitFor();
+    await page.waitForTimeout(1200);
+    const { y } = await back.boundingBox();
+    expect(y > -200 && y < height, `${code} in view, not at ${y}`);
+    await shot('list-back');
+    return `${first}, ${button}, ${code} at ${Math.round(y)}px`;
+  });
+
   await check('instant search without the server', async () => {
     await page.evaluate(() =>
       sessionStorage.setItem('demo-fail', 'GET /units/(filter|index|live)')
@@ -320,7 +367,8 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
       await page.waitForTimeout(300);
       const length = (await box.inputValue()).length;
       expect(length === max, `${max} characters at most, not ${length}`);
-      await page.locator('#reviewTextCount.full').waitFor();
+      // Not a wait for it to show: the element has no height, only its text does
+      expect(await page.locator('#reviewTextCount.full').count(), 'it in red');
       await shot(`length-${max}-limit`);
     };
     await fill('#reviewTitle', 100, 95);
@@ -577,7 +625,20 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await page.waitForTimeout(500);
     await shot('planner-example');
     await shot('planner-example-full', { fullPage: true });
-    const texts = [await found.innerText(), await summary.innerText()];
+    // Its full-page screenshot came out three times as wide as the screen
+    const wide = await page.evaluate(() => {
+      const extra = document.documentElement.scrollWidth - innerWidth;
+      if (extra <= 0) return 'no overflow';
+      const edges = [...document.querySelectorAll('body *')]
+        .map((el) => [Math.round(el.getBoundingClientRect().right), el])
+        .sort(([a], [b]) => b - a)
+        .slice(0, 5)
+        .map(
+          ([right, el]) => `${el.tagName}.${el.getAttribute('class')}=${right}`
+        );
+      return `${extra}px too wide: ${edges.join(', ')}`;
+    });
+    const texts = [await found.innerText(), await summary.innerText(), wide];
     return texts.join(' | ').replace(/\s+/g, ' ');
   });
 

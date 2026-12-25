@@ -43,14 +43,60 @@ if (!fs.existsSync(path.join(work, replaced)))
   fail(`${replaced} moved. Move its stand-in in demo/overlay as well`);
 fs.cpSync(path.join(demo, 'overlay'), work, { recursive: true });
 
-// The unit list filters and sorts with the backend's own code
-const units = 'backend/src/domains/academics/units';
-fs.mkdirSync(path.join(work, 'src/demo/backend'));
-for (const file of ['unit.filterHelpers.ts', 'unit.sortOptions.ts'])
+// The backend's own code filters, sorts and shapes the units. It reads them from
+// the stand-ins in overlay/src/demo/backend
+const academics = path.join(root, 'backend/src/domains/academics');
+for (const file of [
+  'unit.filterHelpers.ts',
+  'unit.sortOptions.ts',
+  'plannerCatalogue.ts',
+  'unitIndex.service.ts',
+])
   fs.copyFileSync(
-    path.join(root, units, file),
+    path.join(academics, 'units', file),
     path.join(work, 'src/demo/backend', file)
   );
+
+// Which fields each answer has, taken from the backend's queries. A page that
+// reads a field the backend no longer sends must break here too
+const unitQueries = read(path.join(academics, 'units/unit.repository.ts'));
+const reviewQueries = read(
+  path.join(academics, 'reviews/review.repository.ts')
+);
+const fields = {
+  NOT_ON_CARDS: [unitQueries, /NOT_ON_CARDS = \{([^}]*)\}/],
+  INDEX_FIELDS: [unitQueries, /findAllForIndex\([^']*'([^']+)'/],
+  REQUIRED_BY_FIELDS: [
+    unitQueries,
+    /findRequiredBy\([\s\S]*?'(unitCode[^']*)'/,
+  ],
+  PAGE_AUTHOR_FIELDS: [unitQueries, /path: 'author', select: '([^']+)'/],
+  POPULAR_AUTHOR_FIELDS: [
+    reviewQueries,
+    /findMostLiked\([^']*'author',\s*'([^']+)'/,
+  ],
+  POPULAR_UNIT_FIELDS: [
+    reviewQueries,
+    /findMostLiked\([\s\S]*?'unit',\s*'([^']+)'/,
+  ],
+  USER_REVIEW_UNIT_FIELDS: [
+    reviewQueries,
+    /findByUserId\([^']*'unit',\s*'([^']+)'/,
+  ],
+};
+fs.writeFileSync(
+  path.join(work, 'src/demo/backend/fields.generated.ts'),
+  Object.entries(fields)
+    .map(([name, [code, pattern]]) => {
+      const [, found] = pattern.exec(code) ?? fail(`no ${name} in the backend`);
+      const value =
+        name === 'NOT_ON_CARDS'
+          ? [...found.matchAll(/([\w.]+)'?: 0/g)].map(([, field]) => field)
+          : found;
+      return `export const ${name} = ${JSON.stringify(value)};\n`;
+    })
+    .join('')
+);
 
 // Every file in overlay/src/demo/features registers its own routes
 const features = fs
