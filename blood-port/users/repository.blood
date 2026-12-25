@@ -1,0 +1,152 @@
+/// User storage. Ported from user.repository.ts and the deletion hook in user.model.ts.
+namespace monstar.users
+
+@derive(sql.Row)
+priv struct UserRow {
+    id: str,
+    email: str,
+    username: Option<str>,
+    is_google_user: bool,
+    profile_img: Option<str>,
+    admin: bool,
+    verified: bool,
+}
+
+@derive(sql.Row)
+priv struct IdRow { id: str }
+
+@derive(sql.Row)
+priv struct Averages {
+    overall: Option<f64>,
+    relevancy: Option<f64>,
+    faculty: Option<f64>,
+    content: Option<f64>,
+}
+
+/// The two fields an access token is made from.
+@derive(sql.Row, Eq, Show)
+pub struct Account {
+    pub id: str,
+    pub admin: bool,
+}
+
+priv const SELECT_USER: str = "SELECT id, email, username, is_google_user, profile_img, admin, verified FROM users"
+
+priv fn ids(q: sql.Query) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let rows = q.query_as<IdRow>()?
+    [r.id.clone() for r in rows]
+}
+
+priv fn load(r: UserRow) -> User needs { sql.Db } fails { sql.Error } {
+    let id = r.id.clone()
+    let reviews = ids(sql"SELECT id FROM reviews WHERE author_id = $id ORDER BY created_at, id")?
+    let liked = ids(sql"SELECT review_id AS id FROM reactions WHERE user_id = $id AND kind = 'like'")?
+    let disliked = ids(sql"SELECT review_id AS id FROM reactions WHERE user_id = $id AND kind = 'dislike'")?
+    let notifications = ids(sql"SELECT id FROM notifications WHERE user_id = $id ORDER BY timestamp, id")?
+    User {
+        id,
+        email: r.email.clone(),
+        username: r.username.clone(),
+        is_google_user: r.is_google_user,
+        reviews,
+        profile_img: r.profile_img.clone(),
+        admin: r.admin,
+        verified: r.verified,
+        liked_reviews: liked,
+        disliked_reviews: disliked,
+        notifications,
+    }
+}
+
+priv fn load_first(q: sql.Query) -> Option<User> needs { sql.Db } fails { sql.Error } {
+    let .Some(row) = q.query_opt<UserRow>()? else { return .None }
+    .Some(load(row)?)
+}
+
+/// The user with this id.
+pub fn find_user(id: str) -> Option<User> needs { sql.Db } fails { sql.Error } {
+    load_first(sql"${sql.frag(SELECT_USER)} WHERE id = $id")?
+}
+
+/// The public fields of the user with this username.
+pub fn find_by_username(username: str) -> Option<PublicUser> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, username, profile_img FROM users WHERE username = $username ORDER BY id LIMIT 1".query_opt<PublicUser>()?
+}
+
+/// The user who owns either the email or the Google account.
+pub fn find_by_email_or_google_id(email: str, google_id: str) -> Option<User> needs { sql.Db } fails { sql.Error } {
+    load_first(sql"${sql.frag(SELECT_USER)} WHERE email = $email OR google_id = $google_id ORDER BY id LIMIT 1")?
+}
+
+/// Every user, oldest first.
+pub fn find_all() -> Vec<User> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"${sql.frag(SELECT_USER)} ORDER BY id".query_as<UserRow>()?
+    let out: Vec<User> = []
+    for r in rows { out.push(load(r)?) }
+    out
+}
+
+/// Stores a verified Google user under a new id.
+pub fn create_google_user(email: str, username: str, profile_img: Option<str>, google_id: str) -> User
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let id = monstar.new_id()?
+    let _ = sql"INSERT INTO users(id, email, username, is_google_user, google_id, profile_img, admin, verified) VALUES($id, $email, $username, 1, $google_id, $profile_img, 0, 1)".exec()?
+    User {
+        id,
+        email: email.clone(),
+        username: .Some(username.clone()),
+        is_google_user: true,
+        profile_img: profile_img.clone(),
+        verified: true,
+    }
+}
+
+/// Renames user `id`.
+pub fn set_username(id: str, username: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE users SET username = $username WHERE id = $id".exec()?
+}
+
+/// Replaces the profile image of user `id`.
+pub fn set_profile_img(id: str, url: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE users SET profile_img = $url WHERE id = $id".exec()?
+}
+
+/// Stores the hash of a new refresh token and when it ends, in milliseconds.
+pub fn set_refresh_token(id: str, hash: str, expires: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE users SET refresh_token = $hash, refresh_token_expires = $expires WHERE id = $id".exec()?
+}
+
+/// Swaps a live refresh token for a new one in one statement, so a token works once. `None` when
+/// the old one is unknown or has ended.
+pub fn swap_refresh_token(old_hash: str, new_hash: str, now: i64, expires: i64) -> Option<Account> needs { sql.Db } fails { sql.Error } {
+    sql"UPDATE users SET refresh_token = $new_hash, refresh_token_expires = $expires WHERE refresh_token = $old_hash AND refresh_token_expires > $now RETURNING id, admin".returning_opt<Account>()?
+}
+
+/// Forgets the refresh token of user `id`.
+pub fn clear_refresh_token(id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE users SET refresh_token = NULL, refresh_token_expires = NULL WHERE id = $id".exec()?
+}
+
+/// Deletes user `id` in one transaction with their reviews, notifications and reactions, taking
+/// their reactions out of the review counts and their ratings out of the unit averages.
+pub fn delete_user(id: str) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let units = tx.query_as<IdRow>(sql"SELECT DISTINCT unit_id AS id FROM reviews WHERE author_id = $id")?
+        let _ = tx.exec(sql"DELETE FROM reviews WHERE author_id = $id")?
+        let _ = tx.exec(sql"DELETE FROM notifications WHERE user_id = $id")?
+        for u in units {
+            let a = tx.query_one<Averages>(sql"SELECT avg(overall) AS overall, avg(relevancy) AS relevancy, avg(faculty) AS faculty, avg(content) AS content FROM reviews WHERE unit_id = ${u.id}")?
+            let overall = a.overall ?? 0.0
+            let relevancy = a.relevancy ?? 0.0
+            let faculty = a.faculty ?? 0.0
+            let content = a.content ?? 0.0
+            let _ = tx.exec(sql"UPDATE units SET avg_overall = $overall, avg_relevancy = $relevancy, avg_faculty = $faculty, avg_content = $content WHERE id = ${u.id}")?
+        }
+        let _ = tx.exec(sql"UPDATE reviews SET likes = likes - 1 WHERE id IN (SELECT review_id FROM reactions WHERE user_id = $id AND kind = 'like')")?
+        let _ = tx.exec(sql"UPDATE reviews SET dislikes = dislikes - 1 WHERE id IN (SELECT review_id FROM reactions WHERE user_id = $id AND kind = 'dislike')")?
+        let _ = tx.exec(sql"DELETE FROM reactions WHERE user_id = $id")?
+        let _ = tx.exec(sql"DELETE FROM users WHERE id = $id")?
+    })?
+}

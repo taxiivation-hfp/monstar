@@ -1,0 +1,212 @@
+/// `/api/v2/notifications`, and what reviews call when a reaction changes. Ported from
+/// backend/src/domains/identity/notifications.
+namespace monstar.notifications
+
+/// Who caused a notification.
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct From {
+    @std.Json(omit_empty: true) pub username: Option<str> = .None,
+    @std.Json(omit_empty: true) pub profile_img: Option<str> = .None,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Data {
+    pub message: str,
+    pub user: From,
+}
+
+/// The review a notification is about, with its unit and author as ids.
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct Review {
+    @std.Json(rename: "_id") pub id: str,
+    pub title: str,
+    pub semester: str,
+    pub year: i64,
+    pub grade: Option<str>,
+    pub overall_rating: f64,
+    pub relevancy_rating: f64,
+    pub faculty_rating: f64,
+    pub content_rating: f64,
+    pub description: str,
+    pub likes: i64,
+    pub dislikes: i64,
+    pub unit: str,
+    pub author: str,
+    pub created_at: str,
+    pub updated_at: str,
+}
+
+/// A notification as the API returns it. `review` is null once the review is gone.
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct Notification {
+    @std.Json(rename: "_id") pub id: str,
+    pub data: Data,
+    pub navigate_to: str,
+    pub timestamp: str,
+    pub is_read: bool,
+    pub review: Option<Review>,
+    pub user: Option<str>,
+}
+
+@derive(sql.Row)
+priv struct NotificationRow {
+    id: str,
+    message: str,
+    from_username: Option<str>,
+    from_profile_img: Option<str>,
+    navigate_to: str,
+    timestamp: i64,
+    is_read: bool,
+    review_id: Option<str>,
+    user_id: Option<str>,
+}
+
+@derive(sql.Row)
+priv struct ReviewRow {
+    id: str,
+    title: str,
+    semester: str,
+    year: i64,
+    grade: Option<str>,
+    overall: f64,
+    relevancy: f64,
+    faculty: f64,
+    content: f64,
+    description: str,
+    likes: i64,
+    dislikes: i64,
+    unit_id: str,
+    author_id: str,
+    created_at: i64,
+    updated_at: i64,
+}
+
+@derive(sql.Row)
+priv struct Owner { user_id: Option<str> }
+
+@derive(sql.Row)
+priv struct Liker {
+    username: Option<str>,
+    profile_img: Option<str>,
+}
+
+@derive(sql.Row)
+priv struct Liked {
+    author_id: str,
+    unit_code: Option<str>,
+}
+
+priv fn find_review(id: str) -> Option<Review> needs { sql.Db } fails { sql.Error } {
+    let row = sql"SELECT id, title, semester, year, grade, overall, relevancy, faculty, content, description, likes, dislikes, unit_id, author_id, created_at, updated_at FROM reviews WHERE id = $id".query_opt<ReviewRow>()?
+    let .Some(r) = row else { return .None }
+    .Some(Review {
+        id: r.id.clone(),
+        title: r.title.clone(),
+        semester: r.semester.clone(),
+        year: r.year,
+        grade: r.grade.clone(),
+        overall_rating: r.overall,
+        relevancy_rating: r.relevancy,
+        faculty_rating: r.faculty,
+        content_rating: r.content,
+        description: r.description.clone(),
+        likes: r.likes,
+        dislikes: r.dislikes,
+        unit: r.unit_id.clone(),
+        author: r.author_id.clone(),
+        created_at: monstar.iso_ms(r.created_at),
+        updated_at: monstar.iso_ms(r.updated_at),
+    })
+}
+
+/// Every notification of a user, newest first, each with its review.
+pub fn find_for_user(user_id: str) -> Vec<Notification> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT id, message, from_username, from_profile_img, navigate_to, timestamp, is_read, review_id, user_id FROM notifications WHERE user_id = $user_id ORDER BY timestamp DESC, id DESC".query_as<NotificationRow>()?
+    let out: Vec<Notification> = []
+    for r in rows {
+        let review = find_review(r.review_id ?? "")?
+        out.push(Notification {
+            id: r.id.clone(),
+            data: Data {
+                message: r.message.clone(),
+                user: From { username: r.from_username.clone(), profile_img: r.from_profile_img.clone() },
+            },
+            navigate_to: r.navigate_to.clone(),
+            timestamp: monstar.iso_ms(r.timestamp),
+            is_read: r.is_read,
+            review,
+            user: r.user_id.clone(),
+        })
+    }
+    out
+}
+
+/// Deletes notification `id` when `user_id` owns it; otherwise answers 404 or 403.
+pub fn delete_owned(id: str, user_id: str) needs { sql.Db } fails { monstar.Fail, sql.Error } {
+    let row = sql"SELECT user_id FROM notifications WHERE id = $id".query_opt<Owner>()?
+    let .Some(owner) = row else { fail monstar.not_found("Notification not found") }
+    if (owner.user_id ?? "") != user_id {
+        fail monstar.forbidden("You are not authorized to delete this notification")
+    }
+    let _ = sql"DELETE FROM notifications WHERE id = $id".exec()?
+}
+
+/// Tells a review's author that `liker_id` liked it. Liking your own review tells no one. The
+/// original runs this in the background, so a `Fail` here must not fail the reaction.
+pub fn create_for_reaction(liker_id: str, review_id: str)
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let row = sql"SELECT r.author_id, u.unit_code FROM reviews r LEFT JOIN units u ON u.id = r.unit_id WHERE r.id = $review_id".query_opt<Liked>()?
+    let .Some(liked) = row else { fail monstar.not_found("Review not found") }
+    let author = liked.author_id.clone()
+    if author == liker_id { return }
+    let code = liked.unit_code ?? ""
+    if code.len() == 0 { fail monstar.not_found("The unit that this review was written for does not exist") }
+    let who = sql"SELECT username, profile_img FROM users WHERE id = $liker_id".query_opt<Liker>()?
+    let .Some(liker) = who else { fail monstar.not_found("User not found") }
+
+    let id = monstar.new_id()?
+    let now = monstar.now_ms()
+    let name = liker.username ?? ""
+    let shown = std.text.upper(code)
+    let message = "$name liked your review on $shown"
+    let link = "/unit/$code"
+    let _ = sql"INSERT INTO notifications(id, message, from_username, from_profile_img, navigate_to, timestamp, is_read, review_id, user_id) VALUES($id, $message, ${liker.username}, ${liker.profile_img}, $link, $now, 0, $review_id, $author)".exec()?
+}
+
+/// Takes back one like notification `author_id` has for this review, when there is one.
+pub fn delete_for_reaction(author_id: str, review_id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM notifications WHERE id IN (SELECT id FROM notifications WHERE user_id = $author_id AND review_id = $review_id ORDER BY timestamp, id LIMIT 1)".exec()?
+}
+
+/// Route table; `handle` takes the index into it.
+pub fn routes() -> Vec<http.Endpoint> {
+    [
+        http.get_route("/api/v2/notifications/user/{userId}"),
+        http.delete_route("/api/v2/notifications/{notificationId}"),
+    ]
+}
+
+pub fn handle(route: u32, req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    monstar.csrf_guard(req)?
+    let me = monstar.require_user(req)?
+    let id = monstar.path_param(req, 0)
+    match route {
+        0 => {
+            if me.id != id { return monstar.error_response(403, "Unauthorized to view these notifications") }
+            http.Response.json(200, find_for_user(id)?)
+        }
+        1 => {
+            delete_owned(id, me.id)?
+            monstar.message_response(200, "Notification successfully deleted")
+        }
+        _ => http.Response.status(404),
+    }
+}

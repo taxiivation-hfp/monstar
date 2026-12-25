@@ -1,0 +1,76 @@
+/// Google sign-in. The original checks the ID token's RS256 signature itself; Blood's `jwt` has no
+/// RSA, so Google's `tokeninfo` endpoint checks the signature and the expiry instead.
+namespace monstar.users
+
+priv const MONASH_ONLY: str = "Only students with a valid Monash email can log in."
+
+@derive(std.Json)
+priv struct TokenInfo {
+    iss: str,
+    aud: str,
+    sub: str,
+    email: Option<str> = .None,
+    picture: Option<str> = .None,
+}
+
+/// The person behind a verified ID token.
+@derive(Eq, Show)
+pub struct GoogleUser {
+    pub email: str,
+    pub username: str,
+    pub google_id: str,
+    pub picture: Option<str>,
+}
+
+priv fn all_letters(s: str) -> bool {
+    for i in 0..s.len() {
+        if !std.text.is_ascii_alpha(s.byte(i)) { return false }
+    }
+    s.len() > 0
+}
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    s.len() > 0
+}
+
+/// The username a Monash email gives: `abcd1234` for a student, the first name for staff, `None`
+/// for any other address.
+pub fn monash_username(email: str) -> Option<str> {
+    let parts = email.split("@")
+    if parts.len() != 2 || !email.is_ascii() { return .None }
+    let name = parts[0].clone()
+    if parts[1] == "student.monash.edu" {
+        if name.len() == 8 && all_letters(name[0..4]) && all_digits(name[4..8]) { return .Some(name) }
+        return .None
+    }
+    if parts[1] == "monash.edu" {
+        let words = name.split(".")
+        if words.len() == 2 && all_letters(words[0]) && all_letters(words[1]) { return .Some(words[0].clone()) }
+    }
+    .None
+}
+
+/// Asks Google whether `id_token` is genuine and meant for us, then applies the Monash email rule.
+/// A bad token answers 500, as the original's uncaught library error does.
+pub fn verify_google(id_token: str) -> GoogleUser needs { http.Client, monstar.Config } fails { monstar.Fail } {
+    let url = "https://oauth2.googleapis.com/tokeninfo?id_token="
+    std.url.encode_component(mut url, id_token)
+    let info: TokenInfo = try {
+        http.Client.execute(http.ClientRequest.get(url))?.filter_status_ok()?.json<TokenInfo>()?
+    } catch {
+        _ => fail monstar.Fail { status: 500, message: "Invalid Google ID token" },
+    }
+    let client_id = monstar.Config.setting("GOOGLE_CLIENT_ID") ?? ""
+    if client_id.len() == 0 || info.aud != client_id {
+        fail monstar.Fail { status: 500, message: "Wrong recipient, payload audience != requiredAudience" }
+    }
+    if info.iss != "accounts.google.com" && info.iss != "https://accounts.google.com" {
+        fail monstar.Fail { status: 500, message: "Invalid issuer in Google ID token" }
+    }
+    let email = info.email ?? ""
+    let .Some(username) = monash_username(email) else { fail monstar.forbidden(MONASH_ONLY) }
+    GoogleUser { email, username, google_id: info.sub.clone(), picture: info.picture.clone() }
+}

@@ -1,0 +1,198 @@
+/// Users and sessions over HTTP, in memory, with Google and Cloudinary stubbed.
+namespace monstar.users
+
+priv layer TestApp: http.App needs { sql.Db, http.Client, monstar.Config, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let table = monstar.users.routes()
+        for i in 0..table.len() { b.add_endpoint(table[i], i.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        try { monstar.users.handle(req.route_id(), req)? } catch {
+            monstar.Fail { status, message } => monstar.fail_response(monstar.Fail { status, message }),
+            e => http.Response.text(500, std.text.show(e)),
+        }
+    }
+}
+
+priv fn new_count() -> std.sync.Shared<std.sync.Mutex<u64>> { std.sync.Shared.new_mutex<u64>(0) }
+
+/// `Random.Fixed` repeats itself; new ids and tokens must differ.
+priv layer CountingRandom: std.sys.Random {
+    let calls: std.sync.Shared<std.sync.Mutex<u64>> = new_count()
+
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let seed = calls.with_mutex(|mut c: u64| -> u64 {
+            c += 1
+            c
+        })
+        std.rand.stream_bytes(seed, n)
+    }
+}
+
+priv fn settings() -> Vec<(str, str)> {
+    [
+        ("JWT_SECRET", "0123456789abcdef0123456789abcdef"),
+        ("GOOGLE_CLIENT_ID", "client-1"),
+        ("CLOUDINARY_CLOUD_NAME", "demo"),
+        ("CLOUDINARY_API_KEY", "key"),
+        ("CLOUDINARY_API_SECRET", "secret"),
+    ]
+}
+
+priv fn add_user(id: str, username: str, admin: bool) needs { sql.Db } fails { sql.Error } {
+    let email = "$username@example.com"
+    let _ = sql"INSERT INTO users(id, email, username, admin) VALUES($id, $email, $username, $admin)".exec()?
+}
+
+priv fn add_unit_review(id: str, author: str, overall: f64, likes: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO reviews(id, title, semester, year, overall, relevancy, faculty, content, description, likes, unit_id, author_id, created_at, updated_at) VALUES($id, 't', 'S1', 2024, $overall, 4.0, 4.0, 4.0, 'd', $likes, 'u1', $author, 0, 0)".exec()?
+}
+
+/// Header lines with a valid CSRF pair, the access token of `id` when given, and `extra` cookies.
+priv fn headers(id: str, admin: bool, extra: str) -> str
+    needs { monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail }
+{
+    let token = monstar.csrf_token("s1")?
+    let cookies = "_csrf=s1$extra"
+    if id.len() > 0 {
+        cookies.push("; access_token=")
+        cookies.push(monstar.sign_access_token(id, admin)?)
+    }
+    "Cookie: $cookies\r\nX-CSRF-Token: $token\r\n"
+}
+
+test "Monash addresses give a username and others don't" {
+    assert monash_username("abcd1234@student.monash.edu") == .Some("abcd1234")
+    assert monash_username("Ada.Lovelace@monash.edu") == .Some("Ada")
+    assert monash_username("abc1234@student.monash.edu") is .None
+    assert monash_username("ada@monash.edu") is .None
+    assert monash_username("abcd1234@student.monash.edu.evil.com") is .None
+}
+
+test "Cloudinary's documented signature example matches" {
+    let params: Vec<(str, str)> = [
+        ("eager", "w_400,h_300,c_pad|w_260,h_200,c_crop"),
+        ("public_id", "sample_image"),
+        ("timestamp", "1315060510"),
+    ]
+    assert cloudinary_signature(params, "abcd") == "bfd09f95f331f558cbd1320e67aa8d488770583e"
+    assert public_id_of("https://res.cloudinary.com/demo/user_avatars/abc.png", "user_avatars") == "user_avatars/abc"
+}
+
+test "a file is read out of a multipart body" {
+    let body = "--b\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNG\r\n--b--\r\n"
+    let file = multipart_file(body, "b", "avatar") ?? []
+    assert (std.bytes.to_str(file) ?? "") == "PNG"
+    assert multipart_file(body, "b", "x") is .None
+}
+
+test "Google sign-in creates a user once and its refresh token rotates" {
+    provide { std.sys.Clock.Fixed, CountingRandom, sql.sqlite.Memory, http.Client.Stub(http.ClientStubConfig.empty()), monstar.Config.Fixed(settings()) } {
+        monstar.db.init()?
+        http.ClientStubCtrl.on_get("/tokeninfo", 200, r#"{"iss":"https://accounts.google.com","aud":"client-1","sub":"g1","email":"abcd1234@student.monash.edu","picture":"https://img/p.png"}"#)
+        provide { TestApp } {
+            let anon = headers("", false, "")?
+            let h = "Content-Type: application/json\r\n$anon"
+            let body = r#"{"idToken":"tok"}"#
+            let login = http.call(.Post, "/api/v2/users/google/authenticate", h, body)
+            assert login.status == 200
+            assert login.headers.contains("access_token=") && login.headers.contains("refresh_token=")
+            assert login.headers.contains("SameSite=Strict; Secure; HttpOnly")
+            let text = monstar.testing.body(login)
+            assert text.contains("\"username\":\"abcd1234\"") && !text.contains("g1")
+            assert http.call(.Post, "/api/v2/users/google/authenticate", h, body).status == 200
+            let users = find_all()?
+            assert users.len() == 1
+
+            let tokens = start_session(users[0].id, false)?
+            let with_token = headers("", false, "; refresh_token=${tokens.refresh}")?
+            assert http.call(.Post, "/api/v2/users/refresh", with_token).status == 200
+            assert http.call(.Post, "/api/v2/users/refresh", with_token).status == 403
+            assert http.call(.Post, "/api/v2/users/refresh", anon).status == 401
+            assert http.call(.Post, "/api/v2/users/refresh").status == 403
+        }
+    }
+}
+
+test "a token for another app or a non-Monash address is refused" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), monstar.Config.Fixed(settings()) } {
+        http.ClientStubCtrl.on_get("/tokeninfo", 200, r#"{"iss":"accounts.google.com","aud":"other","sub":"g1","email":"abcd1234@student.monash.edu"}"#)
+        assert (try verify_google("t")).err() is .Some(f) && f.status == 500
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/tokeninfo", 200, r#"{"iss":"accounts.google.com","aud":"client-1","sub":"g1","email":"a@gmail.com"}"#)
+        assert (try verify_google("t")).err() is .Some(f) && f.status == 403
+    }
+}
+
+test "profiles, renames and permissions" {
+    provide { std.sys.Clock.Fixed, CountingRandom, sql.sqlite.Memory, http.Client.Stub(http.ClientStubConfig.empty()), monstar.Config.Fixed(settings()) } {
+        monstar.db.init()?
+        add_user("a1", "mine", false)?
+        add_user("a2", "taken", false)?
+        provide { TestApp } {
+            let mine = headers("a1", false, "")?
+            let json = "Content-Type: application/json\r\n$mine"
+            assert monstar.testing.body(http.call(.Get, "/api/v2/users/mine")) == r#"{"_id":"a1","username":"mine"}"#
+            assert http.call(.Get, "/api/v2/users/nobody").status == 404
+            assert http.call(.Get, "/api/v2/users/me").status == 401
+            assert monstar.testing.body(http.call(.Get, "/api/v2/users/me", mine)).contains("\"id\":\"a1\"")
+            assert http.call(.Get, "/api/v2/users/validate").status == 401
+            assert http.call(.Get, "/api/v2/users/validate", mine).status == 200
+            assert http.call(.Get, "/api/v2/users", mine).status == 403
+            assert http.call(.Get, "/api/v2/users", headers("a1", true, "")?).status == 200
+
+            assert http.call(.Put, "/api/v2/users/update/a1", json, "{}").status == 400
+            assert http.call(.Put, "/api/v2/users/update/a1", json, r#"{"username":"ab"}"#).status == 400
+            assert http.call(.Put, "/api/v2/users/update/a1", json, r#"{"username":"taken"}"#).status == 409
+            assert http.call(.Put, "/api/v2/users/update/a2", json, r#"{"username":"newname"}"#).status == 403
+            assert http.call(.Put, "/api/v2/users/update/a1", json, r#"{"username":" newname "}"#).status == 200
+            assert find_by_username("newname")? is .Some(u) && u.id == "a1"
+
+            let out = http.call(.Post, "/api/v2/users/logout", mine)
+            assert out.status == 200 && out.headers.contains("Max-Age=0")
+        }
+    }
+}
+
+test "an avatar is uploaded and stored" {
+    provide { std.sys.Clock.Fixed, CountingRandom, sql.sqlite.Memory, http.Client.Stub(http.ClientStubConfig.empty()), monstar.Config.Fixed(settings()) } {
+        monstar.db.init()?
+        add_user("a1", "mine", false)?
+        http.ClientStubCtrl.on_post("/v1_1/demo/image/upload", 200, r#"{"secure_url":"https://res/new.png"}"#)
+        provide { TestApp } {
+            let mine = headers("a1", false, "")?
+            let h = "Content-Type: multipart/form-data; boundary=b\r\n$mine"
+            let body = "--b\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"a.png\"\r\n\r\nPNG\r\n--b--\r\n"
+            let res = http.call(.Post, "/api/v2/users/upload-avatar", h, body)
+            assert monstar.testing.body(res).contains("\"data\":{\"profileImg\":\"https://res/new.png\"}")
+            assert find_user("a1")? is .Some(u) && u.profile_img == .Some("https://res/new.png")
+            assert http.call(.Post, "/api/v2/users/upload-avatar", mine).status == 400
+        }
+    }
+}
+
+test "deleting an account cascades and only its owner or an admin may do it" {
+    provide { std.sys.Clock.Fixed, CountingRandom, sql.sqlite.Memory, http.Client.Stub(http.ClientStubConfig.empty()), monstar.Config.Fixed(settings()) } {
+        monstar.db.init()?
+        add_user("a1", "one", false)?
+        add_user("a2", "two", false)?
+        let _ = sql"INSERT INTO units(id, unit_code, name, avg_overall, level, credit_points, school, academic_org, sca_band) VALUES('u1', 'fit1008', 'Algorithms', 3.0, 1, 6, 's', 'o', '2')".exec()?
+        add_unit_review("r1", "a1", 1.0, 0)?
+        add_unit_review("r2", "a2", 5.0, 1)?
+        let _ = sql"INSERT INTO reactions(user_id, review_id, kind) VALUES('a1', 'r2', 'like')".exec()?
+        let _ = sql"INSERT INTO notifications(id, message, navigate_to, timestamp, user_id) VALUES('n1', 'm', '/', 0, 'a1')".exec()?
+        provide { TestApp } {
+            assert http.call(.Delete, "/api/v2/users/delete/a1", headers("a2", false, "")?).status == 403
+            assert http.call(.Delete, "/api/v2/users/delete/a1", headers("a1", false, "")?).status == 200
+        }
+        assert find_user("a1")? is .None
+        assert sql"SELECT count(*) FROM reviews".scalar<i64>()? == 1
+        assert sql"SELECT likes FROM reviews WHERE id = 'r2'".scalar<i64>()? == 0
+        assert sql"SELECT avg_overall FROM units WHERE id = 'u1'".scalar<f64>()? == 5.0
+        assert sql"SELECT count(*) FROM notifications".scalar<i64>()? == 0
+        assert sql"SELECT count(*) FROM reactions".scalar<i64>()? == 0
+    }
+}

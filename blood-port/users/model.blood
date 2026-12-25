@@ -1,0 +1,29 @@
+/// The user document as the API returns it. Ported from user.model.ts: the refresh token hash and
+/// the Google id never leave the repository.
+namespace monstar.users
+
+/// A whole user, with the ids of everything that points at them.
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct User {
+    @std.Json(rename: "_id") pub id: str,
+    pub email: str,
+    @std.Json(omit_empty: true) pub username: Option<str> = .None,
+    pub is_google_user: bool = false,
+    pub reviews: Vec<str> = [],
+    @std.Json(omit_empty: true) pub profile_img: Option<str> = .None,
+    pub admin: bool = false,
+    pub verified: bool = false,
+    pub liked_reviews: Vec<str> = [],
+    pub disliked_reviews: Vec<str> = [],
+    pub notifications: Vec<str> = [],
+}
+
+/// What anyone may see of a user.
+@derive(std.Json, sql.Row, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct PublicUser {
+    @std.Json(rename: "_id") pub id: str,
+    @std.Json(omit_empty: true) pub username: Option<str> = .None,
+    @std.Json(omit_empty: true) pub profile_img: Option<str> = .None,
+}

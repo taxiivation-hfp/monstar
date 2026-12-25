@@ -1,0 +1,193 @@
+/// `/api/v2/users`. Ported from users.routes.ts, user.controller.ts and user.service.ts.
+namespace monstar.users
+
+/// Route table; `handle` takes the index into it.
+pub fn routes() -> Vec<http.Endpoint> {
+    [
+        http.get_route("/api/v2/users"),
+        http.get_route("/api/v2/users/me"),
+        http.get_route("/api/v2/users/validate"),
+        http.post_route("/api/v2/users/google/authenticate"),
+        http.post_route("/api/v2/users/refresh"),
+        http.post_route("/api/v2/users/logout"),
+        http.post_route("/api/v2/users/upload-avatar").with_max_body(MAX_UPLOAD_BYTES),
+        http.put_route("/api/v2/users/update/{userId}"),
+        http.delete_route("/api/v2/users/delete/{userId}"),
+        http.get_route("/api/v2/users/{username}"),
+    ]
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct UserBody {
+    id_token: Option<str> = .None,
+    username: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct UserReply { message: str, data: User }
+
+@derive(std.Json)
+priv struct RenameReply { message: str, username: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Avatar { profile_img: str }
+
+@derive(std.Json)
+priv struct AvatarReply { message: str, data: Avatar }
+
+/// The JSON or form body; any other kind reads as empty.
+priv fn body_of(req: http.Request) -> UserBody fails { monstar.Fail } {
+    let kind = req.header("Content-Type") ?? ""
+    if !kind.starts_with("application/json") {
+        return UserBody { id_token: monstar.form_first(req, "idToken"), username: monstar.form_first(req, "username") }
+    }
+    if req.body_bytes().len() == 0 { return UserBody {} }
+    let body: UserBody = std.json.decode_bytes<UserBody>(req.body_bytes()) catch {
+        _ => fail monstar.bad_request("Invalid JSON body"),
+    }
+    body
+}
+
+/// Signs a Monash Google account in, creating the user on their first visit.
+pub fn google_authenticate(id_token: str) -> (Tokens, User)
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let g = verify_google(id_token)?
+    let found = find_by_email_or_google_id(g.email, g.google_id)?
+    let user = if found is .Some(u) { u.clone() } else {
+        create_google_user(g.email, g.username, g.picture, g.google_id)?
+    }
+    if !user.is_google_user { fail monstar.conflict("Account already exists as non-Google account.") }
+    let tokens = start_session(user.id, user.admin)?
+    (tokens, user)
+}
+
+/// The user `target_id`, when `requester_id` is that user or an admin.
+priv fn managed_user(requester_id: str, target_id: str, refusal: str) -> User
+    needs { sql.Db }
+    fails { monstar.Fail, sql.Error }
+{
+    let .Some(requester) = find_user(requester_id)? else { fail monstar.not_found("Requesting user not found") }
+    let .Some(target) = find_user(target_id)? else { fail monstar.not_found("Target user not found") }
+    if requester.id != target.id && !requester.admin { fail monstar.forbidden(refusal) }
+    target
+}
+
+/// Length as JavaScript counts it, in UTF-16 units.
+priv fn js_length(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 0xffff { 2 } else { 1 } }
+    n
+}
+
+/// Renames `target_id` and returns the stored name.
+pub fn update_username(requester_id: str, target_id: str, username: str) -> str
+    needs { sql.Db }
+    fails { monstar.Fail, sql.Error }
+{
+    let target = managed_user(requester_id, target_id, "You are not authorised to update user details")?
+    if username.len() == 0 { fail monstar.bad_request("Username is required to update") }
+    let trimmed = username.trim().clone()
+    let size = js_length(trimmed)
+    if size < 3 || size > 20 { fail monstar.bad_request("Username must be between 3 and 20 characters") }
+    if find_by_username(trimmed)? is .Some(other) && other.id != target.id {
+        fail monstar.conflict("Username '$trimmed' is already taken")
+    }
+    set_username(target.id, trimmed)?
+    trimmed
+}
+
+/// Deletes the account `target_id`, everything it owns, and then its avatar.
+pub fn delete_account(requester_id: str, target_id: str)
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    let target = managed_user(requester_id, target_id, "You are not authorised to delete this account")?
+    delete_user(target.id)?
+    // The account is gone either way, so a failed image delete is ignored.
+    if target.profile_img is .Some(url) { let _ = destroy_by_url(url, "user_avatars") }
+}
+
+/// Uploads `file`, drops the old avatar and returns the new URL.
+pub fn change_avatar(user_id: str, file: [u8]) -> str
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let .Some(user) = find_user(user_id)? else { fail monstar.not_found("User not found") }
+    let url = upload_avatar_image(file)?
+    if user.profile_img is .Some(old) { let _ = destroy_by_url(old, "user_avatars") }
+    set_profile_img(user_id, url)?
+    url
+}
+
+priv fn validate(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    if monstar.cookie(req, "access_token") is .None { return monstar.message_response(401, "Not authenticated") }
+    // The original lets the library's error through here, which answers 500.
+    let .Some(s) = monstar.session_of(req) else { fail monstar.Fail { status: 500, message: "invalid token" } }
+    let .Some(user) = find_user(s.id)? else { fail monstar.not_found("User not found") }
+    http.Response.json(200, UserReply { message: "Authenticated", data: user })
+}
+
+pub fn handle(route: u32, req: http.Request) -> http.Response
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    monstar.csrf_guard(req)?
+    match route {
+        0 => {
+            let s = monstar.require_user(req)?
+            if !s.is_admin { fail monstar.forbidden("You are not authorised! You are not an admin.") }
+            http.Response.json(200, find_all()?)
+        }
+        1 => http.Response.json(200, monstar.require_user(req)?),
+        2 => validate(req)?,
+        3 => {
+            let body = body_of(req)?
+            let id_token = body.id_token ?? ""
+            if id_token.len() == 0 {
+                fail monstar.Fail { status: 500, message: "The verifyIdToken method requires an ID Token" }
+            }
+            let (tokens, user) = google_authenticate(id_token)?
+            with_session(http.Response.json(200, UserReply { message: "Login successful", data: user }), tokens)
+        }
+        4 => {
+            let old = monstar.cookie(req, "refresh_token") ?? ""
+            if old.len() == 0 { return monstar.error_response(401, "No refresh token provided") }
+            let tokens = rotate_session(old)?
+            with_session(monstar.message_response(200, "Token refreshed successfully"), tokens)
+        }
+        5 => {
+            let s = monstar.require_user(req)?
+            clear_refresh_token(s.id)?
+            without_session(monstar.message_response(200, "Logged out successfully"))
+        }
+        6 => {
+            let s = monstar.require_user(req)?
+            let .Some(file) = request_file(req, "avatar") else { return monstar.error_response(400, "No file uploaded") }
+            let url = change_avatar(s.id, file)?
+            http.Response.json(200, AvatarReply { message: "Avatar uploaded successfully", data: Avatar { profile_img: url } })
+        }
+        7 => {
+            let s = monstar.require_user(req)?
+            let body = body_of(req)?
+            let username = update_username(s.id, monstar.path_param(req, 0), body.username ?? "")?
+            http.Response.json(200, RenameReply { message: "User details successfully updated", username })
+        }
+        8 => {
+            let s = monstar.require_user(req)?
+            delete_account(s.id, monstar.path_param(req, 0))?
+            monstar.message_response(200, "User successfully deleted")
+        }
+        9 => {
+            let .Some(user) = find_by_username(monstar.path_param(req, 0))? else { fail monstar.not_found("User not found") }
+            http.Response.json(200, user)
+        }
+        _ => http.Response.status(404),
+    }
+}
