@@ -5,6 +5,7 @@ import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { ReviewService } from '@features/reviews/review.service';
 import { BehaviorSubject, of } from 'rxjs';
 import { IUser } from '../user.schema';
+import { StudentSaves } from '@features/saves/student-saves.service';
 import { UserService } from '../user.service';
 import { UserProfileComponent } from './user-profile.component';
 import { State } from './user-profile.state';
@@ -42,6 +43,7 @@ describe('UserProfileComponent review loading', () => {
           },
         },
         { provide: ReviewService, useValue: { getReviewsByUser } },
+        { provide: StudentSaves, useValue: {} },
       ],
     });
     const fixture = TestBed.createComponent(UserProfileComponent);

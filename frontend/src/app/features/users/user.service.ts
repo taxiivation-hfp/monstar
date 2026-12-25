@@ -19,6 +19,7 @@ import {
   of,
   shareReplay,
   skip,
+  Subject,
   switchMap,
   tap,
   timeout,
@@ -78,6 +79,16 @@ export class UserService {
     return this._authState.getValue();
   }
 
+  private _sessionAnswered = new BehaviorSubject(false);
+  /** False until the first session check ends: no user can mean not known yet. */
+  sessionAnswered$: Observable<boolean> = this._sessionAnswered.asObservable();
+
+  private sessionLost = false;
+
+  private _accountConfirmed = new Subject<void>();
+  /** The server said whose cookies this browser has, after another tab's note. */
+  accountConfirmed$: Observable<void> = this._accountConfirmed.asObservable();
+
   // Another tab changed the account, and the server has not yet said whose
   // cookies there are now. Until then this tab must not tell the others.
   private accountInDoubt = false;
@@ -125,6 +136,7 @@ export class UserService {
   /* ------------------------------- Other tabs ------------------------------- */
 
   private noteAccount(id: string): void {
+    if (this.sessionLost) return;
     try {
       localStorage.setItem(ACCOUNT_KEY, id);
     } catch {
@@ -169,6 +181,7 @@ export class UserService {
           // No user: the browser has no session cookies any more
           if (user?._id !== this.getId()) this._currentUser.next(user);
           this.noteAccount(user?._id ?? '');
+          this._accountConfirmed.next();
         }),
         catchError((error: HttpErrorResponse) => {
           const signedOut = [401, 403, 404].includes(error.status);
@@ -203,7 +216,10 @@ export class UserService {
   clearSession(): void {
     const session = this.refreshingSession ?? this.sessionNumber;
     if (session !== this.sessionNumber) return;
+    // Not for other tabs: one of them may have won the race to refresh
+    this.sessionLost = this.getId() !== undefined;
     this.endSession();
+    this.sessionLost = false;
     this._authState.next('logged out');
   }
 
@@ -223,6 +239,7 @@ export class UserService {
     // Also when this tab showed the same before, but another tab did not
     if (user || this.latestAccount()) this.noteAccount(user?._id ?? '');
     this.sessionChecked.set(true);
+    this._sessionAnswered.next(true);
   }
 
   /** Sets the user from a read, unless someone signed in or out meanwhile. */
@@ -375,7 +392,7 @@ export class UserService {
       this.http
         .get<SessionResponse>(`${this.url}/validate`, { withCredentials: true })
         .pipe(map((response) => response.data))
-    );
+    ).pipe(finalize(() => this._sessionAnswered.next(true)));
   }
 
   /** Restores the session on startup, without making the page wait for it. */
