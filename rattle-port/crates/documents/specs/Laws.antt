@@ -1,0 +1,305 @@
+-- Parsing gives back the value that was written.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.documents.specs use
+    Frame, State, Step, Tree, Trees, all_fit, all_well, all_word, back, begin, branch, closed, closer, count, empty, end, fits, front, has_keys,
+    inside, is_space, is_word, is_word_byte, key, behind, label, led, more, move, name, nil, opener, parse, put, quote, run, follow,
+    text_key, text_value, trees, value, well, word, word_value, write
+from Rattle.quotes.specs use body, quoted, read
+from Rattle.quotes.specs.Laws use read-written
+from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.List use drop, get_elem?, length, length-append, length-eq-zero_iff, take, take_left
+from std.Bool use Bool, and-eq-true_iff, cond, false, not, true, true≢false, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev start : Bool → ℕ
+start first = cond first 1 0
+
+-- ---- Skipping, and the last frame
+
+run-skip : (xs rest : List ℕ) (s : State) → run (length xs) s (xs ++ rest) ≡ run 0 s rest
+run-skip [] rest s = refl
+run-skip (x ∷ xs) rest s = run-skip xs rest s
+
+last-frame : (xs : List Frame) (x : Frame) → get_elem? (xs ++ [ x ]) (length xs) ≡ some x
+last-frame [] x = refl
+last-frame (y ∷ ys) x = last-frame ys x
+
+before-last : (xs : List Frame) (x : Frame) → length (xs ++ [ x ]) - 1 ≡ length xs
+before-last xs x = let e = length-append xs [ x ] in omega e
+
+end-step : (top f : Frame) (u : List Frame) → end top (u ++ [ f ]) ≡ some ((5, (put (closed top) f, u)), 1)
+end-step top f u =
+    ap (λ n. back top (take n (u ++ [ f ])) (get_elem? (u ++ [ f ]) n)) (before-last u f)
+      ∙ (λ i. back top (take_left u [ f ] i) (last-frame u f i))
+
+-- ---- Strings
+
+read-back : (t rest : List ℕ) → read ((body t ++ [ 34 ]) ++ rest) ≡ some (t, rest)
+read-back t rest = ap read (append_assoc (body t) [ 34 ] rest) ∙ read-written t rest
+
+string-size : (t rest : List ℕ) → length ((body t ++ [ 34 ]) ++ rest) - length rest ≡ length (body t ++ [ 34 ])
+string-size t rest = let e = length-append (body t ++ [ 34 ]) rest in omega e
+
+string-run : (t rest : List ℕ) (s : State)
+    → run (length ((body t ++ [ 34 ]) ++ rest) - length rest) s ((body t ++ [ 34 ]) ++ rest) ≡ run 0 s rest
+string-run t rest s =
+    ap (λ n. run n s ((body t ++ [ 34 ]) ++ rest)) (string-size t rest) ∙ run-skip (body t ++ [ 34 ]) rest s
+
+quote-value : (t rest : List ℕ) (first : Bool) (top : Frame) (u : List Frame)
+    → run 0 (start first, (top, u)) (quoted t ++ rest) ≡ run 0 (5, (put (quote t) top, u)) rest
+quote-value t rest true top u =
+    ap (λ r. follow (text_value top u ((body t ++ [ 34 ]) ++ rest) r) (λ skip after. run skip after ((body t ++ [ 34 ]) ++ rest)))
+      (read-back t rest)
+      ∙ string-run t rest (5, (put (quote t) top, u))
+quote-value t rest false top u =
+    ap (λ r. follow (text_value top u ((body t ++ [ 34 ]) ++ rest) r) (λ skip after. run skip after ((body t ++ [ 34 ]) ++ rest)))
+      (read-back t rest)
+      ∙ string-run t rest (5, (put (quote t) top, u))
+
+abbrev key_mode : Bool → ℕ
+key_mode first = cond first 2 3
+
+-- A key and its colon
+key-step : (k rest : List ℕ) (first : Bool) (top : Frame) (u : List Frame)
+    → run 0 (key_mode first, (top, u)) (quoted k ++ (58 ∷ rest)) ≡ run 0 (0, (name k top, u)) rest
+key-step k rest true top u =
+    ap (λ r. follow (text_key top u ((body k ++ [ 34 ]) ++ (58 ∷ rest)) r)
+        (λ skip after. run skip after ((body k ++ [ 34 ]) ++ (58 ∷ rest))))
+      (read-back k (58 ∷ rest))
+      ∙ string-run k (58 ∷ rest) (4, (name k top, u))
+key-step k rest false top u =
+    ap (λ r. follow (text_key top u ((body k ++ [ 34 ]) ++ (58 ∷ rest)) r)
+        (λ skip after. run skip after ((body k ++ [ 34 ]) ++ (58 ∷ rest))))
+      (read-back k (58 ∷ rest))
+      ∙ string-run k (58 ∷ rest) (4, (name k top, u))
+
+-- ---- Words
+
+-- What stands behind a word has to be told from it.
+abbrev apart : List ℕ → Bool
+apart [] = true
+apart (x ∷ _) = not (is_word_byte x)
+
+not-true : (b : Bool) → not b ≡ true → b ≡ false
+not-true true h = absurd (true≢false (sym h))
+not-true false h = refl
+
+front-word : (t rest : List ℕ) → all_word t ≡ true → apart rest ≡ true → front (t ++ rest) ≡ t
+front-word [] [] h a = refl
+front-word [] (x ∷ rest) h a = ap (λ b. cond b (x ∷ front rest) []) (not-true (is_word_byte x) a)
+front-word (x ∷ t) rest h a =
+    let both = (and-eq-true_iff (is_word_byte x) (all_word t)).0 h in
+    ap (λ b. cond b (x ∷ front (t ++ rest)) []) both.0 ∙ ap (x ∷◌) (front-word t rest both.1 a)
+
+other-byte : (x n : ℕ) → is_word_byte x ≡ true → is_word_byte n ≡ false → eqb x n ≡ false
+other-byte x n h other = go (eqb x n) refl
+  where
+    go : (b : Bool) → eqb x n ≡ b → eqb x n ≡ false
+    go true e = absurd (true≢false (sym h ∙ ap is_word_byte ((eqb-eq-true_iff x n).0 e) ∙ other))
+    go false e = e
+
+no-space : (x : ℕ) → is_word_byte x ≡ true → is_space x ≡ false
+no-space x h =
+    λ i. other-byte x 32 h refl i || (other-byte x 10 h refl i || (other-byte x 13 h refl i || other-byte x 9 h refl i))
+
+move-word : (mode : ℕ) (top : Frame) (u : List Frame) (x : ℕ) (xs : List ℕ)
+    → ltb mode 2 ≡ true
+    → is_word_byte x ≡ true
+    → move (mode, (top, u)) (x ∷ xs) ≡ word_value top u (x ∷ xs)
+move-word mode top u x xs low h =
+    λ i. cond (no-space x h i) (some ((mode, (top, u)), 1))
+      (cond (low i)
+        (cond (other-byte x 34 h refl i) (text_value top u xs (read xs))
+          (cond (other-byte x 91 h refl i) (begin false top u)
+            (cond (other-byte x 123 h refl i) (begin true top u)
+              (cond (other-byte x 93 h refl i && eqb mode 1) (end top u) (word_value top u (x ∷ xs))))))
+        (cond (ltb mode 4) (key mode top u x xs)
+          (cond (eqb mode 4) (cond (eqb x 58) (some ((0, (top, u)), 1)) none) (behind top u x))))
+
+start-low : (first : Bool) → ltb (start first) 2 ≡ true
+start-low true = refl
+start-low false = refl
+
+run-move : (s : State) (x : ℕ) (xs : List ℕ) (step : Step)
+    → move s (x ∷ xs) ≡ step
+    → run 0 s (x ∷ xs) ≡ follow step (λ skip after. run skip after xs)
+run-move s x xs step e = ap (λ it. follow it (λ skip after. run skip after xs)) e
+
+word-value : (t rest : List ℕ) (first : Bool) (top : Frame) (u : List Frame)
+    → is_word t ≡ true
+    → all_word t ≡ true
+    → apart rest ≡ true
+    → run 0 (start first, (top, u)) (t ++ rest) ≡ run 0 (5, (put (word t) top, u)) rest
+word-value [] rest first top u is all a = absurd (true≢false (sym is))
+word-value (x ∷ t) rest first top u is all a =
+    run-move (start first, (top, u)) x (t ++ rest) (some ((5, (put (word (x ∷ t)) top, u)), suc (length t)))
+      (move-word (start first) top u x (t ++ rest) (start-low first)
+          ((and-eq-true_iff (is_word_byte x) (all_word t)).0 all).0
+        ∙ ap (λ v. cond (is_word v) (some ((5, (put (word v) top, u)), length v)) none) (front-word (x ∷ t) rest all a)
+        ∙ ap (λ b. cond b (some ((5, (put (word (x ∷ t)) top, u)), length (x ∷ t))) none) is)
+      ∙ run-skip t rest (5, (put (word (x ∷ t)) top, u))
+
+-- ---- Arrays and objects
+
+abbrev list : Trees → List Tree
+list nil = []
+list (more t ts) = t ∷ list ts
+
+trees-list : (ts : Trees) → trees (list ts) ≡ ts
+trees-list nil = refl
+trees-list (more t ts) = ap (more t) (trees-list ts)
+
+open-step : (is_object first : Bool) (top : Frame) (u : List Frame) (rest : List ℕ)
+    → length u < 128
+    → run 0 (start first, (top, u)) (opener is_object ∷ rest)
+      ≡ run 0 (cond is_object 2 1, (empty is_object, u ++ [ top ])) rest
+open-step true true top u rest h =
+    ap (λ b. follow (cond b (some ((2, (empty true, u ++ [ top ])), 1)) none) (λ skip after. run skip after rest))
+      ((ltb-eq-true_iff (length u) 128).1 h)
+open-step true false top u rest h =
+    ap (λ b. follow (cond b (some ((2, (empty true, u ++ [ top ])), 1)) none) (λ skip after. run skip after rest))
+      ((ltb-eq-true_iff (length u) 128).1 h)
+open-step false true top u rest h =
+    ap (λ b. follow (cond b (some ((1, (empty false, u ++ [ top ])), 1)) none) (λ skip after. run skip after rest))
+      ((ltb-eq-true_iff (length u) 128).1 h)
+open-step false false top u rest h =
+    ap (λ b. follow (cond b (some ((1, (empty false, u ++ [ top ])), 1)) none) (λ skip after. run skip after rest))
+      ((ltb-eq-true_iff (length u) 128).1 h)
+
+-- The end of a frame that is empty, and of one that isn't
+end-empty : (is_object : Bool) (f : Frame) (u : List Frame) (rest : List ℕ)
+    → run 0 (cond is_object 2 1, (empty is_object, u ++ [ f ])) (closer is_object ∷ rest)
+      ≡ run 0 (5, (put (branch is_object [] nil) f, u)) rest
+end-empty true f u rest = ap (λ it. follow it (λ skip after. run skip after rest)) (end-step (empty true) f u)
+end-empty false f u rest = ap (λ it. follow it (λ skip after. run skip after rest)) (end-step (empty false) f u)
+
+end-full : (is_object : Bool) (keys : List (List ℕ)) (items : List Tree) (f : Frame) (u : List Frame) (rest : List ℕ)
+    → run 0 (5, ((is_object, (keys, items)), u ++ [ f ])) (closer is_object ∷ rest)
+      ≡ run 0 (5, (put (branch is_object keys (trees items)) f, u)) rest
+end-full true keys items f u rest =
+    ap (λ it. follow it (λ skip after. run skip after rest)) (end-step (true, (keys, items)) f u)
+end-full false keys items f u rest =
+    ap (λ it. follow it (λ skip after. run skip after rest)) (end-step (false, (keys, items)) f u)
+
+apart-led : (is_object : Bool) (keys : List (List ℕ)) (ts : Trees) (rest : List ℕ)
+    → apart (led is_object keys ts ++ (closer is_object ∷ rest)) ≡ true
+apart-led true keys nil rest = refl
+apart-led false keys nil rest = refl
+apart-led is_object keys (more t ts) rest = refl
+
+no-keys : (keys : List (List ℕ)) → eqb (length keys) 0 ≡ true → keys ≡ []
+no-keys keys h = (length-eq-zero_iff keys).0 ((eqb-eq-true_iff (length keys) 0).0 h)
+
+one-less : (m n : ℕ) → eqb (suc m) (suc n) ≡ true → eqb m n ≡ true
+one-less m n h = (eqb-eq-true_iff m n).1 (let e = (eqb-eq-true_iff (suc m) (suc n)).0 h in omega e)
+
+deeper : (room : ℕ) (u : List Frame) (f : Frame) → suc room + length u ≡ 128 → room + length (u ++ [ f ]) ≡ 128
+deeper room u f h = let e = length-append u [ f ] in omega (h, e)
+
+-- The text of a key, its value and what follows
+regroup : (k w more_text rest : List ℕ)
+    → ((quoted k ++ [ 58 ]) ++ (w ++ more_text)) ++ rest ≡ quoted k ++ (58 ∷ (w ++ (more_text ++ rest)))
+regroup k w more_text rest =
+    append_assoc (quoted k ++ [ 58 ]) (w ++ more_text) rest
+      ∙ append_assoc (quoted k) [ 58 ] ((w ++ more_text) ++ rest)
+      ∙ ap (λ it. quoted k ++ (58 ∷ it)) (append_assoc w more_text rest)
+
+mutual
+  value-back : (t : Tree) (rest : List ℕ) (first : Bool) (top : Frame) (u : List Frame) (room : ℕ)
+      → well t ≡ true
+      → fits room t ≡ true
+      → room + length u ≡ 128
+      → apart rest ≡ true
+      → run 0 (start first, (top, u)) (write t ++ rest) ≡ run 0 (5, (put t top, u)) rest
+  value-back (word t) rest first top u room ok fit size a =
+      let both = (and-eq-true_iff (is_word t) (all_word t)).0 ok in
+      word-value t rest first top u both.0 both.1 a
+  value-back (quote t) rest first top u room ok fit size a = quote-value t rest first top u
+  value-back (branch is_object keys inner) rest first top u zero ok fit size a = absurd (true≢false (sym fit))
+  value-back (branch is_object keys inner) rest first top u (suc room) ok fit size a =
+      let both = (and-eq-true_iff (has_keys is_object keys inner) (all_well inner)).0 ok in
+      open-step is_object first top u ((inside is_object keys inner ++ [ closer is_object ]) ++ rest) (omega size)
+        ∙ ap (run 0 (cond is_object 2 1, (empty is_object, u ++ [ top ])))
+            (append_assoc (inside is_object keys inner) [ closer is_object ] rest)
+        ∙ inside-back inner is_object keys rest top u room both.0 both.1 fit (deeper room u top size)
+
+  inside-back : (ts : Trees) (is_object : Bool) (keys : List (List ℕ)) (rest : List ℕ) (f : Frame) (u : List Frame) (room : ℕ)
+      → has_keys is_object keys ts ≡ true
+      → all_well ts ≡ true
+      → all_fit room ts ≡ true
+      → room + length (u ++ [ f ]) ≡ 128
+      → run 0 (cond is_object 2 1, (empty is_object, u ++ [ f ])) (inside is_object keys ts ++ (closer is_object ∷ rest))
+        ≡ run 0 (5, (put (branch is_object keys ts) f, u)) rest
+  inside-back nil true keys rest f u room named ok fit size =
+      end-empty true f u rest ∙ ap (λ ks. run 0 (5, (put (branch true ks nil) f, u)) rest) (sym (no-keys keys named))
+  inside-back nil false keys rest f u room named ok fit size =
+      end-empty false f u rest ∙ ap (λ ks. run 0 (5, (put (branch false ks nil) f, u)) rest) (sym (no-keys keys named))
+  inside-back (more t ts) false (k ∷ keys) rest f u room named ok fit size =
+      let e = (eqb-eq-true_iff (length (k ∷ keys)) 0).0 named in absurd (omega e)
+  inside-back (more t ts) false [] rest f u room named ok fit size =
+      let good = (and-eq-true_iff (well t) (all_well ts)).0 ok in
+      let small = (and-eq-true_iff (fits room t) (all_fit room ts)).0 fit in
+      ap (run 0 (1, (empty false, u ++ [ f ]))) (append_assoc (write t) (led false [] ts) (93 ∷ rest))
+        ∙ value-back t (led false [] ts ++ (93 ∷ rest)) true (empty false) (u ++ [ f ]) room good.0 small.0 size
+            (apart-led false [] ts rest)
+        ∙ led-back ts false [] [] [ t ] rest f u room refl good.1 small.1 size
+        ∙ ap (λ it. run 0 (5, (put (branch false [] (more t it)) f, u)) rest) (trees-list ts)
+  inside-back (more t ts) true [] rest f u room named ok fit size =
+      let e = (eqb-eq-true_iff 0 (suc (count ts))).0 named in absurd (omega e)
+  inside-back (more t ts) true (k ∷ keys) rest f u room named ok fit size =
+      let good = (and-eq-true_iff (well t) (all_well ts)).0 ok in
+      let small = (and-eq-true_iff (fits room t) (all_fit room ts)).0 fit in
+      ap (run 0 (2, (empty true, u ++ [ f ]))) (regroup k (write t) (led true keys ts) (125 ∷ rest))
+        ∙ key-step k (write t ++ (led true keys ts ++ (125 ∷ rest))) true (empty true) (u ++ [ f ])
+        ∙ value-back t (led true keys ts ++ (125 ∷ rest)) false (name k (empty true)) (u ++ [ f ]) room good.0 small.0 size
+            (apart-led true keys ts rest)
+        ∙ led-back ts true keys [ k ] [ t ] rest f u room (one-less (length keys) (count ts) named) good.1 small.1 size
+        ∙ ap (λ it. run 0 (5, (put (branch true (k ∷ keys) (more t it)) f, u)) rest) (trees-list ts)
+
+  -- `held` and `items` were read before.
+  led-back : (ts : Trees) (is_object : Bool) (keys held : List (List ℕ)) (items : List Tree) (rest : List ℕ) (f : Frame)
+      (u : List Frame) (room : ℕ)
+      → has_keys is_object keys ts ≡ true
+      → all_well ts ≡ true
+      → all_fit room ts ≡ true
+      → room + length (u ++ [ f ]) ≡ 128
+      → run 0 (5, ((is_object, (held, items)), u ++ [ f ])) (led is_object keys ts ++ (closer is_object ∷ rest))
+        ≡ run 0 (5, (put (branch is_object (held ++ keys) (trees (items ++ list ts))) f, u)) rest
+  led-back nil true keys held items rest f u room named ok fit size =
+      end-full true held items f u rest
+        ∙ (λ i. run 0 (5, (put (branch true
+              ((sym (append-nil held) ∙ ap (held ++◌) (sym (no-keys keys named))) i) (trees (append-nil items (~ i)))) f, u)) rest)
+  led-back nil false keys held items rest f u room named ok fit size =
+      end-full false held items f u rest
+        ∙ (λ i. run 0 (5, (put (branch false
+              ((sym (append-nil held) ∙ ap (held ++◌) (sym (no-keys keys named))) i) (trees (append-nil items (~ i)))) f, u)) rest)
+  led-back (more t ts) false (k ∷ keys) held items rest f u room named ok fit size =
+      let e = (eqb-eq-true_iff (length (k ∷ keys)) 0).0 named in absurd (omega e)
+  led-back (more t ts) false [] held items rest f u room named ok fit size =
+      let good = (and-eq-true_iff (well t) (all_well ts)).0 ok in
+      let small = (and-eq-true_iff (fits room t) (all_fit room ts)).0 fit in
+      ap (run 0 (0, ((false, (held, items)), u ++ [ f ]))) (append_assoc (write t) (led false [] ts) (93 ∷ rest))
+        ∙ value-back t (led false [] ts ++ (93 ∷ rest)) false (false, (held, items)) (u ++ [ f ]) room good.0 small.0 size
+            (apart-led false [] ts rest)
+        ∙ led-back ts false [] held (items ++ [ t ]) rest f u room refl good.1 small.1 size
+        ∙ ap (λ it. run 0 (5, (put (branch false (held ++ []) (trees it)) f, u)) rest) (append_assoc items [ t ] (list ts))
+  led-back (more t ts) true [] held items rest f u room named ok fit size =
+      let e = (eqb-eq-true_iff 0 (suc (count ts))).0 named in absurd (omega e)
+  led-back (more t ts) true (k ∷ keys) held items rest f u room named ok fit size =
+      let good = (and-eq-true_iff (well t) (all_well ts)).0 ok in
+      let small = (and-eq-true_iff (fits room t) (all_fit room ts)).0 fit in
+      ap (run 0 (3, ((true, (held, items)), u ++ [ f ]))) (regroup k (write t) (led true keys ts) (125 ∷ rest))
+        ∙ key-step k (write t ++ (led true keys ts ++ (125 ∷ rest))) false (true, (held, items)) (u ++ [ f ])
+        ∙ value-back t (led true keys ts ++ (125 ∷ rest)) false (true, (held ++ [ k ], items)) (u ++ [ f ]) room good.0 small.0
+            size (apart-led true keys ts rest)
+        ∙ led-back ts true keys (held ++ [ k ]) (items ++ [ t ]) rest f u room
+            (one-less (length keys) (count ts) named) good.1 small.1 size
+        ∙ (λ i. run 0 (5, (put (branch true (append_assoc held [ k ] keys i) (trees (append_assoc items [ t ] (list ts) i))) f, u)) rest)
+
+-- `well` says that each word is null, true, false or a number, and that an object has a key for each value. Up to 128 arrays
+-- and objects may be inside each other.
+pub parse-written : (t : Tree) → well t ≡ true → fits 128 t ≡ true → parse (write t) ≡ some t
+parse-written t ok fit =
+    ap parse (sym (append-nil (write t))) ∙ value-back t [] false (empty false) [] 128 ok fit refl refl

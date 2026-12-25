@@ -1,0 +1,246 @@
+-- What `documents` promises. Text is a list of bytes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.quotes.specs use quoted, read
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+pub mod Laws
+pub mod Steps
+
+-- A value of JSON. Null, true, false and numbers are kept as they were written. The keys of an object are beside its
+-- values. AnTT has no nested data types, so the values in a value are a list of their own kind.
+mutual
+  pub data Tree : Type 0 where
+    word : (text : List ℕ) → Tree
+    quote : (text : List ℕ) → Tree
+    branch : (is_object : Bool) → (keys : List (List ℕ)) → (inner : Trees) → Tree
+
+  pub data Trees : Type 0 where
+    nil : Trees
+    more : Tree → Trees → Trees
+
+abbrev pub trees : List Tree → Trees
+trees [] = nil
+trees (t ∷ ts) = more t (trees ts)
+
+-- ---- Writing
+
+abbrev pub opener : Bool → ℕ
+opener is_object = cond is_object 123 91
+
+abbrev pub closer : Bool → ℕ
+closer is_object = cond is_object 125 93
+
+-- The key of the next value
+abbrev pub label : Bool → List (List ℕ) → List ℕ
+label false _ = []
+label true [] = []
+label true (k ∷ _) = quoted k ++ [ 58 ]
+
+abbrev mutual
+  pub write : Tree → List ℕ
+  write (word text) = text
+  write (quote text) = quoted text
+  write (branch is_object keys inner) = opener is_object ∷ (inside is_object keys inner ++ [ closer is_object ])
+
+  pub inside : Bool → List (List ℕ) → Trees → List ℕ
+  inside is_object keys nil = []
+  inside is_object keys (more t ts) = label is_object keys ++ (write t ++ led is_object (drop 1 keys) ts)
+
+  -- With a comma before each
+  pub led : Bool → List (List ℕ) → Trees → List ℕ
+  led is_object keys nil = []
+  led is_object keys (more t ts) = 44 ∷ (label is_object keys ++ (write t ++ led is_object (drop 1 keys) ts))
+
+-- ---- Words
+
+abbrev pub is_digit : ℕ → Bool
+is_digit x = leb 48 x && leb x 57
+
+abbrev pub is_space : ℕ → Bool
+is_space x = eqb x 32 || (eqb x 10 || (eqb x 13 || eqb x 9))
+
+abbrev pub is_word_byte : ℕ → Bool
+is_word_byte x =
+    is_digit x || ((leb 97 x && leb x 122) || ((leb 65 x && leb x 90) || (eqb x 45 || (eqb x 43 || eqb x 46))))
+
+abbrev pub front : List ℕ → List ℕ
+front [] = []
+front (x ∷ xs) = cond (is_word_byte x) (x ∷ front xs) []
+
+-- Where a number is: 0 before it, 1 behind its minus, 2 behind a first 0, 3 in its whole part, 4 behind the point, 5 in
+-- the fraction, 6 behind the e, 7 behind the exponent's sign, 8 in the exponent. In 9 it is no number.
+abbrev pub after_digit : ℕ → ℕ → ℕ
+after_digit state x =
+    cond (ltb state 2) (cond (eqb x 48) 2 3)
+      (cond (eqb state 3) 3 (cond (eqb state 4 || eqb state 5) 5 (cond (leb 6 state && leb state 8) 8 9)))
+
+abbrev pub next : ℕ → ℕ → ℕ
+next state x =
+    cond (is_digit x) (after_digit state x)
+      (cond (eqb x 45) (cond (eqb state 0) 1 (cond (eqb state 6) 7 9))
+        (cond (eqb x 43) (cond (eqb state 6) 7 9)
+          (cond (eqb x 46) (cond (eqb state 2 || eqb state 3) 4 9)
+            (cond (eqb x 101 || eqb x 69) (cond (eqb state 2 || (eqb state 3 || eqb state 5)) 6 9) 9))))
+
+abbrev pub reach : ℕ → List ℕ → ℕ
+reach state [] = state
+reach state (x ∷ xs) = reach (next state x) xs
+
+abbrev pub accepts : ℕ → Bool
+accepts state = eqb state 2 || (eqb state 3 || (eqb state 5 || eqb state 8))
+
+abbrev pub is_number : List ℕ → Bool
+is_number text = accepts (reach 0 text)
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+abbrev pub is_word : List ℕ → Bool
+is_word text =
+    same text [ 110, 117, 108, 108 ]
+    || (same text [ 116, 114, 117, 101 ] || (same text [ 102, 97, 108, 115, 101 ] || is_number text))
+
+-- ---- Reading
+
+-- An array or object that isn't closed yet: whether it is an object, its keys, and its values
+abbrev pub Frame : Type 0
+Frame = Bool × (List (List ℕ) × List Tree)
+
+-- What may come next, the innermost open frame, and those around it from the outermost on. 0 is a value, 1 a value or `]`,
+-- 2 a key or `}`, 3 a key, 4 a colon, and 5 a comma or the end of the frame. The first frame is a list for the one value of
+-- the text.
+abbrev pub State : Type 0
+State = ℕ × (Frame × List Frame)
+
+-- The next state and how many bytes that took
+abbrev pub Step : Type 0
+Step = Option (State × ℕ)
+
+abbrev pub put : Tree → Frame → Frame
+put t (is_object, (keys, items)) = (is_object, (keys, items ++ [ t ]))
+
+abbrev pub name : List ℕ → Frame → Frame
+name k (is_object, (keys, items)) = (is_object, (keys ++ [ k ], items))
+
+abbrev pub empty : Bool → Frame
+empty is_object = (is_object, ([], []))
+
+abbrev pub closed : Frame → Tree
+closed (is_object, (keys, items)) = branch is_object keys (trees items)
+
+abbrev pub begin : Bool → Frame → List Frame → Step
+begin is_object top under =
+    cond (ltb (length under) 128) (some ((cond is_object 2 1, (empty is_object, under ++ [ top ])), 1)) none
+
+abbrev pub back : Frame → List Frame → Option Frame → Step
+back top under none = none
+back top under (some last) = some ((5, (put (closed top) last, under)), 1)
+
+abbrev pub end : Frame → List Frame → Step
+end top under = back top (take (length under - 1) under) (get_elem? under (length under - 1))
+
+-- `xs` is behind the quote.
+abbrev pub text_value : Frame → List Frame → List ℕ → Option (List ℕ × List ℕ) → Step
+text_value top under xs none = none
+text_value top under xs (some (text, rest)) = some ((5, (put (quote text) top, under)), suc (length xs - length rest))
+
+abbrev pub text_key : Frame → List Frame → List ℕ → Option (List ℕ × List ℕ) → Step
+text_key top under xs none = none
+text_key top under xs (some (text, rest)) = some ((4, (name text top, under)), suc (length xs - length rest))
+
+abbrev pub word_value : Frame → List Frame → List ℕ → Step
+word_value top under text =
+    cond (is_word (front text)) (some ((5, (put (word (front text)) top, under)), length (front text))) none
+
+abbrev pub value : ℕ → Frame → List Frame → ℕ → List ℕ → Step
+value mode top under x xs =
+    cond (eqb x 34) (text_value top under xs (read xs))
+      (cond (eqb x 91) (begin false top under)
+        (cond (eqb x 123) (begin true top under)
+          (cond (eqb x 93 && eqb mode 1) (end top under) (word_value top under (x ∷ xs)))))
+
+abbrev pub key : ℕ → Frame → List Frame → ℕ → List ℕ → Step
+key mode top under x xs =
+    cond (eqb x 34) (text_key top under xs (read xs)) (cond (eqb x 125 && eqb mode 2) (end top under) none)
+
+abbrev pub behind : Frame → List Frame → ℕ → Step
+behind top under x =
+    cond (eqb x 44) (some ((cond top.0 3 0, (top, under)), 1)) (cond (eqb x (closer top.0)) (end top under) none)
+
+abbrev pub move : State → List ℕ → Step
+move state [] = none
+move (mode, (top, under)) (x ∷ xs) =
+    cond (is_space x) (some ((mode, (top, under)), 1))
+      (cond (ltb mode 2) (value mode top under x xs)
+        (cond (ltb mode 4) (key mode top under x xs)
+          (cond (eqb mode 4) (cond (eqb x 58) (some ((0, (top, under)), 1)) none) (behind top under x))))
+
+abbrev pub only : List Tree → Option Tree
+only [] = none
+only (t ∷ []) = some t
+only (_ ∷ _ ∷ _) = none
+
+abbrev pub finish : State → Option Tree
+finish (mode, ((is_object, (keys, items)), under)) = cond (eqb mode 5 && eqb (length under) 0) (only items) none
+
+abbrev pub follow : Step → (ℕ → State → Option Tree) → Option Tree
+follow none go = none
+follow (some (state, zero)) go = none
+follow (some (state, suc skip)) go = go skip state
+
+-- Skips so many bytes, and then goes on.
+abbrev pub run : ℕ → State → List ℕ → Option Tree
+run zero state [] = finish state
+run (suc _) state [] = none
+run (suc skip) state (_ ∷ xs) = run skip state xs
+run zero state (x ∷ xs) = follow (move state (x ∷ xs)) (λ skip after. run skip after xs)
+
+abbrev pub base : State
+base = (0, (empty false, []))
+
+abbrev pub parse : List ℕ → Option Tree
+parse text = run 0 base text
+
+-- ---- What can be read back
+
+abbrev pub all_word : List ℕ → Bool
+all_word [] = true
+all_word (x ∷ xs) = is_word_byte x && all_word xs
+
+abbrev pub count : Trees → ℕ
+count nil = 0
+count (more _ ts) = suc (count ts)
+
+-- An object has a key for each value, and a list has none.
+abbrev pub has_keys : Bool → List (List ℕ) → Trees → Bool
+has_keys false keys inner = eqb (length keys) 0
+has_keys true keys inner = eqb (length keys) (count inner)
+
+abbrev mutual
+  pub well : Tree → Bool
+  well (word text) = is_word text && all_word text
+  well (quote _) = true
+  well (branch is_object keys inner) = has_keys is_object keys inner && all_well inner
+
+  pub all_well : Trees → Bool
+  all_well nil = true
+  all_well (more t ts) = well t && all_well ts
+
+-- No more arrays and objects are inside each other than this.
+abbrev mutual
+  pub fits : ℕ → Tree → Bool
+  fits _ (word _) = true
+  fits _ (quote _) = true
+  fits zero (branch _ _ _) = false
+  fits (suc room) (branch _ _ inner) = all_fit room inner
+
+  pub all_fit : ℕ → Trees → Bool
+  all_fit _ nil = true
+  all_fit room (more t ts) = fits room t && all_fit room ts
