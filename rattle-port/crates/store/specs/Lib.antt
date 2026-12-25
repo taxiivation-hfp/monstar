@@ -1,9 +1,11 @@
 -- What `store` promises. A text is the list of its bytes, and a number of JavaScript is a double.
 from Prim.Native.Nat use suc, zero, ℕ
 pub from Rattle.catalogue.specs use all_below, allows_level as allows_number, lower
+pub from RattleIeee.Bits use to_bits
 from RattleIeee.Compare use eq
 from RattleIeee.Convert use of_int
-from RattleIeee.Float use Float, binary64
+from RattleIeee.Float use Float
+pub from RattleIeee.Float use binary64
 from RattleIntegers.Integer use pos
 from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], ◌∷◌

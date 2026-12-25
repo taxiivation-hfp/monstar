@@ -207,7 +207,8 @@ fn wanted(filter: &UnitFilter) -> catalogue::Filter
 /// A unit with no offerings stands for the original's null. There an empty list, which the sync
 /// writes only if the scrape has one, isn't null and so isn't hidden.
 ///
-/// Of the code and the name, the clauses are only about ASCII. They leave out the rating, which is a double.
+/// Of the code and the name, the clauses are only about ASCII. The rating goes by its bits, for which see `bits-in-order` in
+/// `specs/Laws.antt`.
 fn entry(unit: &Unit) -> catalogue::Entry
     ensures id { result.id ≡ unit.now.id }
     ensures code { specs.all_below 128 unit.now.unit_code ≡ true → result.code ≡ map specs.lower unit.now.unit_code }
@@ -219,6 +220,7 @@ fn entry(unit: &Unit) -> catalogue::Entry
         ≡ map {B = List ℕ × List ℕ} (λ it. (it.period, it.location)) unit.now.offerings
     }
     ensures reviews { result.reviews ≡ length unit.now.reviews }
+    ensures rating { result.rating ≡ specs.to_bits specs.binary64 unit.now.averages.overall }
 {
     let mut offerings = Vec::new();
     for offering in &unit.offerings {

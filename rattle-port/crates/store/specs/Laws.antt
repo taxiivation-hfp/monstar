@@ -3,17 +3,25 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.catalogue.specs use among_numbers, contains, lower, starts
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
 from Rattle.store.specs use allows_level, allows_number, among_levels, is_level
-from RattleIeee.Compare use eq
+from RattleIeee.Bits use to_bits
+from RattleIeee.Compare use eq, lt
 from RattleIeee.Convert use of_int
-from RattleIeee.Float use Float, binary64, down, fin, inf, nan, up
-from RattleIntegers.Integer use neg_ℤ, pos, positive_part
+from RattleIeee.Float use Float, binary64, down, fin, inf, low, nan, up
+from RattleIeee.Round use size
+from RattleIntegers.Integer use neg_ℤ, pos, positive_part, ℤ
+from RattleSep.Proofs.Ieee.Digits use size_mono, size_reaches
 from RattleSep.Proofs.Ieee.Exact use HasValue, round_whole
 from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleSep.Proofs.Ieee.Kept use kept-lt
+from RattleSep.Proofs.Ieee.Numbers use pow_pos
 from native.Bool use eqb, leb
 from native.List use length
-from native.Nat use eq_of_mul-eq-mul_right, mul-div_cancel
+from native.Nat use
+    div-lt_iff_lt-mul, div-mul-le_self, eq-or-lt_of_le, eq_of_mul-eq-mul_right, lt_of_not-le, mul-div_cancel, mul-le-mul_right,
+    mul-lt-mul_of_pos_right, pow-add
 from std.Bool use Bool, false, false≢true, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ---- Levels
@@ -103,3 +111,55 @@ starts-lowered (x ∷ xs) (y ∷ ys) = grind (lower-again x, lower-again y, star
 pub finds-lowered : (text wanted : List ℕ) → contains (map lower text) (map lower wanted) ≡ contains text wanted
 finds-lowered [] wanted = starts-lowered [] wanted
 finds-lowered (x ∷ xs) wanted = grind (starts-lowered (x ∷ xs) wanted, finds-lowered xs wanted)
+
+-- ---- Ratings. Units are sorted by the bits of the rating, read as a whole number. For finite ratings from 0 up, this never puts
+-- two the wrong way round.
+
+not-over : (a b : ℕ) → (b < a → ⊥) → a ≤ b
+not-over a b never =
+    let under : a < suc b = lt_of_not-le {n = suc b} {m = a} never in
+    omega under
+
+div-mono : (a b c : ℕ) → 0 < c → a ≤ b → a / c ≤ b / c
+div-mono a b c some ordered = not-over (a / c) (b / c) λ less.
+    let above = (div-lt_iff_lt-mul {k = c} {x = b} {y = a / c} some).0 less in
+    omega (above, div-mul-le_self a c, ordered)
+
+-- What `to_bits` makes of a number of the smallest steps.
+abbrev code : ℕ → ℕ
+code n = (size n - 53) * 2 ^ 52 + n / 2 ^ (size n - 53)
+
+code-mono : (a b : ℕ) → a ≤ b → code a ≤ code b
+code-mono a b ordered = elim (eq-or-lt_of_le shorter) [
+  | inl same ↦
+      let parts = div-mono a b (2 ^ (size a - 53)) (pow_pos (size a - 53)) ordered in
+      let there = ap (λ it. b / 2 ^ it) same in
+      omega (parts, there, same)
+  | inr less ↦
+      let short = kept-lt 53 a in
+      let long : 2 ^ (52 + (size b - 53)) ≤ b = size_reaches b (52 + (size b - 53)) (omega less) in
+      let full : 2 ^ 52 ≤ b / 2 ^ (size b - 53) = not-over (2 ^ 52) (b / 2 ^ (size b - 53)) λ small.
+        let under = (div-lt_iff_lt-mul {k = 2 ^ (size b - 53)} {x = b} {y = 2 ^ 52} (pow_pos (size b - 53))).0 small in
+        omega (under, long, pow-add 2 52 (size b - 53)) in
+      omega (short, full, less)
+]
+  where
+    shorter : size a - 53 ≤ size b - 53
+    shorter = omega (size_mono a b ordered)
+
+-- a / c < b / d, both times p and without what is behind the point
+steps-mono : (a c b d p : ℕ) → 0 < c → 0 < d → a * d < b * c → a * p / c ≤ b * p / d
+steps-mono a c b d p some more less = not-over (a * p / c) (b * p / d) λ wrong.
+    let above = (div-lt_iff_lt-mul {k = d} {x = b * p} {y = a * p / c} more).0 wrong in
+    let left = mul-lt-mul_of_pos_right {k = c} above some in
+    let middle = mul-le-mul_right d (div-mul-le_self (a * p) c) in
+    let right : a * d * p ≤ b * c * p = mul-le-mul_right p (omega less) in
+    omega only (left, middle, right)
+
+pub bits-in-order : (m n : ℕ) (e d : ℤ)
+    → lt (fin false m e) (fin false n d) ≡ true
+    → to_bits binary64 (fin false m e) ≤ to_bits binary64 (fin false n d)
+bits-in-order m n e d less =
+    let ordered : m * up e * down d < n * up d * down e = grind_qf only less in
+    let steps = steps-mono (m * up e) (down e) (n * up d) (down d) (2 ^ low binary64) (down_pos e) (down_pos d) ordered in
+    omega (code-mono (m * up e * 2 ^ low binary64 / down e) (n * up d * 2 ^ low binary64 / down d) steps)
