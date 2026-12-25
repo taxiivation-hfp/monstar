@@ -6,6 +6,7 @@
  * original's own sync write the units, and its own service their averages.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -85,6 +86,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
   const PORT_AT = process.env.PORT_AT!;
   const scrape = JSON.parse(readFileSync(process.env.UNITS!, 'utf8'));
   const app = global.app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
   const APP_AT = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
 
   // ---- The same data on both sides
@@ -149,6 +151,10 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     }))
   );
   for (const unit of units) if (unit.reviews.length) await ReviewService._recalculateUnitAverages(oid(unit._id) as any);
+  // Both sides have to hold them, or equal empty answers would count as a match.
+  expect(users.length).toBeGreaterThan(5);
+  const held = await Promise.all(['units', 'users', 'reviews'].map((name) => of(name).countDocuments()));
+  expect(held).toEqual([units.length, users.length, reviews.length]);
   const start = Date.now();
 
   // ---- Asking both
@@ -199,7 +205,12 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       .sort((a, b) => b[by] - a[by] || String(a.title ?? a.unitCode).localeCompare(String(b.title ?? b.unitCode)) || Date.parse(a.createdAt) - Date.parse(b.createdAt) || Number(BigInt(`0x${a._id}`) - BigInt(`0x${b._id}`)));
 
   const total = new Map<string, number>();
-  const ask = async (step: Step) => {
+  /** Answers of 200 by both with something in them, by kind */
+  const filled = new Map<string, number>();
+  const hasContent = ({ status, body }: Answer) =>
+    status < 300 && !!body && typeof body === 'object' && (Array.isArray(body) ? body : Object.keys(body)).length > 0;
+  const ask = (step: Step) => askBoth(step).catch((error) => report(step, `failed, ${error}`, null, null));
+  const askBoth = async (step: Step) => {
     total.set(step.kind, (total.get(step.kind) ?? 0) + 1);
     const { method = 'GET', body, as } = step;
     const isAdmin = users.find((user) => Number(user._id) === as)?.admin ?? false;
@@ -211,6 +222,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       headers: { Cookie: mine.join('; '), 'X-CSRF-Token': token },
       body,
     });
+    if (hasContent(port) && hasContent(original)) filled.set(step.kind, (filled.get(step.kind) ?? 0) + 1);
     if (step.save) saved[step.save] = [port.body?._id, original.body?._id];
     if (port.status !== original.status) {
       report(step, `status ${port.status} vs ${original.status}`, port.body, original.body);
@@ -227,189 +239,202 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     compare(step, '', '', port.body, original.body);
   };
 
-  // ---- Questions that change nothing
-  const random = randomFrom(BigInt(process.env.SEED ?? 1));
-  const pick = <T,>(all: T[]) => all[random(all.length)];
-  const scraped: any[] = Object.values(scrape);
-  const offerings = scraped.flatMap((unit) => unit.offerings ?? []);
-  const values = (list: string[]) => [...new Set(list)];
-  const PERIODS = values(offerings.map((it) => it.period));
-  const CAMPUSES = values(offerings.map((it) => it.location));
-  const FACULTIES = values(scraped.map((unit) => unit.school.replace(/^Faculty of /, '')));
-  const SORTS = ['Alphabetic', 'Most Reviews', 'Highest Overall', 'Lowest Overall'];
-  const query = (pairs: [string, string][]) => new URLSearchParams(pairs).toString();
-  const filter = (kind: string, pairs: [string, string][]) =>
-    ask({ kind, path: `/api/v2/units/filter?${query(pairs)}` });
+  /** Errors that the original leaves to nobody, which end its process */
+  const loose: string[] = [];
+  process.on('unhandledRejection', (error) => loose.push(String(error)));
+  let failure: unknown;
+  try {
+    // ---- Questions that change nothing
+    const random = randomFrom(BigInt(process.env.SEED ?? 1));
+    const pick = <T,>(all: T[]) => all[random(all.length)];
+    const scraped: any[] = Object.values(scrape);
+    const offerings = scraped.flatMap((unit) => unit.offerings ?? []);
+    const values = (list: string[]) => [...new Set(list)];
+    const PERIODS = values(offerings.map((it) => it.period));
+    const CAMPUSES = values(offerings.map((it) => it.location));
+    const FACULTIES = values(scraped.map((unit) => unit.school.replace(/^Faculty of /, '')));
+    const SORTS = ['Alphabetic', 'Most Reviews', 'Highest Overall', 'Lowest Overall'];
+    const query = (pairs: [string, string][]) => new URLSearchParams(pairs).toString();
+    const filter = (kind: string, pairs: [string, string][]) =>
+      ask({ kind, path: `/api/v2/units/filter?${query(pairs)}` });
 
-  await ask({ kind: 'all units', path: '/api/v2/units', as: Number(users[0]._id) });
-  await ask({ kind: 'popular units', path: '/api/v2/units/popular', by: 'reviewCount' });
-  await ask({ kind: 'all users', path: '/api/v2/users', as: Number(users[0]._id) });
-  await ask({ kind: 'all reviews', path: '/api/v2/reviews', as: Number(users[0]._id) });
+    await ask({ kind: 'all units', path: '/api/v2/units', as: Number(users[0]._id) });
+    await ask({ kind: 'popular units', path: '/api/v2/units/popular', by: 'reviewCount' });
+    await ask({ kind: 'all users', path: '/api/v2/users', as: Number(users[0]._id) });
+    await ask({ kind: 'all reviews', path: '/api/v2/reviews', as: Number(users[0]._id) });
 
-  for (let i = 0; i < 1500; i++) {
-    const pairs: [string, string][] = [];
-    const add = (name: string, all: string[], most: number) => {
-      const count = random(3) ? 0 : 1 + random(most);
-      for (let k = 0; k < count; k++) pairs.push([name, pick(all)]);
+    for (let i = 0; i < 1500; i++) {
+      const pairs: [string, string][] = [];
+      const add = (name: string, all: string[], most: number) => {
+        const count = random(3) ? 0 : 1 + random(most);
+        for (let k = 0; k < count; k++) pairs.push([name, pick(all)]);
+      };
+      if (random(2)) {
+        const unit = pick(units);
+        const words = unit.name.split(/\s+/);
+        pairs.push(['search', pick([unit.unitCode.slice(0, 3 + random(5)), unit.unitCode.toUpperCase(), pick(words), words.slice(0, 2).join(' '), unit.name])]);
+      }
+      add('faculty', FACULTIES, 3);
+      add('level', ['1', '2', '3', '4', '5', '6', '9'], 3);
+      add('semesters', PERIODS, 4);
+      add('campuses', CAMPUSES, 3);
+      if (random(2)) pairs.push(['sort', pick(SORTS)]);
+      for (const flag of ['showReviewed', 'showUnreviewed', 'hideNoOfferings'])
+        if (!random(4)) pairs.push([flag, pick(['true', 'false'])]);
+      if (random(2)) pairs.push(['limit', String(pick([1, 5, 10, 25, 100]))]);
+      if (!random(3)) pairs.push(['offset', String(pick([0, 1, 10, 30, 1000]))]);
+      await filter('list, as the site asks', pairs);
+    }
+    for (const sort of SORTS) await filter('list, whole', [['sort', sort], ['limit', '10000']]);
+
+    const odd: [string, string][][] = [
+      ...['c++', 'c#', '(', '[a', '.*', '\\', '$', '^a', '  ', ' fit', 'fit ', 'é', 'É', 'ſ', 'K', 'ß', 'SS', '’', '–', '%', '\u00a0', 'İ', 'ı', 'σ', 'ς', '\n', '\0'].map((it): [string, string][] => [['search', it], ['limit', '50']]),
+      [['search', 'fit'], ['search', 'mat']],
+      ...['0', '-1', '1.5', 'x', '', '1e2', ' 5 ', '0x10', 'Infinity', '9007199254740993'].flatMap((it): [string, string][][] => [[['limit', it]], [['offset', it]], [['level', it]]]),
+      [['limit', '5'], ['limit', '6']],
+      [['sort', 'alphabetic']], [['sort', '']], [['sort', 'Alphabetic'], ['sort', 'Most Reviews']], [['sort', 'constructor']],
+      [['faculty', '']], [['faculty', ''], ['faculty', FACULTIES[0]]], [['semesters', '']], [['campuses', ''], ['campuses', 'Clayton']],
+      [['level', ''], ['level', '1']], [['showReviewed', 'true'], ['showUnreviewed', 'true']], [['showReviewed', 'TRUE']],
+      [['showReviewed', 'true'], ['showReviewed', 'true']], [['level[]', '1']], [['search[$ne]', 'a']], [['__proto__', 'a']],
+      PERIODS.map((it): [string, string] => ['semesters', it]),
+      [...PERIODS, ...CAMPUSES].map((it): [string, string] => [PERIODS.includes(it) ? 'semesters' : 'campuses', it]),
+    ];
+    for (const pairs of odd) await filter('list, odd', pairs);
+
+    const codes = units.map((unit) => unit.unitCode);
+    for (let i = random(4); i < codes.length; i += 4) {
+      const code = random(2) ? codes[i] : codes[i].toUpperCase();
+      await ask({ kind: 'one unit', path: `/api/v2/units/${code}` });
+      await ask({ kind: 'required by', path: `/api/v2/units/${code}/required-by` });
+    }
+    const reviewed = units.filter((unit) => unit.reviews.length);
+    for (const { unitCode } of reviewed) {
+      await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=true` });
+      await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=true&populateReviewsAuthor=true` });
+      await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=false` });
+      await ask({ kind: 'reviews of a unit', path: `/api/v2/reviews/${unitCode}` });
+    }
+    for (const n of ['', '?n=5', '?n=50', '?n=500', '?n=0', '?n=-3', '?n=x', '?n=2.9', '?n=', '?n=3&n=4'])
+      await ask({ kind: 'liked reviews', path: `/api/v2/reviews/popular${n}`, by: 'likes' });
+    for (const user of users) {
+      const id = Number(user._id);
+      await ask({ kind: 'reviews of a user', path: `/api/v2/reviews/user/{#${id}}` });
+      await ask({ kind: 'a user', path: `/api/v2/users/${user.username}` });
+      await ask({ kind: 'a user', path: `/api/v2/users/${user.username.toUpperCase()}` });
+      await ask({ kind: 'signed in', path: '/api/v2/users/validate', as: id });
+      await ask({ kind: 'notifications', path: `/api/v2/notifications/user/{#${id}}`, as: id });
+    }
+    const [admin, one, two, three] = users.map((user) => Number(user._id));
+    for (const path of ['/api/v2/units/abc9999', '/api/v2/units/abc9999/required-by', '/api/v2/units/%20', '/api/v2/units/a%2Fb', '/api/v2/reviews/abc9999',
+      '/api/v2/reviews/user/xyz', '/api/v2/users/nobody', '/api/v2/users/validate', '/api/v2/users/me', '/api/v2/users', '/api/v2/units', '/api/v2/reviews',
+      '/api/v2/nothing', '/api/v2/units/a/b/c', '/api/v2/units/', '/api/v2/units/popular/', '/API/V2/UNITS/POPULAR', `/api/v2/notifications/user/{#${one}}`])
+      await ask({ kind: 'refusals', path });
+    await ask({ kind: 'refusals', path: '/api/v2/units', as: one });
+    await ask({ kind: 'refusals', path: '/api/v2/users', as: one });
+    await ask({ kind: 'refusals', path: `/api/v2/notifications/user/{#${two}}`, as: one });
+
+    // ---- Changes, each with what can be seen of it afterwards
+    const quiet = units.filter((unit) => !unit.reviews.length).map((unit) => unit.unitCode);
+    const [codeA, codeB, codeC] = [quiet[10], quiet[2000], reviewed[0].unitCode];
+    const look = async (kind: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 150)); // the original doesn't wait for its notifications
+      for (const code of [codeA, codeB, codeC])
+        await ask({ kind, path: `/api/v2/units/${code}?populateReviews=true&populateReviewsAuthor=true` });
+      await ask({ kind, path: '/api/v2/units/filter?showReviewed=true&sort=Highest+Overall&limit=100' });
+      for (const id of [admin, one, two, three]) {
+        await ask({ kind, path: '/api/v2/users/validate', as: id });
+        await ask({ kind, path: `/api/v2/notifications/user/{#${id}}`, as: id });
+      }
     };
-    if (random(2)) {
-      const unit = pick(units);
-      const words = unit.name.split(/\s+/);
-      pairs.push(['search', pick([unit.unitCode.slice(0, 3 + random(5)), unit.unitCode.toUpperCase(), pick(words), words.slice(0, 2).join(' '), unit.name])]);
+    const REVIEW = {
+      title: 'A title', semester: 'First semester', grade: 'HD', year: 2025, description: 'One\n\n\n\nTwo',
+      overallRating: 4.5, relevancyRating: 5, facultyRating: 0.5, contentRating: 3,
+    };
+    const create = (as: number | undefined, code: string, change: object, save?: string): Promise<void> =>
+      ask({ kind: 'writing a review', method: 'POST', path: `/api/v2/reviews/${code}/create`, as, body: { ...REVIEW, ...change }, save });
+    await create(undefined, codeA, {});
+    await create(one, codeA, {}, 'first');
+    await create(one, codeA, {});
+    await create(two, codeA.toUpperCase(), { overallRating: 1, grade: null }, 'second');
+    await create(three, codeA, { overallRating: 3.5, contentRating: 0 }, 'third');
+    await look('after writing reviews');
+    await create(one, 'abc9999', {});
+    for (const change of [
+      { title: '' }, { title: undefined }, { title: 5 }, { title: null }, { title: ['a'] }, { title: { a: 1 } }, { semester: '' }, { grade: 'X' }, { grade: '' }, { grade: undefined },
+      { year: '2025' }, { year: 'x' }, { year: null }, { year: -5 }, { year: 2025.5 }, { overallRating: 6 }, { overallRating: -1 }, { overallRating: '4' }, { overallRating: null },
+      { overallRating: true }, { overallRating: 3.7 }, { description: '' }, { description: '  ' }, { likes: 99 }, { author: '1' }, { author: 7 }, { author: '' }, { unit: '1' },
+    ]) {
+      await create(two, codeB, change, 'odd');
+      await ask({ kind: 'removing a review', method: 'DELETE', path: '/api/v2/reviews/delete/{odd}', as: two });
     }
-    add('faculty', FACULTIES, 3);
-    add('level', ['1', '2', '3', '4', '5', '6', '9'], 3);
-    add('semesters', PERIODS, 4);
-    add('campuses', CAMPUSES, 3);
-    if (random(2)) pairs.push(['sort', pick(SORTS)]);
-    for (const flag of ['showReviewed', 'showUnreviewed', 'hideNoOfferings'])
-      if (!random(4)) pairs.push([flag, pick(['true', 'false'])]);
-    if (random(2)) pairs.push(['limit', String(pick([1, 5, 10, 25, 100]))]);
-    if (!random(3)) pairs.push(['offset', String(pick([0, 1, 10, 30, 1000]))]);
-    await filter('list, as the site asks', pairs);
-  }
-  for (const sort of SORTS) await filter('list, whole', [['sort', sort], ['limit', '10000']]);
+    const update = (as: number | undefined, id: string, body: unknown) =>
+      ask({ kind: 'changing a review', method: 'PUT', path: `/api/v2/reviews/update/${id}`, as, body });
+    await update(one, '{first}', { title: 'Another', overallRating: 2 });
+    await update(one, '{first}', { description: 'a\n\n\n\n\nb' });
+    await update(two, '{first}', { title: 'Not mine' });
+    await update(admin, '{first}', { grade: null });
+    await update(undefined, '{first}', { title: 'x' });
+    for (const body of [{}, [], { likes: 5 }, { $set: { likes: 5 } }, { overallRating: 9 }, { overallRating: '2.5' }, { title: null }, { title: '' }, { year: null }, { grade: 'Q' }, { description: '' }])
+      await update(one, '{first}', body);
+    await update(one, 'xyz', { title: 'x' });
+    await update(one, `{#${one}}`, { title: 'x' });
+    await look('after changing reviews');
 
-  const odd: [string, string][][] = [
-    ...['c++', 'c#', '(', '[a', '.*', '\\', '$', '^a', '  ', ' fit', 'fit ', 'é', 'É', 'ſ', 'K', 'ß', 'SS', '’', '–', '%', '\u00a0', 'İ', 'ı', 'σ', 'ς', '\n', '\0'].map((it): [string, string][] => [['search', it], ['limit', '50']]),
-    [['search', 'fit'], ['search', 'mat']],
-    ...['0', '-1', '1.5', 'x', '', '1e2', ' 5 ', '0x10', 'Infinity', '9007199254740993'].flatMap((it): [string, string][][] => [[['limit', it]], [['offset', it]], [['level', it]]]),
-    [['limit', '5'], ['limit', '6']],
-    [['sort', 'alphabetic']], [['sort', '']], [['sort', 'Alphabetic'], ['sort', 'Most Reviews']], [['sort', 'constructor']],
-    [['faculty', '']], [['faculty', ''], ['faculty', FACULTIES[0]]], [['semesters', '']], [['campuses', ''], ['campuses', 'Clayton']],
-    [['level', ''], ['level', '1']], [['showReviewed', 'true'], ['showUnreviewed', 'true']], [['showReviewed', 'TRUE']],
-    [['showReviewed', 'true'], ['showReviewed', 'true']], [['level[]', '1']], [['search[$ne]', 'a']], [['__proto__', 'a']],
-    PERIODS.map((it): [string, string] => ['semesters', it]),
-    [...PERIODS, ...CAMPUSES].map((it): [string, string] => [PERIODS.includes(it) ? 'semesters' : 'campuses', it]),
-  ];
-  for (const pairs of odd) await filter('list, odd', pairs);
-
-  const codes = units.map((unit) => unit.unitCode);
-  for (let i = random(4); i < codes.length; i += 4) {
-    const code = random(2) ? codes[i] : codes[i].toUpperCase();
-    await ask({ kind: 'one unit', path: `/api/v2/units/${code}` });
-    await ask({ kind: 'required by', path: `/api/v2/units/${code}/required-by` });
-  }
-  const reviewed = units.filter((unit) => unit.reviews.length);
-  for (const { unitCode } of reviewed) {
-    await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=true` });
-    await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=true&populateReviewsAuthor=true` });
-    await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=false` });
-    await ask({ kind: 'reviews of a unit', path: `/api/v2/reviews/${unitCode}` });
-  }
-  for (const n of ['', '?n=5', '?n=50', '?n=500', '?n=0', '?n=-3', '?n=x', '?n=2.9', '?n=', '?n=3&n=4'])
-    await ask({ kind: 'liked reviews', path: `/api/v2/reviews/popular${n}`, by: 'likes' });
-  for (const user of users) {
-    const id = Number(user._id);
-    await ask({ kind: 'reviews of a user', path: `/api/v2/reviews/user/{#${id}}` });
-    await ask({ kind: 'a user', path: `/api/v2/users/${user.username}` });
-    await ask({ kind: 'a user', path: `/api/v2/users/${user.username.toUpperCase()}` });
-    await ask({ kind: 'signed in', path: '/api/v2/users/validate', as: id });
-    await ask({ kind: 'notifications', path: `/api/v2/notifications/user/{#${id}}`, as: id });
-  }
-  const [admin, one, two, three] = users.map((user) => Number(user._id));
-  for (const path of ['/api/v2/units/abc9999', '/api/v2/units/abc9999/required-by', '/api/v2/units/%20', '/api/v2/units/a%2Fb', '/api/v2/reviews/abc9999',
-    '/api/v2/reviews/user/xyz', '/api/v2/users/nobody', '/api/v2/users/validate', '/api/v2/users/me', '/api/v2/users', '/api/v2/units', '/api/v2/reviews',
-    '/api/v2/nothing', '/api/v2/units/a/b/c', '/api/v2/units/', '/api/v2/units/popular/', '/API/V2/UNITS/POPULAR', `/api/v2/notifications/user/{#${one}}`])
-    await ask({ kind: 'refusals', path });
-  await ask({ kind: 'refusals', path: '/api/v2/units', as: one });
-  await ask({ kind: 'refusals', path: '/api/v2/users', as: one });
-  await ask({ kind: 'refusals', path: `/api/v2/notifications/user/{#${two}}`, as: one });
-
-  // ---- Changes, each with what can be seen of it afterwards
-  const quiet = units.filter((unit) => !unit.reviews.length).map((unit) => unit.unitCode);
-  const [codeA, codeB, codeC] = [quiet[10], quiet[2000], reviewed[0].unitCode];
-  const look = async (kind: string) => {
-    await new Promise((resolve) => setTimeout(resolve, 150)); // the original doesn't wait for its notifications
-    for (const code of [codeA, codeB, codeC])
-      await ask({ kind, path: `/api/v2/units/${code}?populateReviews=true&populateReviewsAuthor=true` });
-    await ask({ kind, path: '/api/v2/units/filter?showReviewed=true&sort=Highest+Overall&limit=100' });
-    for (const id of [admin, one, two, three]) {
-      await ask({ kind, path: '/api/v2/users/validate', as: id });
-      await ask({ kind, path: `/api/v2/notifications/user/{#${id}}`, as: id });
+    const react = (as: number | undefined, id: string, reactionType: unknown) =>
+      ask({ kind: 'reacting', method: 'PATCH', path: `/api/v2/reviews/toggle-reaction/${id}`, as, body: { reactionType } });
+    for (const [as, id, type] of [
+      [two, '{first}', 'like'], [three, '{first}', 'like'], [three, '{first}', 'dislike'], [one, '{first}', 'like'], [one, '{second}', 'dislike'],
+      [one, '{second}', 'like'], [one, '{second}', 'like'], [one, '{third}', 'like'], [two, '{third}', 'like'], [one, `{#${reviewed[0].reviews[0]._id}}`, 'like'],
+    ] as [number, string, string][]) {
+      await react(as, id, type);
+      await look('after a reaction');
     }
-  };
-  const REVIEW = {
-    title: 'A title', semester: 'First semester', grade: 'HD', year: 2025, description: 'One\n\n\n\nTwo',
-    overallRating: 4.5, relevancyRating: 5, facultyRating: 0.5, contentRating: 3,
-  };
-  const create = (as: number | undefined, code: string, change: object, save?: string): Promise<void> =>
-    ask({ kind: 'writing a review', method: 'POST', path: `/api/v2/reviews/${code}/create`, as, body: { ...REVIEW, ...change }, save });
-  await create(undefined, codeA, {});
-  await create(one, codeA, {}, 'first');
-  await create(one, codeA, {});
-  await create(two, codeA.toUpperCase(), { overallRating: 1, grade: null }, 'second');
-  await create(three, codeA, { overallRating: 3.5, contentRating: 0 }, 'third');
-  await look('after writing reviews');
-  await create(one, 'abc9999', {});
-  for (const change of [
-    { title: '' }, { title: undefined }, { title: 5 }, { title: null }, { title: ['a'] }, { title: { a: 1 } }, { semester: '' }, { grade: 'X' }, { grade: '' }, { grade: undefined },
-    { year: '2025' }, { year: 'x' }, { year: null }, { year: -5 }, { year: 2025.5 }, { overallRating: 6 }, { overallRating: -1 }, { overallRating: '4' }, { overallRating: null },
-    { overallRating: true }, { overallRating: 3.7 }, { description: '' }, { description: '  ' }, { likes: 99 }, { author: '1' }, { author: 7 }, { author: '' }, { unit: '1' },
-  ]) {
-    await create(two, codeB, change, 'odd');
-    await ask({ kind: 'removing a review', method: 'DELETE', path: '/api/v2/reviews/delete/{odd}', as: two });
+    for (const type of ['Like', '', null, undefined, ['like'], 1]) await react(one, '{first}', type);
+    await react(undefined, '{first}', 'like');
+    await react(one, 'xyz', 'like');
+    await react(one, `{#${one}}`, 'like');
+
+    const rename = (as: number | undefined, id: number, username: unknown) =>
+      ask({ kind: 'renaming', method: 'PUT', path: `/api/v2/users/update/{#${id}}`, as, body: { username } });
+    for (const name of ['  New Name ', 'ab', 'a'.repeat(21), users[2].username, users[2].username.toUpperCase(), '', '   ', '\u200b\u200b\u200b', '\u00a0abc\ufeff', '😀😀', 'me', 5, null, ['abcd']])
+      await rename(one, one, name);
+    await rename(one, one, 'New Name');
+    await rename(one, two, 'Stolen');
+    await rename(admin, two, 'By admin');
+    await rename(undefined, two, 'x');
+    await ask({ kind: 'a user', path: '/api/v2/users/New%20Name' });
+    await look('after renaming');
+
+    const remove = (as: number | undefined, id: string) =>
+      ask({ kind: 'removing a review', method: 'DELETE', path: `/api/v2/reviews/delete/${id}`, as });
+    await remove(undefined, '{second}');
+    await remove(one, '{second}');
+    await remove(two, '{second}');
+    await remove(two, '{second}');
+    await look('after removing a review');
+    const drop = (as: number | undefined, id: number) =>
+      ask({ kind: 'removing a user', method: 'DELETE', path: `/api/v2/users/delete/{#${id}}`, as });
+    await drop(undefined, three);
+    await drop(one, three);
+    await drop(three, three);
+    await look('after removing a user');
+    await drop(admin, one);
+    await look('after removing a user');
+    await ask({ kind: 'after removing a user', path: `/api/v2/reviews/user/{#${one}}` });
+    await ask({ kind: 'after removing a user', path: '/api/v2/reviews', as: admin });
+
+  } catch (error) {
+    failure = error;
   }
-  const update = (as: number | undefined, id: string, body: unknown) =>
-    ask({ kind: 'changing a review', method: 'PUT', path: `/api/v2/reviews/update/${id}`, as, body });
-  await update(one, '{first}', { title: 'Another', overallRating: 2 });
-  await update(one, '{first}', { description: 'a\n\n\n\n\nb' });
-  await update(two, '{first}', { title: 'Not mine' });
-  await update(admin, '{first}', { grade: null });
-  await update(undefined, '{first}', { title: 'x' });
-  for (const body of [{}, [], { likes: 5 }, { $set: { likes: 5 } }, { overallRating: 9 }, { overallRating: '2.5' }, { title: null }, { title: '' }, { year: null }, { grade: 'Q' }, { description: '' }])
-    await update(one, '{first}', body);
-  await update(one, 'xyz', { title: 'x' });
-  await update(one, `{#${one}}`, { title: 'x' });
-  await look('after changing reviews');
-
-  const react = (as: number | undefined, id: string, reactionType: unknown) =>
-    ask({ kind: 'reacting', method: 'PATCH', path: `/api/v2/reviews/toggle-reaction/${id}`, as, body: { reactionType } });
-  for (const [as, id, type] of [
-    [two, '{first}', 'like'], [three, '{first}', 'like'], [three, '{first}', 'dislike'], [one, '{first}', 'like'], [one, '{second}', 'dislike'],
-    [one, '{second}', 'like'], [one, '{second}', 'like'], [one, '{third}', 'like'], [two, '{third}', 'like'], [one, `{#${reviewed[0].reviews[0]._id}}`, 'like'],
-  ] as [number, string, string][]) {
-    await react(as, id, type);
-    await look('after a reaction');
-  }
-  for (const type of ['Like', '', null, undefined, ['like'], 1]) await react(one, '{first}', type);
-  await react(undefined, '{first}', 'like');
-  await react(one, 'xyz', 'like');
-  await react(one, `{#${one}}`, 'like');
-
-  const rename = (as: number | undefined, id: number, username: unknown) =>
-    ask({ kind: 'renaming', method: 'PUT', path: `/api/v2/users/update/{#${id}}`, as, body: { username } });
-  for (const name of ['  New Name ', 'ab', 'a'.repeat(21), users[2].username, users[2].username.toUpperCase(), '', '   ', '\u200b\u200b\u200b', '\u00a0abc\ufeff', '😀😀', 'me', 5, null, ['abcd']])
-    await rename(one, one, name);
-  await rename(one, one, 'New Name');
-  await rename(one, two, 'Stolen');
-  await rename(admin, two, 'By admin');
-  await rename(undefined, two, 'x');
-  await ask({ kind: 'a user', path: '/api/v2/users/New%20Name' });
-  await look('after renaming');
-
-  const remove = (as: number | undefined, id: string) =>
-    ask({ kind: 'removing a review', method: 'DELETE', path: `/api/v2/reviews/delete/${id}`, as });
-  await remove(undefined, '{second}');
-  await remove(one, '{second}');
-  await remove(two, '{second}');
-  await remove(two, '{second}');
-  await look('after removing a review');
-  const drop = (as: number | undefined, id: number) =>
-    ask({ kind: 'removing a user', method: 'DELETE', path: `/api/v2/users/delete/{#${id}}`, as });
-  await drop(undefined, three);
-  await drop(one, three);
-  await drop(three, three);
-  await look('after removing a user');
-  await drop(admin, one);
-  await look('after removing a user');
-  await ask({ kind: 'after removing a user', path: `/api/v2/reviews/user/{#${one}}` });
-  await ask({ kind: 'after removing a user', path: '/api/v2/reviews', as: admin });
 
   // ---- The report
   app.close();
   const lines: string[] = [];
-  for (const [kind, count] of total) lines.push(`${count} questions, ${kind}`);
+  lines.push(`Both sides hold ${held[0]} units, ${held[1]} users and ${held[2]} reviews.`);
+  for (const [kind, count] of total)
+    lines.push(`${count} questions, ${filled.get(kind) ?? 0} answered by both with something in it: ${kind}`);
+  if (failure) lines.push(`\nSTOPPED HALFWAY: ${failure}`);
+  lines.push(...new Set(loose.map((it) => `\nThe original left a rejection unhandled: ${it}`)));
   let unexpected = 0;
   for (const [key, { count, examples }] of differences) {
     const known = EXPECTED.find(([pattern]) => pattern.test(key));
@@ -418,5 +443,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
   }
   lines.push(`\n${unexpected} kinds of unexpected differences`);
   writeFileSync(process.env.COMPARE_OUT!, `${lines.join('\n')}\n`);
-  expect(total.size).toBeGreaterThan(20);
+  expect(failure).toBeUndefined();
+  // Nobody has a notification before the first reaction.
+  for (const kind of total.keys()) if (!['refusals', 'notifications'].includes(kind)) expect(filled.get(kind) ?? 0, kind).toBeGreaterThan(0);
 });
