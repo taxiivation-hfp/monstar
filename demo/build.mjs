@@ -192,6 +192,35 @@ for (const file of fs.readdirSync(dist).filter((f) => /\.(js|html)$/.test(f)))
   )
     fail(`${file} still has Google sign-in in it`);
 
+// The demo makes up its own people and reviews. Nothing comes from the backend's
+// test fixtures
+const fixtures = path.join(root, 'backend/src/shared/testing/fixtures');
+const values = new Set();
+const collect = (value, counts) => {
+  if (typeof value === 'string') {
+    if (counts(value)) values.add(value);
+  } else if (value && typeof value === 'object')
+    for (const item of Object.values(value)) collect(item, counts);
+};
+for (const [file, counts] of [
+  ['users.json', (text) => text.length >= 6],
+  // Shorter ones are titles, semesters and other everyday words
+  ['reviews.json', (text) => text.length >= 24],
+])
+  if (fs.existsSync(path.join(fixtures, file)))
+    collect(readJson(path.join(fixtures, file)), counts);
+let scanned = 0;
+for (const file of fs.readdirSync(dist, { recursive: true })) {
+  if (!fs.statSync(path.join(dist, file)).isFile()) continue;
+  scanned++;
+  const text = read(path.join(dist, file));
+  const found = [...values].filter((value) => text.includes(value)).length;
+  if (found) fail(`${file} holds ${found} values of the backend's fixtures`);
+}
+console.log(
+  `demo build: ${scanned} files, none of the ${values.size} fixture values`
+);
+
 console.log(
   `demo build: ${dist}, ${catalogue.length} units, served at ${base}`
 );
