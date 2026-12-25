@@ -85,7 +85,7 @@ priv fn unit_ld(u: monstar.units.Unit, rows: Vec<monstar.reviews.ReviewRow>) -> 
     let code = std.text.upper(u.unit_code)
     let review: Vec<LdReview> = []
     for r in rows {
-        let author = if r.username is .Some(n) { n.clone() } else { "Anonymous".to_owned() }
+        let author = if r.username is .Some(n) { n.clone() } else { "Anonymous" }
         review.push(LdReview {
             kind: "Review",
             name: r.title.clone(),
