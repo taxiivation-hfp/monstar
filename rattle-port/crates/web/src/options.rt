@@ -1,0 +1,74 @@
+// Not checked by any tool yet.
+//! Fixed lists and addresses, from `enums.ts`, `sort-options.ts` and `shared/constants.ts`.
+
+pub const BASE_URL: &str = "https://monstar.wired.org.au";
+pub const DEFAULT_PROFILE_IMG: &str =
+    "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSWwfGUCDwrZZK12xVpCOqngxSpn0BDpq6ewQ&s";
+pub const META_BASIC_TWITTER_TITLE: &str = "Browse Monash Unit Reviews | MonSTAR";
+pub const META_SITENAME: &str = "MonSTAR";
+pub const META_AUTHOR: &str = "WIRED Monash";
+
+pub const SEMESTERS: [&str; 20] = [
+    "First semester",
+    "Second semester",
+    "Summer semester A",
+    "Summer semester B",
+    "Research quarter 1",
+    "Research quarter 2",
+    "Research quarter 3",
+    "Research quarter 4",
+    "Winter semester",
+    "Full year",
+    "First semester (Northern)",
+    "Trimester 2",
+    "Second semester to First semester",
+    "Term 1",
+    "Term 2",
+    "Term 3",
+    "Trimester 3",
+    "Teaching period 3",
+    "Teaching period 4",
+    "Teaching period 5",
+];
+
+pub const CAMPUSES: [&str; 21] = [
+    "Clayton",
+    "Caulfield",
+    "Malaysia",
+    "Overseas",
+    "Peninsula",
+    "City (Melbourne)",
+    "Alfred Hospital",
+    "Monash Online",
+    "Monash Medical Centre",
+    "Monash Law Chambers",
+    "Notting Hill",
+    "Parkville",
+    "Hudson Institute of Medical Research",
+    "Gippsland",
+    "Indonesia",
+    "Box Hill",
+    "Warragul",
+    "Prato",
+    "Suzhou (SEU)",
+    "Southbank",
+    "Moe",
+];
+
+/// Each faculty and the shorter name on its tile.
+pub const FACULTIES: [(&str, &str); 10] = [
+    ("Art, Design and Architecture", "Art, Design & Architecture"),
+    ("Arts", "Arts"),
+    ("Business and Economics", "Business & Economics"),
+    ("Education", "Education"),
+    ("Engineering", "Engineering"),
+    ("Information Technology", "Information Technology"),
+    ("Law", "Law"),
+    ("Medicine, Nursing and Health Sciences", "Medicine, Nursing & Health"),
+    ("Pharmacy and Pharmaceutical Sciences", "Pharmacy"),
+    ("Science", "Science"),
+];
+
+pub const LEVELS: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
+
+pub const SORTS: [&str; 4] = ["Alphabetic", "Most Reviews", "Highest Overall", "Lowest Overall"];

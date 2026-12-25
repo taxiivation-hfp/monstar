@@ -1,0 +1,92 @@
+// Not checked by any tool yet.
+//! Contributions, from `about.component.html` and `github.service.ts`.
+
+use crate::context::Context;
+use crate::html::{escape, image, outside_link};
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+use crate::text::one_decimal;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contributor {
+    pub username: String,
+    pub name: String,
+    pub avatar_url: String,
+    pub contributions: u32,
+    pub html_url: String,
+    /// GitHub's `type`, which is `User` for a person.
+    pub kind: String,
+}
+
+/// What the original shows when GitHub doesn't answer.
+pub fn fallback_contributors() -> Vec<Contributor> {
+    let mut all = Vec::new();
+    for (username, name, contributions) in [
+        ("jenul-ferdinand", "Jenul Ferdinand", 150),
+        ("Rikidink", "Ricky Zhang", 45),
+        ("dlnphng", "Phuong Do", 32),
+        ("neviskawatra", "Nevis Kawatra", 28),
+    ] {
+        all.push(Contributor {
+            username: username.to_string(),
+            name: name.to_string(),
+            avatar_url: format!("https://avatars.githubusercontent.com/u/{}", username),
+            contributions,
+            html_url: format!("https://github.com/{}", username),
+            kind: "User".to_string(),
+        });
+    }
+    all
+}
+
+/// The first ten people, most contributions first.
+pub fn top_contributors(all: &[Contributor]) -> Vec<Contributor> {
+    let mut people = Vec::new();
+    for contributor in all {
+        if contributor.kind.as_str() == "User" && people.len() < 10 {
+            people.push(contributor.clone());
+        }
+    }
+    people.sort_by(|a, b| b.contributions.cmp(&a.contributions));
+    people
+}
+
+// TODO: GitHub needs HTTPS, so the server can only pass `fallback_contributors()`.
+
+/// `contributors` is GitHub's list. An empty one shows the fallback.
+pub fn page(context: &Context, contributors: &[Contributor]) -> String {
+    let people = if contributors.is_empty() { fallback_contributors() } else { top_contributors(contributors) };
+    let mut total = 0u64;
+    for person in &people {
+        total += person.contributions as u64;
+    }
+    let mut body = format!(
+        "<h1>MonSTAR Project Contributions</h1><dl><dt>Total Contributors</dt><dd>{}</dd><dt>Total Contributions</dt><dd>{}</dd></dl><div class=\"contributors-grid\">",
+        people.len(),
+        total
+    );
+    for person in &people {
+        let share = if total == 0 { 0.0 } else { person.contributions as f64 / total as f64 * 100.0 };
+        let share = one_decimal(share);
+        body.push_str(&format!(
+            "<div class=\"contributor-card\">{}<h3>{}</h3><p>@{}</p><p>Contributions {}</p><p>Contribution Share {}% <progress max=\"100\" value=\"{}\"></progress></p>{}</div>",
+            image(&person.avatar_url, &person.name, "contributor-avatar"),
+            escape(&person.name),
+            escape(&person.username),
+            person.contributions,
+            share,
+            share,
+            outside_link(&person.html_url, "View Profile")
+        ));
+    }
+    body.push_str(&format!(
+        "</div><h3>MonSTAR Repository</h3><p>These are the contributions made to the MonSTAR project on GitHub. The contribution data shown represents the team&#39;s collaborative work on this open-source platform.</p>{}",
+        outside_link("https://github.com/wiredmonash/monstar", "View Repository")
+    ));
+    body.push_str(&format!(
+        "<h1>Honourable Mentions</h1><h2>Sai Kumar Murali Krishnan</h2><p>Contributed the {}, a vital tool for gathering information about all Monash University units for our database.</p><h2>Muskan Verma</h2><p>Initial project contributor who designed our initial draft UI/UX.</p>",
+        outside_link("https://github.com/saikumarmk/monash-handbook-scraper", "monash-handbook-scraper")
+    ));
+    document(context, &Route::About, &Seo::plain(), &body)
+}

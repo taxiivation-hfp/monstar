@@ -1,0 +1,265 @@
+// Not checked by any tool yet.
+//! The unit list's search, filters, sort and page, from `unit-discovery.service.ts`. The URL holds all of them.
+//! The original also saves some on the device (`localStorage`), so a link without filters may open with some.
+
+use crate::query::Query;
+use crate::route::Route;
+
+pub const DEFAULT_ROWS: usize = 24;
+pub const ROWS: [usize; 3] = [24, 48, 72];
+pub const DEFAULT_SORT: &str = "Most Reviews";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reviewed {
+    Any,
+    Yes,
+    No,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pick {
+    Faculty,
+    Semester,
+    Campus,
+    Level,
+}
+
+/// `FilterData`
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnitQuery {
+    pub search: String,
+    pub faculties: Vec<String>,
+    pub semesters: Vec<String>,
+    pub campuses: Vec<String>,
+    pub levels: Vec<String>,
+    pub reviewed: Reviewed,
+    pub has_offerings: bool,
+    pub sort: String,
+    pub offset: usize,
+    pub limit: usize,
+}
+
+impl UnitQuery {
+    pub fn new() -> UnitQuery {
+        UnitQuery {
+            search: String::new(),
+            faculties: Vec::new(),
+            semesters: Vec::new(),
+            campuses: Vec::new(),
+            levels: Vec::new(),
+            reviewed: Reviewed::Any,
+            has_offerings: false,
+            sort: DEFAULT_SORT.to_string(),
+            offset: 0,
+            limit: DEFAULT_ROWS,
+        }
+    }
+
+    /// `fetchFromUrl`, and the page size, which is `rows` here.
+    pub fn from_query(url: &Query) -> UnitQuery {
+        let mut limit = DEFAULT_ROWS;
+        let asked = leading_number(url.get("rows").unwrap_or(""));
+        if ROWS.contains(&asked) {
+            limit = asked;
+        }
+        let page = leading_number(url.get("page").unwrap_or("")).max(1);
+        UnitQuery {
+            search: url.get("search").unwrap_or("").to_string(),
+            faculties: url.get_all("faculty"),
+            semesters: url.get_all("semester"),
+            campuses: url.get_all("campus"),
+            levels: url.get_all("level"),
+            reviewed: match url.get("reviews") {
+                Some("yes") => Reviewed::Yes,
+                Some("no") => Reviewed::No,
+                _ => Reviewed::Any,
+            },
+            has_offerings: url.has("offered"),
+            sort: url.get("sort").unwrap_or(DEFAULT_SORT).to_string(),
+            offset: (page - 1).saturating_mul(limit),
+            limit,
+        }
+    }
+
+    /// `syncUrl`
+    pub fn to_query(&self) -> Query {
+        let mut url = Query::default();
+        if !self.search.is_empty() {
+            url.push("search", &self.search);
+        }
+        for (key, values) in [
+            ("faculty", &self.faculties),
+            ("semester", &self.semesters),
+            ("campus", &self.campuses),
+            ("level", &self.levels),
+        ] {
+            for value in values {
+                url.push(key, value);
+            }
+        }
+        match self.reviewed {
+            Reviewed::Yes => url.push("reviews", "yes"),
+            Reviewed::No => url.push("reviews", "no"),
+            Reviewed::Any => {}
+        }
+        if self.has_offerings {
+            url.push("offered", "yes");
+        }
+        url.push("sort", &self.sort);
+        if self.offset > 0 {
+            url.push("page", &(self.page() + 1).to_string());
+        }
+        if self.limit != DEFAULT_ROWS {
+            url.push("rows", &self.limit.to_string());
+        }
+        url
+    }
+
+    pub fn href(&self) -> String {
+        self.to_query().href(&Route::List.path())
+    }
+
+    /// The page's number, from 0.
+    pub fn page(&self) -> usize {
+        self.offset / self.limit.max(1)
+    }
+
+    pub fn picked(&self, pick: Pick) -> &[String] {
+        match pick {
+            Pick::Faculty => self.faculties.as_slice(),
+            Pick::Semester => self.semesters.as_slice(),
+            Pick::Campus => self.campuses.as_slice(),
+            Pick::Level => self.levels.as_slice(),
+        }
+    }
+
+    pub fn is_picked(&self, pick: Pick, value: &str) -> bool {
+        self.picked(pick).iter().any(|it| it.as_str() == value)
+    }
+
+    /// `togglePick`. Like any change of a filter, it goes back to the first page.
+    pub fn toggled(&self, pick: Pick, value: &str) -> UnitQuery {
+        let mut values = Vec::new();
+        for it in self.picked(pick) {
+            if it.as_str() != value {
+                values.push(it.clone());
+            }
+        }
+        if !self.is_picked(pick, value) {
+            values.push(value.to_string());
+        }
+        self.with_picks(pick, values)
+    }
+
+    pub fn with_picks(&self, pick: Pick, values: Vec<String>) -> UnitQuery {
+        let mut next = self.first_page();
+        match pick {
+            Pick::Faculty => next.faculties = values,
+            Pick::Semester => next.semesters = values,
+            Pick::Campus => next.campuses = values,
+            Pick::Level => next.levels = values,
+        }
+        next
+    }
+
+    /// Turns `reviewed` on, or off if it was on. The two switches exclude each other.
+    pub fn with_reviewed(&self, reviewed: Reviewed) -> UnitQuery {
+        let mut next = self.first_page();
+        next.reviewed = if self.reviewed == reviewed { Reviewed::Any } else { reviewed };
+        next
+    }
+
+    pub fn with_offerings(&self, on: bool) -> UnitQuery {
+        let mut next = self.first_page();
+        next.has_offerings = on;
+        next
+    }
+
+    /// `onSortByChange`, which keeps the page.
+    pub fn with_sort(&self, sort: &str) -> UnitQuery {
+        let mut next = self.clone();
+        next.sort = sort.to_string();
+        next
+    }
+
+    pub fn at_page(&self, page: usize) -> UnitQuery {
+        let mut next = self.clone();
+        next.offset = page.saturating_mul(self.limit);
+        next
+    }
+
+    /// Another page size, on the page that holds the first unit shown now.
+    pub fn with_rows(&self, rows: usize) -> UnitQuery {
+        let mut next = self.clone();
+        next.limit = rows;
+        next.offset = self.offset / rows.max(1) * rows;
+        next
+    }
+
+    pub fn first_page(&self) -> UnitQuery {
+        self.at_page(0)
+    }
+
+    pub fn has_filters(&self) -> bool {
+        !self.faculties.is_empty()
+            || !self.semesters.is_empty()
+            || !self.campuses.is_empty()
+            || !self.levels.is_empty()
+            || self.reviewed != Reviewed::Any
+            || self.has_offerings
+    }
+
+    /// `clearFilters` keeps the search, the sort and the page size.
+    pub fn cleared(&self) -> UnitQuery {
+        let mut next = UnitQuery::new();
+        next.search = self.search.clone();
+        next.sort = self.sort.clone();
+        next.limit = self.limit;
+        next
+    }
+
+    /// The same filter for `catalogue::select`.
+    pub fn filter(&self) -> catalogue::Filter {
+        let mut levels = Vec::new();
+        for level in &self.levels {
+            if let Ok(level) = level.parse::<u64>() {
+                levels.push(level);
+            }
+        }
+        catalogue::Filter {
+            search: self.search.as_bytes().to_vec(),
+            faculties: all_bytes(&self.faculties),
+            levels,
+            semesters: all_bytes(&self.semesters),
+            campuses: all_bytes(&self.campuses),
+            show_reviewed: self.reviewed == Reviewed::Yes,
+            show_unreviewed: self.reviewed == Reviewed::No,
+            hide_no_offerings: self.has_offerings,
+        }
+    }
+
+    /// The sort for `catalogue::arrange`. `None` is a sort that the API refuses with 400.
+    pub fn catalogue_sort(&self) -> Option<catalogue::Sort> {
+        catalogue::parse_sort(self.sort.as_bytes())
+    }
+}
+
+fn all_bytes(texts: &[String]) -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    for text in texts {
+        all.push(text.as_bytes().to_vec());
+    }
+    all
+}
+
+/// `parseInt`, with 0 for what isn't a number or is below 0.
+fn leading_number(text: &str) -> usize {
+    let mut number = 0usize;
+    for byte in text.trim().bytes() {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        number = number.saturating_mul(10).saturating_add((byte - b'0') as usize);
+    }
+    number
+}

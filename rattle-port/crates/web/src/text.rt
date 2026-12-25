@@ -1,0 +1,176 @@
+// Not checked by any tool yet.
+//! Numbers, stars and dates as the pages show them. Angular's pipes and `Intl` do this in the original.
+//! Dates are in UTC, where the original uses the browser's time zone.
+
+use store::model::Millis;
+
+const MONTHS: [&str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+    "December",
+];
+/// The short names that `en-AU` uses.
+const SHORT_MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mar", "Apr", "May", "June", "July", "Aug", "Sept", "Oct", "Nov", "Dec"];
+
+const DAY: i64 = 86_400_000;
+
+pub struct Date {
+    pub year: i64,
+    pub month: i64,
+    pub day: i64,
+}
+
+/// `truncate.pipe.ts`. It counts characters, where the original counts UTF-16 units.
+pub fn truncate(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut kept: String = text.chars().take(limit).collect();
+    kept.push_str("...");
+    kept
+}
+
+/// Tenths, rounded half up.
+pub fn tenths(value: f64) -> u64 {
+    (value * 10.0 + 0.5).floor() as u64
+}
+
+/// `4.0`, as `number: '1.1-1'` gives it.
+pub fn one_decimal(value: f64) -> String {
+    let all = tenths(value);
+    format!("{}.{}", all / 10, all % 10)
+}
+
+/// `4` or `4.5`, as `+value.toFixed(1)` prints it.
+pub fn short_decimal(value: f64) -> String {
+    let all = tenths(value);
+    if all % 10 == 0 { format!("{}", all / 10) } else { format!("{}.{}", all / 10, all % 10) }
+}
+
+/// `1,234`
+pub fn thousands(number: usize) -> String {
+    let digits = number.to_string();
+    let mut shown = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at) % 3 == 0 {
+            shown.push(',');
+        }
+        shown.push(digit);
+    }
+    shown
+}
+
+/// `3 reviews`, `1 review` or `No reviews`
+pub fn review_count(count: usize) -> String {
+    match count {
+        0 => "No reviews".to_string(),
+        1 => "1 review".to_string(),
+        _ => format!("{} reviews", count),
+    }
+}
+
+/// Five stars for an average. Any fraction shows a half star, as in the original.
+pub fn stars(rating: f64) -> String {
+    let mut shown = String::new();
+    for star in 1..=5 {
+        let star = star as f64;
+        shown.push(if rating.floor() >= star {
+            '\u{2605}'
+        } else if rating.ceil() >= star {
+            '\u{bd}'
+        } else {
+            '\u{2606}'
+        });
+    }
+    format!("<span class=\"stars\" role=\"img\" aria-label=\"{} out of 5\">{}</span>", short_decimal(rating), shown)
+}
+
+/// Five circles for a rating in half stars (`rating-circles.component.html`).
+pub fn circles(half_stars: u8) -> String {
+    let mut shown = String::new();
+    for circle in 1..=5u8 {
+        shown.push(if half_stars >= circle * 2 {
+            '\u{25cf}'
+        } else if half_stars + 1 == circle * 2 {
+            '\u{25d0}'
+        } else {
+            '\u{25cb}'
+        });
+    }
+    let value = short_decimal(half_stars as f64 / 2.0);
+    format!("<span class=\"circles\" role=\"img\" aria-label=\"{} out of 5\">{}</span>", value, shown)
+}
+
+/// The day of a time, by Howard Hinnant's `civil_from_days`.
+pub fn date(time: Millis) -> Date {
+    let shifted = time.div_euclid(DAY) + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let of_era = shifted.rem_euclid(146_097);
+    let years = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * years + years / 4 - years / 100);
+    let shifted_month = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
+    let year = years + era * 400 + if month <= 2 { 1 } else { 0 };
+    Date { year, month, day }
+}
+
+pub fn month_name(month: u32) -> &'static str {
+    if 1 <= month && month <= 12 { MONTHS[(month - 1) as usize] } else { "" }
+}
+
+/// `5 March 2026`
+pub fn long_date(time: Millis) -> String {
+    let date = date(time);
+    format!("{} {} {}", date.day, month_name(date.month as u32), date.year)
+}
+
+/// `2026-03-05`
+pub fn iso_date(time: Millis) -> String {
+    let date = date(time);
+    format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
+}
+
+/// `5 Mar 2026` from `2026-03-05`. Other text comes back as it is.
+pub fn short_date(iso: &str) -> String {
+    let parts: Vec<&str> = iso.split('-').collect();
+    if parts.len() == 3 {
+        if let (Ok(month), Ok(day)) = (parts[1].parse::<usize>(), parts[2].parse::<u32>()) {
+            if 1 <= month && month <= 12 {
+                return format!("{} {} {}", day, SHORT_MONTHS[month - 1], parts[0]);
+            }
+        }
+    }
+    iso.to_string()
+}
+
+/// `timeAgo` in `notification-card.component.ts`
+pub fn time_ago(then: Millis, now: Millis) -> String {
+    let seconds = (now - then) / 1000;
+    for (size, unit, one) in [
+        (604_800, "weeks", "last week"),
+        (86_400, "days", "yesterday"),
+        (3_600, "hours", "1 hour ago"),
+        (60, "minutes", "1 minute ago"),
+    ] {
+        if seconds >= size {
+            let count = seconds / size;
+            return if count == 1 { one.to_string() } else { format!("{} {} ago", count, unit) };
+        }
+    }
+    "just now".to_string()
+}
+
+/// Three letters and four digits
+pub fn is_unit_code(bytes: &[u8]) -> bool {
+    if bytes.len() != 7 {
+        return false;
+    }
+    for (at, byte) in bytes.iter().enumerate() {
+        let fits = if at < 3 { byte.is_ascii_alphabetic() } else { byte.is_ascii_digit() };
+        if !fits {
+            return false;
+        }
+    }
+    true
+}

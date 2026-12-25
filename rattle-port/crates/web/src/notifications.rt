@@ -1,0 +1,94 @@
+// Not checked by any tool yet.
+//! The bell and its list, from `notifications-popup.component.html` and `notification-card.component.ts`.
+//! A `<details>` opens and closes it without a script.
+
+use crate::context::{Context, NotificationView};
+use crate::forms::{form, Action};
+use crate::html::{avatar, button, escape, link_around};
+use crate::route::Route;
+use crate::text::{is_unit_code, time_ago};
+
+/// A message split into the name to bold, the words between, and the unit code.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Parts {
+    pub name: String,
+    pub text: String,
+    pub code: String,
+}
+
+/// Splits "anika liked your review on FIT2004". A message of another shape comes back whole as text.
+pub fn split_message(message: &str, liker: &str) -> Parts {
+    let mut text = message;
+    let mut name = "";
+    let mut code = "";
+    if let Some((before, last)) = message.rsplit_once(' ') {
+        if is_unit_code(last.as_bytes()) && last.to_ascii_uppercase().as_str() == last {
+            code = last;
+            text = before;
+        }
+    }
+    if !liker.is_empty() {
+        if let Some(rest) = text.strip_prefix(liker) {
+            if let Some(rest) = rest.strip_prefix(' ') {
+                name = liker;
+                text = rest;
+            }
+        }
+    }
+    Parts { name: name.to_string(), text: text.to_string(), code: code.to_string() }
+}
+
+/// Nothing for a guest.
+pub fn popup(context: &Context) -> String {
+    if context.viewer.is_none() {
+        return String::new();
+    }
+    let count = context.notifications.len();
+    let label = if count > 0 { format!("Notifications, {} new", count) } else { "Notifications".to_string() };
+    let badge = if count > 0 { format!("<span class=\"count\">{}</span>", count) } else { String::new() };
+    format!(
+        "<details class=\"notifications\"><summary aria-label=\"{}\">&#128276;{}</summary>{}</details>",
+        label,
+        badge,
+        list(context)
+    )
+}
+
+pub fn list(context: &Context) -> String {
+    let count = context.notifications.len();
+    let mut all = String::from("<div class=\"panel\"><h2>Notifications</h2>");
+    if count == 0 {
+        all.push_str("<p class=\"empty\">Nothing new. Likes on your reviews show up here.</p></div>");
+        return all;
+    }
+    all.push_str(&format!("<span class=\"total\">{} new</span>", count));
+    all.push_str(&form(context, &Action::ClearNotifications, context.here, &button("Clear all", "", true)));
+    all.push_str("<ul>");
+    for view in context.notifications {
+        all.push_str(&card(context, view));
+    }
+    all.push_str("</ul></div>");
+    all
+}
+
+fn card(context: &Context, view: &NotificationView) -> String {
+    let notification = view.notification;
+    let parts = split_message(&notification.message, &notification.liker_name);
+    let mut inner = avatar(view.profile_img, "");
+    if !parts.name.is_empty() {
+        inner.push_str(&format!("<b>{}</b> ", escape(&parts.name)));
+    }
+    inner.push_str(&escape(&parts.text));
+    if !parts.code.is_empty() {
+        inner.push_str(&format!(" <span class=\"code\">{}</span>", escape(&parts.code)));
+    }
+    inner.push_str(&format!(" <span class=\"time\">{}</span>", time_ago(notification.timestamp, context.now)));
+    // Through the router, as in the original, so that a stored URL can't lead off the site.
+    let target = Route::parse(&notification.navigate_to).path();
+    let dismiss = "<button type=\"submit\" aria-label=\"Dismiss notification\">\u{d7}</button>";
+    format!(
+        "<li>{}{}</li>",
+        link_around(&target, &inner),
+        form(context, &Action::DismissNotification(notification.id), context.here, dismiss)
+    )
+}

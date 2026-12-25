@@ -1,0 +1,162 @@
+// Not checked by any tool yet.
+//! One review, from `review-card.component.html` and `highlight-unit.pipe.ts`.
+
+use crate::context::Context;
+use crate::forms::{form, Action};
+use crate::html::{avatar, button, chip, escape, link, link_around};
+use crate::query::Query;
+use crate::route::Route;
+use crate::text::{circles, is_unit_code, stars, truncate};
+use store::model::{Id, Review, Unit, User};
+
+const LONG: usize = 350;
+
+/// A review with its author and unit looked up (`IReviewFullyPopulated`).
+#[derive(Clone, Copy)]
+pub struct ReviewView<'a> {
+    pub review: &'a Review,
+    pub author: Option<&'a User>,
+    pub unit: Option<&'a Unit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Variant {
+    Default,
+    /// No likes, on the sign-in page.
+    Compact,
+    Profile,
+}
+
+pub fn is_author(viewer: Option<&User>, review: &Review) -> bool {
+    match viewer {
+        Some(user) => user.id == review.author,
+        None => false,
+    }
+}
+
+/// `page` is the path of the page that shows the card. A review whose author is gone shows nothing.
+pub fn card(context: &Context, view: &ReviewView, variant: Variant, page: &str) -> String {
+    let Some(author) = view.author else {
+        return String::new();
+    };
+    let review = view.review;
+    let class = match variant {
+        Variant::Default => "review-card",
+        Variant::Compact => "review-card compact",
+        Variant::Profile => "review-card profile",
+    };
+    let title = if review.title.is_empty() { "No Title" } else { review.title.as_str() };
+    let mut all = format!("<article class=\"{}\" id=\"review-{}\"><h5>{}</h5>", class, review.id, escape(title));
+
+    let name = if author.username.is_empty() { "Anonymous" } else { author.username.as_str() };
+    let user = format!("{} <span>{}</span>", avatar(author.profile_img.as_deref(), "Profile Picture"), escape(name));
+    all.push_str(&format!(
+        "<p class=\"user-section\">{} {}</p>",
+        link_around(&Route::User(author.username.clone()).path(), &user),
+        chip(&review.year.to_string(), "")
+    ));
+
+    // The card's menu also shows on the compact cards.
+    if is_author(context.viewer, review) {
+        all.push_str(&own_menu(context, review.id, page));
+    }
+
+    all.push_str(&format!("<h5>Overall Rating</h5>{}", stars(review.ratings.overall as f64 / 2.0)));
+    all.push_str(&description(&review.description));
+    for (label, rating) in [
+        ("Enjoyment", review.ratings.content),
+        ("Simplicity", review.ratings.faculty),
+        ("Usefulness", review.ratings.relevancy),
+    ] {
+        all.push_str(&format!("<div class=\"category\"><h6>{}</h6>{}</div>", label, circles(rating)));
+    }
+    if variant != Variant::Compact {
+        all.push_str(&reactions(context, review));
+    }
+    all.push_str("</article>");
+    all
+}
+
+fn own_menu(context: &Context, id: Id, page: &str) -> String {
+    let mut query = Query::default();
+    query.push("edit", &id.to_string());
+    format!(
+        "<div class=\"menu\">{}{}</div>",
+        link(&query.href(page), "Edit"),
+        form(context, &Action::DeleteReview(id), page, &button("Delete", "", true))
+    )
+}
+
+/// A long text opens from its first 350 characters, by `<details>`. The start then stays above the whole text.
+fn description(text: &str) -> String {
+    if text.chars().count() <= LONG {
+        return format!("<p class=\"review\">{}</p>", highlight_units(text));
+    }
+    format!(
+        "<details class=\"review\"><summary>{} <b>Show More</b></summary><p>{}</p></details>",
+        highlight_units(&truncate(text, LONG)),
+        highlight_units(text)
+    )
+}
+
+fn reactions(context: &Context, review: &Review) -> String {
+    let own = is_author(context.viewer, review);
+    let (liked, disliked) = match context.viewer {
+        Some(user) => (user.liked_reviews.contains(&review.id), user.disliked_reviews.contains(&review.id)),
+        None => (false, false),
+    };
+    let enabled = context.viewer.is_some() && !own;
+    let mut all = String::from("<div class=\"thumb-buttons\">");
+    for (action, name, icon, count, pressed) in [
+        (Action::Like(review.id), "like", "&#128077;", review.likes, liked),
+        (Action::Dislike(review.id), "dislike", "&#128078;", review.dislikes, disliked),
+    ] {
+        let tip = if own {
+            format!("Cant {} yours :(", name)
+        } else if context.viewer.is_none() {
+            format!("Login to {}", name)
+        } else {
+            String::new()
+        };
+        let disabled = if enabled { "" } else { " disabled" };
+        let inner = format!(
+            "<button type=\"submit\" aria-label=\"{}\" aria-pressed=\"{}\" title=\"{}\"{}>{} {}</button>",
+            name, pressed, tip, disabled, icon, count
+        );
+        all.push_str(&form(context, &action, context.here, &inner));
+    }
+    all.push_str("</div>");
+    all
+}
+
+fn is_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Escapes a text and links each unit code in it, as `/\b[a-zA-Z]{3}\d{4}\b/` finds them.
+pub fn highlight_units(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut all = String::new();
+    let mut done = 0;
+    let mut at = 0;
+    while at + 7 <= bytes.len() {
+        let starts = at == 0 || !is_word(bytes[at - 1]);
+        let ends = at + 7 == bytes.len() || !is_word(bytes[at + 7]);
+        if starts && ends && is_unit_code(&bytes[at..at + 7]) {
+            // Both ends are next to ASCII letters, so they are on character boundaries.
+            let code = &text[at..at + 7];
+            all.push_str(&escape(&text[done..at]));
+            all.push_str(&format!(
+                "<a href=\"/unit/{}\" target=\"_blank\">{}</a>",
+                code.to_ascii_lowercase(),
+                code.to_ascii_uppercase()
+            ));
+            at += 7;
+            done = at;
+        } else {
+            at += 1;
+        }
+    }
+    all.push_str(&escape(&text[done..]));
+    all
+}

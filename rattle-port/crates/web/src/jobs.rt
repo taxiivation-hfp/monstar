@@ -1,0 +1,314 @@
+// Not checked by any tool yet.
+//! The jobs board, from `jobs-board.component.ts`. The original keeps its filters and the open job out of the URL.
+
+use crate::context::Context;
+use crate::html::{chip, choice, escape, image, link_around, outside_link};
+use crate::options::{BASE_URL, META_AUTHOR, META_SITENAME};
+use crate::query::Query;
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+use crate::text::short_date;
+use json::Value;
+use store::model::{Job, OrgLogo};
+
+const TITLE: &str = "Monash University Student Roles | MonSTAR";
+const DESCRIPTION: &str = "Browse roles for student teams, clubs and societies at Monash University.";
+const KEYWORDS: &str = "monash student roles, student opportunities, internships, student experience, monash university, part-time roles monash, MonSTAR roles board";
+const OPEN_GRAPH_DESCRIPTION: &str =
+    "Discover student roles at Monash University - student teams, clubs and societies.";
+const TWITTER_DESCRIPTION: &str =
+    "Browse roles at student teams, clubs and societies for Monash University students.";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Status {
+    All,
+    Open,
+    Closed,
+}
+
+/// `?status=OPEN&role=NAME&job=ID`
+#[derive(Clone, Debug, PartialEq)]
+pub struct JobsQuery {
+    pub status: Status,
+    /// `None` is all role types.
+    pub role: Option<String>,
+    /// The `notion_id` of the job to show in full.
+    pub job: Option<String>,
+}
+
+impl JobsQuery {
+    pub fn from_query(url: &Query) -> JobsQuery {
+        JobsQuery {
+            status: match url.get("status") {
+                Some("OPEN") => Status::Open,
+                Some("CLOSED") => Status::Closed,
+                _ => Status::All,
+            },
+            role: url.get("role").map(|role| role.to_string()),
+            job: url.get("job").map(|job| job.to_string()),
+        }
+    }
+
+    pub fn href(&self) -> String {
+        let mut url = Query::default();
+        match self.status {
+            Status::Open => url.push("status", "OPEN"),
+            Status::Closed => url.push("status", "CLOSED"),
+            Status::All => {}
+        }
+        if let Some(role) = &self.role {
+            url.push("role", role);
+        }
+        if let Some(job) = &self.job {
+            url.push("job", job);
+        }
+        url.href(&Route::Jobs.path())
+    }
+}
+
+pub struct JobsPage<'a> {
+    pub jobs: &'a [Job],
+    pub logos: &'a [OrgLogo],
+    pub query: &'a JobsQuery,
+}
+
+pub fn page(context: &Context, input: &JobsPage) -> String {
+    let query = input.query;
+    let logos = job_logos(input.jobs, input.logos);
+    let shown = filter_jobs(input.jobs, query);
+    let selected = select(input.jobs, &shown, query);
+
+    let mut body = format!(
+        "<div class=\"jobs-board-container\"><h2 class=\"jobs-title\">Monash University Student Roles</h2><span class=\"jobs-attribution\">Special thanks to {} for providing the data.</span>",
+        outside_link("https://www.instagram.com/openuniroles", "@openuniroles")
+    );
+    body.push_str(&filters(input.jobs, query));
+    body.push_str("<div class=\"left-panel\">");
+    if shown.is_empty() {
+        body.push_str("<p class=\"empty-state\">No jobs match your filters.</p>");
+    }
+    for at in &shown {
+        let job = &input.jobs[*at];
+        let mut target = query.clone();
+        target.job = Some(job.notion_id.clone());
+        body.push_str(&job_card(job, logos[*at].as_deref(), &target.href(), selected == Some(*at)));
+    }
+    body.push_str("</div><div class=\"right-panel\">");
+    body.push_str(&match selected {
+        Some(at) => detail(&input.jobs[at]),
+        None => "<p class=\"empty-state\">Select a job to view details.</p>".to_string(),
+    });
+    body.push_str("</div></div>");
+    // TODO: no logo upload for admins, since it needs a multipart form and an image host.
+
+    let url = format!("{}/jobs", BASE_URL);
+    let mut seo = Seo::new(
+        TITLE,
+        &[
+            ("description", DESCRIPTION),
+            ("keywords", KEYWORDS),
+            ("author", META_AUTHOR),
+            ("og:site_name", META_SITENAME),
+            ("og:title", TITLE),
+            ("og:description", OPEN_GRAPH_DESCRIPTION),
+            ("og:url", url.as_str()),
+            ("og:type", "website"),
+            ("og:locale", "en_AU"),
+            ("twitter:card", "summary_large_image"),
+            ("twitter:title", TITLE),
+            ("twitter:description", TWITTER_DESCRIPTION),
+        ],
+    );
+    seo.json_ld = Some(json_ld(input.jobs));
+    document(context, &Route::Jobs, &seo, &body)
+}
+
+/// Every role type once, in order.
+pub fn role_types(jobs: &[Job]) -> Vec<String> {
+    let mut all = Vec::new();
+    for job in jobs {
+        for role in &job.role_types {
+            all.push(role.clone());
+        }
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// The indices of the jobs that match, the open ones first.
+pub fn filter_jobs(jobs: &[Job], query: &JobsQuery) -> Vec<usize> {
+    let mut open = Vec::new();
+    let mut closed = Vec::new();
+    for (at, job) in jobs.iter().enumerate() {
+        let status = match query.status {
+            Status::All => true,
+            Status::Open => job.is_open,
+            Status::Closed => !job.is_open,
+        };
+        let role = match &query.role {
+            Some(role) => job.role_types.contains(role),
+            None => true,
+        };
+        if status && role {
+            if job.is_open {
+                open.push(at);
+            } else {
+                closed.push(at);
+            }
+        }
+    }
+    open.extend(closed);
+    open
+}
+
+/// The asked job if the filters keep it, or else the first one.
+fn select(jobs: &[Job], shown: &[usize], query: &JobsQuery) -> Option<usize> {
+    if let Some(id) = &query.job {
+        for at in shown {
+            if jobs[*at].notion_id == *id {
+                return Some(*at);
+            }
+        }
+    }
+    shown.first().copied()
+}
+
+/// Each job's logo, by exact or similar name.
+fn job_logos(jobs: &[Job], logos: &[OrgLogo]) -> Vec<Option<String>> {
+    let mut organisations = Vec::new();
+    for job in jobs {
+        organisations.push(job.organisation.as_bytes().to_vec());
+    }
+    let mut names = Vec::new();
+    for logo in logos {
+        names.push(logo.organisation.as_bytes().to_vec());
+    }
+    // `choose_all` requires names shorter than 2^30 bytes. No proof of that is written, so this is an open goal.
+    let mut all = Vec::new();
+    for chosen in similarity::choose_all(organisations.as_slice(), names.as_slice()) {
+        all.push(chosen.map(|at| logos[at].logo_url.clone()));
+    }
+    all
+}
+
+fn filters(jobs: &[Job], query: &JobsQuery) -> String {
+    let mut all = String::from("<div class=\"filters\"><div>");
+    for (label, status) in [("All Statuses", Status::All), ("Open", Status::Open), ("Closed", Status::Closed)] {
+        let mut target = query.clone();
+        target.status = status;
+        all.push_str(&choice(&target.href(), label, query.status == status));
+        all.push(' ');
+    }
+    all.push_str("</div><div>");
+    let mut target = query.clone();
+    target.role = None;
+    all.push_str(&choice(&target.href(), "All Role Types", query.role.is_none()));
+    for role in role_types(jobs) {
+        let chosen = query.role.as_deref() == Some(role.as_str());
+        target.role = Some(role.clone());
+        all.push(' ');
+        all.push_str(&choice(&target.href(), &role, chosen));
+    }
+    all.push_str("</div></div>");
+    all
+}
+
+fn badges(job: &Job) -> String {
+    let (class, status) = if job.is_open { ("tag success", "OPEN") } else { ("tag danger", "CLOSED") };
+    let mut all = format!("<span class=\"{}\">{}</span>", class, status);
+    for role in &job.role_types {
+        all.push_str(&chip(role, ""));
+    }
+    all
+}
+
+fn job_card(job: &Job, logo: Option<&str>, target: &str, active: bool) -> String {
+    let picture = match logo {
+        Some(url) => image(url, &format!("{} logo", job.organisation), "job-card-icon"),
+        None => String::new(),
+    };
+    let inner = format!("{}<span class=\"job-card-title\">{}</span> {}", picture, escape(&job.organisation), badges(job));
+    let class = if active { "job-card active" } else { "job-card" };
+    format!("<div class=\"{}\">{}</div>", class, link_around(target, &inner))
+}
+
+fn detail(job: &Job) -> String {
+    let mut all = format!(
+        "<div class=\"job-detail\"><h2>{}</h2><span class=\"detail-org\">{}</span><div class=\"detail-badges\">{}</div><dl>",
+        escape(&job.organisation),
+        escape(&job.opportunity_title),
+        badges(job)
+    );
+    let day = |date: &Option<String>| date.as_ref().map(|date| short_date(date));
+    let mut fields = Vec::new();
+    if !job.time_commitments.is_empty() {
+        fields.push(("Time Commitment", Some(job.time_commitments.join(", "))));
+    }
+    fields.push(("Close Date", day(&job.close_date)));
+    fields.push(("Eligibility", job.eligibility.clone()));
+    fields.push(("Scope", job.scope.clone()));
+    fields.push(("Interview Window", job.interview_window.clone()));
+    fields.push(("Last Verified", day(&job.last_verified)));
+    for (label, value) in fields {
+        let value = value.unwrap_or_default();
+        if !value.is_empty() {
+            all.push_str(&format!("<dt>{}</dt><dd>{}</dd>", label, escape(&value)));
+        }
+    }
+    all.push_str("</dl>");
+    if crate::html::safe_url(&job.application_link).is_some() {
+        all.push_str(&outside_link(&job.application_link, "Apply Now"));
+    }
+    if let Some(source) = &job.source_link {
+        if crate::html::safe_url(source).is_some() {
+            all.push_str(&outside_link(source, "View Source"));
+        }
+    }
+    all.push_str("</div>");
+    all
+}
+
+/// The open jobs as schema.org data, whatever the filters.
+pub fn json_ld(jobs: &[Job]) -> Value {
+    let mut items = Vec::new();
+    for job in jobs {
+        if !job.is_open {
+            continue;
+        }
+        let mut roles = Vec::new();
+        for role in &job.role_types {
+            roles.push(Value::text(role));
+        }
+        let mut fields = vec![
+            ("@type", Value::text("JobPosting")),
+            ("position", Value::Number((items.len() + 1) as f64)),
+            ("title", Value::text(&job.opportunity_title)),
+            (
+                "hiringOrganization",
+                Value::object(vec![("@type", Value::text("Organization")), ("name", Value::text(&job.organisation))]),
+            ),
+            ("employmentType", Value::Array(roles)),
+        ];
+        if let Some(date) = &job.close_date {
+            fields.push(("validThrough", Value::text(date)));
+        }
+        fields.push(("url", Value::text(&job.application_link)));
+        if let Some(date) = &job.last_verified {
+            fields.push(("datePosted", Value::text(date)));
+        }
+        items.push(Value::object(fields));
+    }
+    Value::object(vec![
+        ("@context", Value::text("https://schema.org")),
+        ("@type", Value::text("CollectionPage")),
+        ("name", Value::text("Monash University Student Roles")),
+        ("description", Value::text(DESCRIPTION)),
+        ("url", Value::text(&format!("{}/jobs", BASE_URL))),
+        (
+            "mainEntity",
+            Value::object(vec![("@type", Value::text("ItemList")), ("itemListElement", Value::Array(items))]),
+        ),
+    ])
+}

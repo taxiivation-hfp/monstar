@@ -1,0 +1,292 @@
+// Not checked by any tool yet.
+//! A unit and its reviews, from `unit-overview.component.ts`, `unit-review-header.component.html`,
+//! `ai-overview.component.html`, `unit-overview.seo.ts` and `unit-json-ld.ts`.
+
+use crate::context::Context;
+use crate::html::{choice, escape, link_button};
+use crate::options::BASE_URL;
+use crate::query::{encode, Query};
+use crate::review_card::{card, is_author, ReviewView, Variant};
+use crate::review_form::{dialog, Dialog};
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+use crate::text::{iso_date, long_date, one_decimal, review_count, short_decimal, stars, tenths};
+use json::Value;
+use store::model::Unit;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReviewSort {
+    Recent,
+    Oldest,
+    LowestRating,
+    HighestRating,
+    MostLikes,
+    MostDislikes,
+}
+
+/// The menu's order, with each name and its value in the URL.
+const SORTS: [(ReviewSort, &str, &str); 6] = [
+    (ReviewSort::Recent, "Recent", "recent"),
+    (ReviewSort::Oldest, "Oldest", "oldest"),
+    (ReviewSort::LowestRating, "Lowest Rating", "lowest-rating"),
+    (ReviewSort::HighestRating, "Highest Rating", "highest-rating"),
+    (ReviewSort::MostLikes, "Most Likes", "most-likes"),
+    (ReviewSort::MostDislikes, "Most Dislikes", "most-dislikes"),
+];
+
+impl ReviewSort {
+    /// Reads `?sort=`. The original starts with the most likes, though its menu marks "Highest Rating".
+    pub fn from_query(query: &Query) -> ReviewSort {
+        let asked = query.get("sort").unwrap_or("");
+        for (sort, _, value) in SORTS {
+            if value == asked {
+                return sort;
+            }
+        }
+        ReviewSort::MostLikes
+    }
+}
+
+pub struct OverviewPage<'a> {
+    pub unit: &'a Unit,
+    /// In any order. Each needs its author.
+    pub reviews: &'a [ReviewView<'a>],
+    pub sort: ReviewSort,
+    /// `pathways::has_map_data`
+    pub has_map: bool,
+    pub dialog: Dialog,
+}
+
+/// For a unit that doesn't exist the original shows its loading state for ever. The server should send
+/// `not_found::page` instead.
+pub fn page(context: &Context, input: &OverviewPage) -> String {
+    let unit = input.unit;
+    let route = Route::Unit(unit.unit_code.clone());
+    let path = route.path();
+    let mut body = header(context, input, &path);
+    body.push_str(&dialog(context, input.dialog, Some(unit), input.reviews, &path));
+    body.push_str(&ai_overview(unit));
+    body.push_str("<div class=\"reviews-container\">");
+    for view in sort_reviews(input.reviews, input.sort) {
+        body.push_str(&card(context, &view, Variant::Default, &path));
+    }
+    body.push_str("</div>");
+    body.push_str(if input.reviews.is_empty() {
+        "<h3>No reviews for this unit...</h3>"
+    } else {
+        "<h3>That&#39;s all the reviews...</h3>"
+    });
+    body.push_str("<h4>Have you done this unit? You should write a review!</h4>");
+    document(context, &route, &seo(unit, input.reviews), &body)
+}
+
+/// Equal reviews keep their order.
+pub fn sort_reviews<'a>(reviews: &[ReviewView<'a>], sort: ReviewSort) -> Vec<ReviewView<'a>> {
+    let mut all: Vec<ReviewView<'a>> = reviews.to_vec();
+    all.sort_by(|a, b| {
+        let (a, b) = (a.review, b.review);
+        match sort {
+            ReviewSort::Recent => b.created_at.cmp(&a.created_at),
+            ReviewSort::Oldest => a.created_at.cmp(&b.created_at),
+            ReviewSort::LowestRating => a.ratings.overall.cmp(&b.ratings.overall),
+            ReviewSort::HighestRating => b.ratings.overall.cmp(&a.ratings.overall),
+            ReviewSort::MostLikes => net(b.likes, b.dislikes).cmp(&net(a.likes, a.dislikes)),
+            ReviewSort::MostDislikes => net(a.likes, a.dislikes).cmp(&net(b.likes, b.dislikes)),
+        }
+    });
+    all
+}
+
+fn net(likes: u32, dislikes: u32) -> i64 {
+    likes as i64 - dislikes as i64
+}
+
+/// The handbook that the unit's data came from, which for a discontinued unit is the last one that has its page.
+pub fn handbook_url(unit: &Unit) -> String {
+    let year = match unit.handbook_year {
+        Some(year) => year.to_string(),
+        None => "current".to_string(),
+    };
+    format!("https://handbook.monash.edu/{}/units/{}", year, encode(&unit.unit_code))
+}
+
+fn header(context: &Context, input: &OverviewPage, path: &str) -> String {
+    let unit = input.unit;
+    let mut all = format!(
+        "<div class=\"unit-review-header\"><h1 class=\"unit-code\"><a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"Open unit handbook\">{} \u{2197}</a></h1><p class=\"unit-name\">{}</p>",
+        escape(&handbook_url(unit)),
+        escape(&unit.unit_code.to_uppercase()),
+        escape(&unit.name)
+    );
+    if unit.discontinued {
+        all.push_str("<p class=\"unit-status\">No longer in the handbook.</p>");
+    }
+    all.push_str(&format!(
+        "<div class=\"overall-rating\"><h2>{} <span>out of 5</span></h2>{}<p class=\"review-count\">{}</p></div>",
+        one_decimal(unit.averages.overall),
+        stars(unit.averages.overall),
+        review_count(input.reviews.len())
+    ));
+
+    all.push_str("<div class=\"detailed-ratings\">");
+    for (name, tip, value) in [
+        ("Enjoyment", "How much enjoyment you get out of this unit", unit.averages.content),
+        ("Simplicity", "How easy it is to manage the workload of this unit", unit.averages.faculty),
+        ("Usefulness", "How useful is the content for your future career or studies", unit.averages.relevancy),
+    ] {
+        let value = one_decimal(value);
+        all.push_str(&format!(
+            "<div class=\"rating-section\"><p title=\"{}\">{}</p><meter min=\"0\" max=\"5\" value=\"{}\"></meter> {}</div>",
+            tip, name, value, value
+        ));
+    }
+    all.push_str("</div><div class=\"actions\">");
+
+    let reviewed = input.reviews.iter().any(|view| is_author(context.viewer, view.review));
+    let tip = if context.viewer.is_none() {
+        "You must be logged in to write a review."
+    } else if reviewed {
+        "You have already reviewed this unit."
+    } else {
+        "Write a review for this unit."
+    };
+    let mut new = Query::default();
+    new.push("review", "new");
+    all.push_str(&link_button(&new.href(path), "Review", tip, context.viewer.is_some() && !reviewed));
+
+    all.push_str("<details class=\"sort\"><summary title=\"Sorting options\">Sort</summary><ul>");
+    for (sort, name, value) in SORTS {
+        let mut query = Query::default();
+        query.push("sort", value);
+        all.push_str(&format!("<li>{}</li>", choice(&query.href(path), name, sort == input.sort)));
+    }
+    all.push_str("</ul></details>");
+
+    let tip = if input.has_map {
+        "See prerequisites and other unit connections in a graph."
+    } else {
+        "This unit has no connections to other units at Monash"
+    };
+    all.push_str(&link_button(&Route::Map(unit.unit_code.clone()).path(), "Map", tip, input.has_map));
+    all.push_str("</div></div>");
+    all
+}
+
+fn ai_overview(unit: &Unit) -> String {
+    let Some(overview) = &unit.ai_overview else {
+        return String::new();
+    };
+    if overview.summary.trim().is_empty() {
+        return String::new();
+    }
+    let model = if overview.model.is_empty() {
+        String::new()
+    } else {
+        format!("<span class=\"ai-model-badge\">{}</span>", escape(&overview.model.replace("-", " ")))
+    };
+    format!(
+        "<section class=\"ai-overview\"><h3>AI Overview</h3><span class=\"ai-overview-date\">Generated {}</span>{}<p>{}</p></section>",
+        long_date(overview.generated_at),
+        model,
+        escape(&overview.summary)
+    )
+}
+
+fn seo(unit: &Unit, reviews: &[ReviewView]) -> Seo {
+    let code = unit.unit_code.to_uppercase();
+    let name = unit.name.as_str();
+    let count = reviews.len();
+    let rating = short_decimal(unit.averages.overall);
+    let url = format!("{}{}", BASE_URL, Route::Unit(unit.unit_code.clone()).path());
+    let title = format!("{} ({}) Student Reviews at Monash University", code, name);
+    let description = format!(
+        "Read {} student reviews for {} ({}) at Monash University. See ratings, difficulty level, and student experiences.",
+        count, code, name
+    );
+    let keywords = format!(
+        "{code}, {name}, Monash, Monash Uni, Monash University, unit reviews, student reviews, MonSTAR, {code} reviews, {code} difficulty, {code} ratings, {code} monstar"
+    );
+    let open_title = format!("{} - {} | Student Reviews", code, name);
+    let open_description =
+        format!("See what students think about {}. Average rating: {}/5 from {} reviews.", code, rating, count);
+    let twitter_title = format!("{} Student Reviews at Monash University", code);
+    let twitter_description =
+        format!("See what Monash students think about {} ({}). Average rating: {}/5.", code, name, rating);
+    let mut seo = Seo::new(
+        &title,
+        &[
+            ("description", description.as_str()),
+            ("keywords", keywords.as_str()),
+            ("og:title", open_title.as_str()),
+            ("og:description", open_description.as_str()),
+            ("og:url", url.as_str()),
+            ("og:type", "website"),
+            ("twitter:card", "summary"),
+            ("twitter:title", twitter_title.as_str()),
+            ("twitter:description", twitter_description.as_str()),
+        ],
+    );
+    seo.json_ld = Some(json_ld(unit, reviews, &url));
+    seo.canonical = Some(url);
+    seo
+}
+
+fn rating(kind: &str, value: f64) -> Vec<(&'static str, Value)> {
+    vec![
+        ("@type", Value::text(kind)),
+        ("ratingValue", Value::Number(value)),
+        ("bestRating", Value::Number(5.0)),
+        ("worstRating", Value::Number(0.0)),
+    ]
+}
+
+/// The schema.org `Course`, with its rating and reviews.
+pub fn json_ld(unit: &Unit, reviews: &[ReviewView], url: &str) -> Value {
+    let code = unit.unit_code.to_uppercase();
+    let mut fields = vec![
+        ("@context", Value::text("https://schema.org")),
+        ("@type", Value::text("Course")),
+        ("name", Value::text(&format!("{} - {}", code, unit.name))),
+        ("courseCode", Value::text(&code)),
+    ];
+    if !unit.description.is_empty() {
+        fields.push(("description", Value::text(&unit.description)));
+    }
+    fields.push(("url", Value::text(url)));
+    fields.push((
+        "provider",
+        Value::object(vec![
+            ("@type", Value::text("CollegeOrUniversity")),
+            ("name", Value::text("Monash University")),
+            ("sameAs", Value::text("https://www.monash.edu")),
+        ]),
+    ));
+    // Google rejects an aggregateRating with no reviews behind it.
+    if !reviews.is_empty() {
+        let mut aggregate = rating("AggregateRating", tenths(unit.averages.overall) as f64 / 10.0);
+        aggregate.push(("reviewCount", Value::Number(reviews.len() as f64)));
+        fields.push(("aggregateRating", Value::object(aggregate)));
+        let mut all = Vec::new();
+        for view in reviews {
+            let review = view.review;
+            let author = match view.author {
+                Some(user) if !user.username.is_empty() => user.username.as_str(),
+                _ => "Anonymous",
+            };
+            all.push(Value::object(vec![
+                ("@type", Value::text("Review")),
+                ("name", Value::text(&review.title)),
+                ("reviewBody", Value::text(&review.description)),
+                ("datePublished", Value::text(&iso_date(review.created_at))),
+                (
+                    "author",
+                    Value::object(vec![("@type", Value::text("Person")), ("name", Value::text(author))]),
+                ),
+                ("reviewRating", Value::object(rating("Rating", review.ratings.overall as f64 / 2.0))),
+            ]));
+        }
+        fields.push(("review", Value::Array(all)));
+    }
+    Value::object(fields)
+}

@@ -1,0 +1,113 @@
+// Not checked by any tool yet.
+//! A user and their reviews, from `user-profile.component.ts` and `profile-panel.component.html`.
+
+use crate::context::Context;
+use crate::forms::{form, Action};
+use crate::html::{avatar, button, escape};
+use crate::review_card::{card, ReviewView, Variant};
+use crate::review_form::{dialog, Dialog};
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+use store::model::User;
+
+pub struct ProfilePage<'a> {
+    /// The name in the URL.
+    pub username: &'a str,
+    /// `None` if nobody has that name.
+    pub user: Option<&'a User>,
+    /// The user's reviews with their units, in any order.
+    pub reviews: &'a [ReviewView<'a>],
+    /// Only `Edit` opens a form here.
+    pub dialog: Dialog,
+}
+
+pub fn page(context: &Context, input: &ProfilePage) -> String {
+    let route = Route::User(input.username.to_string());
+    let path = route.path();
+    let own = match (context.viewer, input.user) {
+        (Some(viewer), Some(user)) => viewer.username == user.username,
+        _ => false,
+    };
+    let mut body = String::from("<div class=\"page-container\">");
+    body.push_str(&panel(context, input.user, own, &path));
+    body.push_str(&format!(
+        "<div class=\"right\"><h2>{}</h2>",
+        if own { "Your amazing contributions" } else { "Contributions" }
+    ));
+    if let Dialog::Edit(_) = input.dialog {
+        body.push_str(&dialog(context, input.dialog, None, input.reviews, &path));
+    }
+    for view in sort_by_unit(input.reviews) {
+        if let Some(unit) = view.unit {
+            body.push_str(&format!(
+                "<div class=\"review-group\"><h3>{}</h3><p>{}</p>{}</div>",
+                escape(&unit.unit_code.to_uppercase()),
+                escape(&unit.name),
+                card(context, &view, Variant::Profile, &path)
+            ));
+        }
+    }
+    body.push_str("</div></div>");
+    document(context, &route, &Seo::plain(), &body)
+}
+
+/// By the first digit of the unit code, then by the code. A review whose unit is gone goes first.
+pub fn sort_by_unit<'a>(reviews: &[ReviewView<'a>]) -> Vec<ReviewView<'a>> {
+    let mut all: Vec<ReviewView<'a>> = reviews.to_vec();
+    all.sort_by(|a, b| {
+        let (a, b) = (code_of(a), code_of(b));
+        a.as_bytes().get(3).cmp(&b.as_bytes().get(3)).then_with(|| a.cmp(b))
+    });
+    all
+}
+
+fn code_of<'a>(view: &ReviewView<'a>) -> &'a str {
+    match view.unit {
+        Some(unit) => unit.unit_code.as_str(),
+        None => "",
+    }
+}
+
+fn panel(context: &Context, user: Option<&User>, own: bool, path: &str) -> String {
+    let picture = match user {
+        Some(user) => user.profile_img.as_deref(),
+        None => None,
+    };
+    let mut all = format!("<div class=\"profile-panel\">{}", avatar(picture, ""));
+    let name = match user {
+        Some(user) => user.username.as_str(),
+        None => "username not found",
+    };
+    if own {
+        // Clicking the name opens the field, by `<details>`.
+        let field = format!(
+            "<input name=\"username\" value=\"{}\" maxlength=\"20\" autocomplete=\"off\" aria-label=\"Username\">",
+            escape(name)
+        );
+        all.push_str(&format!(
+            "<details><summary class=\"username\">{}</summary>{}</details>",
+            escape(name),
+            form(context, &Action::Rename, path, &field)
+        ));
+    } else {
+        all.push_str(&format!("<span class=\"username\">{}</span>", escape(name)));
+    }
+    if let Some(user) = user {
+        let authcate: String = user.email.chars().take(8).collect();
+        if !authcate.is_empty() {
+            all.push_str(&format!(" <span class=\"authcate\">{}</span>", escape(&authcate)));
+        }
+    }
+    if own {
+        all.push_str("<p class=\"edit-hint\">Click your username to change it.</p>");
+        all.push_str(&form(context, &Action::SignOut, "/", &button("Logout", "", true)));
+        // The first click asks, and the second deletes.
+        all.push_str(&format!(
+            "<details class=\"delete-account\"><summary>Delete account</summary>{}</details>",
+            form(context, &Action::DeleteAccount, "/", &button("Are you sure?", "", true))
+        ));
+    }
+    all.push_str("</div>");
+    all
+}

@@ -1,0 +1,109 @@
+// Not checked by any tool yet.
+//! The changelog, from `changelog.component.ts`. Its data is `frontend/public/changelog.json`.
+
+use crate::context::Context;
+use crate::html::{escape, link};
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+use crate::text::month_name;
+use json::Value;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Content {
+    Items(Vec<String>),
+    /// Each category with its items.
+    Categories(Vec<(String, Vec<String>)>),
+}
+
+/// A month or a range of months. The heading is ready to show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub heading: String,
+    pub content: Content,
+}
+
+/// The entries of all years, in the file's order. `None` if the file has another shape.
+pub fn read(data: &Value) -> Option<Vec<Entry>> {
+    let mut all = Vec::new();
+    for record in data.get("records")?.as_array()? {
+        let year = record.get("year")?.as_f64()? as u32;
+        for entry in record.get("entries")?.as_array()? {
+            let content = match entry.get("content")? {
+                Value::Object(fields) => {
+                    let mut categories = Vec::new();
+                    for (name, items) in fields {
+                        categories.push((name.clone(), texts(items)?));
+                    }
+                    Content::Categories(categories)
+                }
+                items => Content::Items(texts(items)?),
+            };
+            let heading = heading(month(entry, "month"), month(entry, "monthStart"), month(entry, "monthEnd"), year);
+            all.push(Entry { heading, content });
+        }
+    }
+    Some(all)
+}
+
+/// 0 if there is none.
+fn month(entry: &Value, key: &str) -> u32 {
+    match entry.get(key).and_then(|value| value.as_f64()) {
+        Some(number) => number as u32,
+        None => 0,
+    }
+}
+
+/// `getMonthHeader`
+pub fn heading(month: u32, start: u32, end: u32, year: u32) -> String {
+    if start > 0 && end > 0 {
+        format!("{} \u{2013} {} {}", month_name(start), month_name(end), year)
+    } else if month > 0 {
+        format!("{} {}", month_name(month), year)
+    } else {
+        String::new()
+    }
+}
+
+fn texts(items: &Value) -> Option<Vec<String>> {
+    let mut all = Vec::new();
+    for item in items.as_array()? {
+        all.push(item.as_str()?.to_string());
+    }
+    Some(all)
+}
+
+/// `None` shows the original's error.
+pub fn page(context: &Context, entries: Option<&[Entry]>) -> String {
+    let mut body = String::from("<h1>Changelog</h1>");
+    match entries {
+        Some(entries) => {
+            for entry in entries {
+                body.push_str(&format!("<section class=\"timeline-item\"><h2>{}</h2>", escape(&entry.heading)));
+                match &entry.content {
+                    Content::Items(items) => body.push_str(&list(items)),
+                    Content::Categories(categories) => {
+                        for (name, items) in categories {
+                            body.push_str(&format!("<h3>{}</h3>{}", escape(name), list(items)));
+                        }
+                    }
+                }
+                body.push_str("</section>");
+            }
+        }
+        None => body.push_str(&format!(
+            "<p>Failed to load changelog. Please try again.</p>{}",
+            link(&Route::Changelog.path(), "Retry")
+        )),
+    }
+    document(context, &Route::Changelog, &Seo::plain(), &body)
+}
+
+fn list(items: &[String]) -> String {
+    let mut all = String::from("<ul>");
+    for item in items {
+        all.push_str(&format!("<li>{}</li>", escape(item)));
+    }
+    all.push_str("</ul>");
+    all
+}

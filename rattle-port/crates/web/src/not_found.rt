@@ -1,0 +1,16 @@
+// Not checked by any tool yet.
+//! The page for every other path, from `not-found.component.html`. The server should send it with status 404.
+
+use crate::context::Context;
+use crate::html::link;
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+
+pub fn page(context: &Context) -> String {
+    let body = format!(
+        "<div class=\"card-container\"><h1>404 Not Found</h1><p>Where did you end up?</p>{}</div>",
+        link(&Route::Home.path(), "Go Home")
+    );
+    document(context, &Route::NotFound, &Seo::plain(), &body)
+}

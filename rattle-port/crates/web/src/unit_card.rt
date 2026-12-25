@@ -1,0 +1,76 @@
+// Not checked by any tool yet.
+//! A unit in the list, from `unit-card.component.html`.
+
+use crate::html::{chip, escape};
+use crate::route::Route;
+use crate::text::{review_count, stars, truncate};
+use store::model::{Unit, UnitTag};
+
+pub fn tag_name(tag: UnitTag) -> &'static str {
+    match tag {
+        UnitTag::MostReviews => "Popular",
+        UnitTag::Controversial => "Controversial",
+        UnitTag::WamBooster => "WAM Boost",
+    }
+}
+
+/// What a unit without offerings shows in place of its teaching periods.
+pub fn no_offerings_label(unit: &Unit) -> String {
+    if unit.discontinued {
+        return "Discontinued".to_string();
+    }
+    match unit.handbook_year {
+        Some(year) => format!("No Offerings in {}", year),
+        None => "No Offerings".to_string(),
+    }
+}
+
+/// Each location once, shortest first, then by name.
+pub fn locations(unit: &Unit) -> Vec<String> {
+    let mut all = Vec::new();
+    for offering in &unit.offerings {
+        all.push(offering.location.clone());
+    }
+    let mut once = periods::distinct(all.as_slice());
+    once.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+    once
+}
+
+/// The whole card is one link.
+pub fn card(unit: &Unit) -> String {
+    // TODO: the original folds chips that overflow a row into "+N", which needs the browser's layout.
+    let code = if unit.unit_code.is_empty() { "N/A".to_string() } else { unit.unit_code.to_uppercase() };
+    let name = if unit.name.is_empty() { "No Title" } else { unit.name.as_str() };
+    let short = truncate(name, 60);
+    let tip = if short.as_str() == name { String::new() } else { format!(" title=\"{}\"", escape(name)) };
+    let mut all = format!(
+        "<a class=\"unit-card\" href=\"{}\"><p class=\"unit-code\">{}</p>{}<p class=\"unit-name\"{}>{}</p><p class=\"reviews\">{}</p>",
+        escape(&Route::Unit(unit.unit_code.clone()).path()),
+        escape(&code),
+        stars(unit.averages.overall),
+        tip,
+        escape(&short),
+        review_count(unit.reviews.len())
+    );
+    all.push_str("<div class=\"chips\">");
+    if unit.offerings.is_empty() {
+        all.push_str(&chip(&no_offerings_label(unit), ""));
+    } else {
+        for location in locations(unit) {
+            all.push_str(&chip(&location, ""));
+        }
+        let mut names = Vec::new();
+        for offering in &unit.offerings {
+            names.push(offering.period.clone());
+        }
+        for period in periods::short_period_names(names.as_slice()) {
+            all.push_str(&chip(&period, periods::full_name(&period)));
+        }
+    }
+    all.push_str("</div><div class=\"tags\">");
+    for tag in &unit.tags {
+        all.push_str(&chip(tag_name(*tag), ""));
+    }
+    all.push_str("</div></a>");
+    all
+}

@@ -1,0 +1,101 @@
+// Not checked by any tool yet.
+//! The document around each page, from `app.component.html`, `navbar.component.html` and `footer.component.html`.
+
+use crate::context::Context;
+use crate::html::{avatar, escape, link, link_around, outside_link};
+use crate::notifications;
+use crate::route::Route;
+use crate::seo::Seo;
+
+// TODO: no Vercel analytics, toggling sidebar or keyboard shortcuts (CTRL+S, CTRL+P), which need a script.
+
+const RAIL: [(&str, Route); 6] = [
+    ("Home", Route::Home),
+    ("Units", Route::List),
+    ("Student Roles", Route::Jobs),
+    ("Changelog", Route::Changelog),
+    ("Contributions", Route::About),
+    ("Ts & Cs", Route::Terms),
+];
+
+const SOCIALS: [(&str, &str); 6] = [
+    ("Facebook", "https://www.facebook.com/WiredMonash"),
+    ("Instagram", "https://www.instagram.com/wiredmonash/"),
+    ("Discord", "https://discord.com/invite/FgvmFXeBSS"),
+    ("LinkedIn", "https://www.linkedin.com/company/wired-monash/"),
+    ("YouTube", "https://www.youtube.com/@wiredmonash"),
+    ("Twitter", "https://x.com/WiredMonash"),
+];
+
+/// A whole HTML document. `body` has to be safe HTML.
+pub fn document(context: &Context, route: &Route, seo: &Seo, body: &str) -> String {
+    let footer = if route.hides_footer() { String::new() } else { footer() };
+    format!(
+        "<!doctype html><html lang=\"en\"><head>{}</head><body><div class=\"wrapper\"><header>{}</header>{}<main class=\"content\">{}</main>{}</div></body></html>",
+        seo.head(),
+        navbar(context),
+        notice(context),
+        body,
+        footer
+    )
+}
+
+pub fn navbar(context: &Context) -> String {
+    let (profile, name, picture, tip) = match context.viewer {
+        Some(user) => {
+            (Route::User(user.username.clone()), user.username.as_str(), user.profile_img.as_deref(), "Profile")
+        }
+        None => (Route::Auth, "Login (Guest)", None, "Sign In"),
+    };
+    let mut bar = String::from("<nav class=\"navbar\"><a class=\"navbar-brand\" href=\"/\" title=\"Back to homepage\">MonSTAR</a>");
+    bar.push_str(&notifications::popup(context));
+    bar.push_str(&format!(
+        "<a class=\"profile\" href=\"{}\" title=\"{}\">{}</a></nav>",
+        escape(&profile.path()),
+        tip,
+        avatar(picture, tip)
+    ));
+
+    bar.push_str("<aside class=\"sidebar-rail\">");
+    let label = format!("{}<span class=\"rail-label\">{}</span>", avatar(picture, "Profile Picture"), escape(name));
+    bar.push_str(&link_around(&profile.path(), &label));
+    bar.push_str("<nav class=\"rail-links\">");
+    for (label, route) in RAIL {
+        bar.push_str(&link(&route.path(), label));
+    }
+    bar.push_str("</nav></aside>");
+    bar
+}
+
+/// The toast
+fn notice(context: &Context) -> String {
+    let Some(notice) = context.notice else {
+        return String::new();
+    };
+    let (summary, detail) = notice.text(context.viewer);
+    let role = if notice.is_error() { "alert" } else { "status" };
+    format!("<div class=\"toast\" role=\"{}\"><b>{}</b> {}</div>", role, summary, escape(&detail))
+}
+
+pub fn footer() -> String {
+    let mut all = String::from("<footer><div class=\"social-icons\"><div class=\"header-text\">CONNECT WITH US</div>");
+    for (name, url) in SOCIALS {
+        all.push_str(&outside_link(url, name));
+        all.push(' ');
+    }
+    all.push_str("<div class=\"website-link\">");
+    all.push_str(&outside_link("https://wired.org.au/", "OUR WEBSITE"));
+    all.push(' ');
+    all.push_str(&link(&Route::Privacy.path(), "PRIVACY"));
+    all.push_str(&format!(
+        "</div></div><div class=\"detail\">\u{a9} 2025 {} Society (WIRED). WIRED is both a registered academic club with {} and a registered not-for-profit with the {}. Faculty of Information Technology Students Society {}</div></footer>",
+        outside_link("https://www.monash.edu/it", "Faculty of Information Technology"),
+        outside_link("https://clubs.msa.monash.edu/", "Monash Clubs and Societies"),
+        outside_link(
+            "https://www.acnc.gov.au/charity/charities/b56f6294-487b-ed11-81ac-00224893bfad/profile",
+            "ACNC"
+        ),
+        outside_link("https://abr.business.gov.au/ABN/View?abn=74334022660", "ABN: 74 334 022 660")
+    ));
+    all
+}

@@ -1,0 +1,141 @@
+// Not checked by any tool yet.
+//! Escaping and small pieces of HTML. Angular escapes what a template shows. Here every page has to call `escape`.
+
+/// Text for an element's content or a quoted attribute.
+pub fn escape(text: &str) -> String {
+    let mut safe = String::with_capacity(text.len());
+    for letter in text.chars() {
+        match letter {
+            '&' => safe.push_str("&amp;"),
+            '<' => safe.push_str("&lt;"),
+            '>' => safe.push_str("&gt;"),
+            '"' => safe.push_str("&quot;"),
+            '\'' => safe.push_str("&#39;"),
+            _ => safe.push(letter),
+        }
+    }
+    safe
+}
+
+/// The URL if it is http, https or relative. Browsers skip spaces around a URL and line breaks inside it, so
+/// `java\nscript:` has to be refused too.
+pub fn safe_url(url: &str) -> Option<&str> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    for byte in url.bytes() {
+        if byte < 32 || byte == 127 {
+            return None;
+        }
+    }
+    for (at, byte) in url.bytes().enumerate() {
+        match byte {
+            b':' => {
+                let scheme = url[..at].to_ascii_lowercase();
+                return if scheme.as_str() == "http" || scheme.as_str() == "https" { Some(url) } else { None };
+            }
+            b'/' | b'?' | b'#' => return Some(url),
+            _ => {}
+        }
+    }
+    Some(url)
+}
+
+/// A path on this site, for a redirect. `//host` and `/\host` lead elsewhere, so they become `/`.
+pub fn local_path(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    if bytes.is_empty() || bytes[0] != b'/' {
+        return "/";
+    }
+    if bytes.len() > 1 && (bytes[1] == b'/' || bytes[1] == b'\\') {
+        return "/";
+    }
+    for byte in path.bytes() {
+        if byte < 32 || byte == 127 {
+            return "/";
+        }
+    }
+    path
+}
+
+/// A link whose label is text. An unsafe URL leaves just the label.
+pub fn link(url: &str, label: &str) -> String {
+    link_around(url, &escape(label))
+}
+
+/// A link around HTML that is already safe.
+pub fn link_around(url: &str, inner: &str) -> String {
+    match safe_url(url) {
+        Some(url) => format!("<a href=\"{}\">{}</a>", escape(url), inner),
+        None => inner.to_string(),
+    }
+}
+
+/// A link that opens a new tab.
+pub fn outside_link(url: &str, label: &str) -> String {
+    match safe_url(url) {
+        Some(url) => {
+            format!("<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a>", escape(url), escape(label))
+        }
+        None => escape(label),
+    }
+}
+
+/// A link that shows whether it is the current choice.
+pub fn choice(url: &str, label: &str, chosen: bool) -> String {
+    let current = if chosen { " class=\"on\" aria-current=\"true\"" } else { "" };
+    format!("<a href=\"{}\"{}>{}</a>", escape(url), current, escape(label))
+}
+
+/// An image, or nothing if its URL isn't safe.
+pub fn image(url: &str, alt: &str, class: &str) -> String {
+    match safe_url(url) {
+        Some(url) => format!(
+            "<img src=\"{}\" alt=\"{}\" class=\"{}\" loading=\"lazy\" referrerpolicy=\"no-referrer\">",
+            escape(url),
+            escape(alt),
+            escape(class)
+        ),
+        None => String::new(),
+    }
+}
+
+/// A profile picture, or the default one.
+pub fn avatar(url: Option<&str>, alt: &str) -> String {
+    let chosen = match url {
+        Some(url) => safe_url(url).unwrap_or(crate::options::DEFAULT_PROFILE_IMG),
+        None => crate::options::DEFAULT_PROFILE_IMG,
+    };
+    image(chosen, alt, "avatar")
+}
+
+pub fn hidden(name: &str, value: &str) -> String {
+    format!("<input type=\"hidden\" name=\"{}\" value=\"{}\">", escape(name), escape(value))
+}
+
+pub fn option(value: &str, label: &str, chosen: bool) -> String {
+    let selected = if chosen { " selected" } else { "" };
+    format!("<option value=\"{}\"{}>{}</option>", escape(value), selected, escape(label))
+}
+
+/// A submit button. A disabled one still shows its title, which says why.
+pub fn button(label: &str, title: &str, enabled: bool) -> String {
+    let disabled = if enabled { "" } else { " disabled" };
+    let title = if title.is_empty() { String::new() } else { format!(" title=\"{}\"", escape(title)) };
+    format!("<button type=\"submit\"{}{}>{}</button>", title, disabled, escape(label))
+}
+
+/// A link that looks like a button, or a disabled button.
+pub fn link_button(url: &str, label: &str, title: &str, enabled: bool) -> String {
+    if enabled {
+        format!("<a class=\"button\" href=\"{}\" title=\"{}\">{}</a>", escape(url), escape(title), escape(label))
+    } else {
+        format!("<button type=\"button\" title=\"{}\" disabled>{}</button>", escape(title), escape(label))
+    }
+}
+
+pub fn chip(label: &str, title: &str) -> String {
+    let title = if title.is_empty() { String::new() } else { format!(" title=\"{}\"", escape(title)) };
+    format!("<span class=\"chip\"{}>{}</span>", title, escape(label))
+}

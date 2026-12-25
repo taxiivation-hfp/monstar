@@ -1,0 +1,98 @@
+// Not checked by any tool yet.
+//! What every page needs to know about the request.
+
+use store::model::{Millis, Notification, User};
+
+pub struct Context<'a> {
+    /// Who is signed in.
+    pub viewer: Option<&'a User>,
+    /// The viewer's notifications, in the order to show.
+    pub notifications: &'a [NotificationView<'a>],
+    /// Goes into each form as `_csrf`, where the original's `csurf` also looks.
+    pub csrf_token: &'a str,
+    pub now: Millis,
+    /// The path and query of this request, where a form leads back to.
+    pub here: &'a str,
+    /// What the last form did.
+    pub notice: Option<Notice>,
+}
+
+/// A notification with the picture of who caused it.
+pub struct NotificationView<'a> {
+    pub notification: &'a Notification,
+    pub profile_img: Option<&'a str>,
+}
+
+/// The toasts. The server redirects with `?notice=KEY`, and reads it back by `parse`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Notice {
+    ReviewSubmitted,
+    ReviewUpdated,
+    ReviewDeleted,
+    UsernameUpdated,
+    UsernameRefused,
+    AccountNotDeleted,
+    SignInFailed,
+}
+
+const NOTICES: [Notice; 7] = [
+    Notice::ReviewSubmitted,
+    Notice::ReviewUpdated,
+    Notice::ReviewDeleted,
+    Notice::UsernameUpdated,
+    Notice::UsernameRefused,
+    Notice::AccountNotDeleted,
+    Notice::SignInFailed,
+];
+
+impl Notice {
+    pub fn key(self) -> &'static str {
+        match self {
+            Notice::ReviewSubmitted => "review-submitted",
+            Notice::ReviewUpdated => "review-updated",
+            Notice::ReviewDeleted => "review-deleted",
+            Notice::UsernameUpdated => "username-updated",
+            Notice::UsernameRefused => "username-refused",
+            Notice::AccountNotDeleted => "account-not-deleted",
+            Notice::SignInFailed => "sign-in-failed",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Notice> {
+        for notice in NOTICES {
+            if notice.key() == key {
+                return Some(notice);
+            }
+        }
+        None
+    }
+
+    pub fn is_error(self) -> bool {
+        match self {
+            Notice::UsernameRefused | Notice::AccountNotDeleted | Notice::SignInFailed => true,
+            _ => false,
+        }
+    }
+
+    /// The summary and the detail.
+    pub fn text(self, viewer: Option<&User>) -> (&'static str, String) {
+        match self {
+            Notice::ReviewSubmitted => ("Review submitted!", "Review has been published publicly".to_string()),
+            Notice::ReviewUpdated => ("Review updated!", "Your changes have been saved".to_string()),
+            Notice::ReviewDeleted => ("Deleted", "Review removed successfully".to_string()),
+            Notice::UsernameUpdated => {
+                let detail = match viewer {
+                    Some(user) => format!("You are now known as {}", user.username),
+                    None => String::new(),
+                };
+                ("Username updated!", detail)
+            }
+            // TODO: the original shows the API's own message, which a fixed key can't carry.
+            Notice::UsernameRefused => ("Could not update username", String::new()),
+            Notice::AccountNotDeleted => ("Account not deleted", "Something went wrong. Please try again".to_string()),
+            Notice::SignInFailed => {
+                ("Error signing in", "It did not work for some reason lol :()".to_string())
+            }
+        }
+    }
+}

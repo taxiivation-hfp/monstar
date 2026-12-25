@@ -1,0 +1,154 @@
+// Not checked by any tool yet.
+//! The home page, from `home.component.html`, `hero`, `sponsors` and `faq`.
+
+use crate::context::Context;
+use crate::html::{escape, image, link_button};
+use crate::options::{BASE_URL, META_AUTHOR, META_BASIC_TWITTER_TITLE, META_SITENAME};
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+use crate::unit_card;
+use store::model::{Millis, Unit};
+
+const TITLE: &str = "MonSTAR | Student Unit Reviews for Monash University";
+const DESCRIPTION: &str = "MonSTAR is a platform for Monash University students to browse, review, and share feedback on academic units. Find the best units for your degree.";
+const KEYWORDS: &str = "Monash University, Monash, student reviews, WAM booster, Monash reviews, Monash units, MonSTAR, WIRED Monash, best Monash units";
+const OPEN_GRAPH_DESCRIPTION: &str =
+    "Find honest reviews of Monash University units from fellow students. Discover the best units for your degree path.";
+const TWITTER_DESCRIPTION: &str = "Find Monash University Units based on Student Reviews and Ratings.";
+
+/// One line stands four times, so that it shows more often.
+const SUBHEADERS: [&str; 35] = [
+    "Best reviews for Monash Uni",
+    "Login with your Monash Google account",
+    "Find the best units for you!",
+    "Don't be afraid, just write a review! \u{1f4aa}",
+    "Don't be afraid, just write a review! \u{1f4aa}",
+    "Don't be afraid, just write a review! \u{1f4aa}",
+    "Don't be afraid, just write a review! \u{1f4aa}",
+    "What units should I take next semester?",
+    "Rate and review your favourite units!",
+    "What's a WAM booster?",
+    "What unit should I do bro?",
+    "Yes, we have all the units you need!",
+    "Also check out our unit map!",
+    "Made by students for students!",
+    "Discover units with highest satisfaction",
+    "Find units that align with your interests",
+    "Your one-stop shop for unit reviews",
+    "Learn from others' experiences",
+    "Honest reviews from real students",
+    "Plan your degree path with confidence",
+    "Stay ahead with student recommendations",
+    "Helping you choose better units since 2025",
+    "Did someone say HD? \u{1f393}",
+    "Maximise your learning potential",
+    "Units rated by students like you",
+    "Easy units? Hard units? We got you covered!",
+    "Find the units everyone is raving about",
+    "By WIRED, for Monash students everywhere",
+    "Procrastinating unit selection? We can help!",
+    "Unlock the secrets of unit selection",
+    "Pro tip: check reviews before enrolling",
+    "Make informed choices for your degree",
+    "Time to level up your unit game!",
+    "The units students actually recommend",
+    "Find your next favorite unit here",
+];
+
+/// `popular` is what `GET /units/popular` gives.
+pub fn page(context: &Context, popular: &[&Unit]) -> String {
+    let mut body = hero(context.now);
+    body.push_str(&sponsors());
+    body.push_str("<h2 class=\"popular-units-header\">Check out these units!</h2><div class=\"popular-units\">");
+    // TODO: a plain row, since the carousel needs a script.
+    for unit in popular {
+        body.push_str(&unit_card::card(unit));
+    }
+    body.push_str("</div>");
+    body.push_str(&link_button(&Route::List.path(), "See more units", "", true));
+    body.push_str(&faq());
+
+    let seo = Seo::new(
+        TITLE,
+        &[
+            ("description", DESCRIPTION),
+            ("keywords", KEYWORDS),
+            ("author", META_AUTHOR),
+            ("og:site_name", META_SITENAME),
+            ("og:title", TITLE),
+            ("og:description", OPEN_GRAPH_DESCRIPTION),
+            ("og:url", BASE_URL),
+            ("og:type", "website"),
+            ("og:locale", "en_AU"),
+            ("twitter:card", "summary_large_image"),
+            ("twitter:title", META_BASIC_TWITTER_TITLE),
+            ("twitter:description", TWITTER_DESCRIPTION),
+        ],
+    );
+    document(context, &Route::Home, &seo, &body)
+}
+
+/// The original swaps the line every 4 seconds. Here the time of the request picks one.
+pub fn subheader(now: Millis) -> &'static str {
+    SUBHEADERS[(now / 4000).rem_euclid(SUBHEADERS.len() as i64) as usize]
+}
+
+fn hero(now: Millis) -> String {
+    let mut all = format!(
+        "<div class=\"hero-section\"><h1 aria-label=\"Welcome to MonSTAR\">Mon<span class=\"star-gradient\">STAR</span></h1><p>{}</p>{}",
+        escape(subheader(now)),
+        link_button(&Route::List.path(), "Explore Units", "", true)
+    );
+    for emote in ["angry", "cool", "fine", "nerd", "study"] {
+        all.push_str(&image(&format!("/emotes/emote-{}.webp", emote), "", "floating-emote"));
+    }
+    all.push_str("</div>");
+    all
+}
+
+fn sponsors() -> String {
+    let mut all = String::from("<ul class=\"sponsors-row\" aria-label=\"Brought to you by\">");
+    for (role, name, site, logo) in [
+        ("Built by", "WIRED Monash", "wired.org.au", "/sponsors/wired.svg"),
+        ("In partnership with", "Monash Student Association", "msa.monash.edu", "/sponsors/msa.png"),
+    ] {
+        all.push_str(&format!(
+            "<li><a href=\"https://{}/\" target=\"_blank\" rel=\"noopener noreferrer\"><span>{}</span> <b>{}</b> <span>{}</span> {}</a></li>",
+            site,
+            role,
+            name,
+            site,
+            image(logo, "", "sponsor-image")
+        ));
+    }
+    all.push_str("</ul>");
+    all
+}
+
+fn faq() -> String {
+    let terms = link_button(&Route::Terms.path(), "Terms and Conditions", "", true);
+    let team = link_button(&Route::About.path(), "Meet the Team", "", true);
+    let mut all = String::from("<h2 class=\"FAQ\">FAQ</h2>");
+    for (question, answer, more) in [
+        (
+            "What is MonSTAR?",
+            "MonSTAR is an online platform designed for Monash University students to browse, review, and share feedback on academic units, helping others make informed decisions.",
+            terms.as_str(),
+        ),
+        (
+            "How do I write a review for a unit?",
+            "1. To be able to write a review you must first login with your Monash Google Account<br>2. Go to the explore page and find a unit you want to review.<br>3. Click on the &#39;Review&#39; button.",
+            "",
+        ),
+        (
+            "How do I update or delete a review that I previously submitted?",
+            "To update your review, go to your profile then go to the reviews tab, you can update or delete it there.",
+            "",
+        ),
+        ("Who made MonSTAR?", "MonSTAR was developed by a team of students from WIRED Monash.", team.as_str()),
+    ] {
+        all.push_str(&format!("<details><summary>{}</summary><p>{}</p>{}</details>", question, answer, more));
+    }
+    all
+}

@@ -1,0 +1,188 @@
+// Not checked by any tool yet.
+//! The unit list, from `unit-list.component.html`. Each filter is a link to the list with that filter changed.
+
+use crate::context::Context;
+use crate::html::{choice, escape, hidden, link};
+use crate::options::{BASE_URL, CAMPUSES, FACULTIES, LEVELS, META_BASIC_TWITTER_TITLE, SEMESTERS, SORTS};
+use crate::query::encode;
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+use crate::text::thousands;
+use crate::unit_card;
+use crate::unit_query::{Pick, Reviewed, UnitQuery, ROWS};
+use store::model::Unit;
+
+const TITLE: &str = "Browse Monash University Units for Student Reviews";
+const DESCRIPTION: &str = "Find and read student reviews of Monash University units. Compare ratings, difficulty levels, and experiences from real students to choose the best units for your degree.";
+const KEYWORDS: &str = "Monash University, unit reviews, course reviews, student ratings, Monash units, unit selection, Monash subjects, subject reviews, MonSTAR";
+const OPEN_GRAPH_DESCRIPTION: &str = "Find honest reviews of Monash University units from fellow students. Filter by faculty, semester, campus, and more.";
+
+pub struct ListPage<'a> {
+    pub query: &'a UnitQuery,
+    /// The units of this page, already filtered and sorted.
+    pub units: &'a [&'a Unit],
+    /// How many units match on all pages.
+    pub total: usize,
+}
+
+// TODO: not here, since they need a script: searching while typing, the shortcuts CTRL+K and CTRL+F, and scrolling
+// back to the card that was opened.
+
+pub fn page(context: &Context, input: &ListPage) -> String {
+    let query = input.query;
+    let mut body = String::from("<div class=\"filters\"><h1>Units</h1>");
+    body.push_str(&search_form(query));
+    body.push_str(&filters(query));
+    body.push_str(&results(query, input.total));
+    body.push_str("</div>");
+    if input.units.is_empty() {
+        body.push_str("<div class=\"no-results-container\"><h4>No units match your search query.</h4></div>");
+    } else {
+        body.push_str("<div class=\"unit-list-container\">");
+        for unit in input.units {
+            body.push_str(&unit_card::card(unit));
+        }
+        body.push_str("</div>");
+    }
+    body.push_str(&paginator(query, input.total));
+    document(context, &Route::List, &seo(query), &body)
+}
+
+fn seo(query: &UnitQuery) -> Seo {
+    let url = format!("{}/list", BASE_URL);
+    let mut seo = Seo::new(
+        TITLE,
+        &[
+            ("description", DESCRIPTION),
+            ("keywords", KEYWORDS),
+            ("og:title", TITLE),
+            ("og:description", OPEN_GRAPH_DESCRIPTION),
+            ("og:url", url.as_str()),
+            ("og:type", "website"),
+            ("twitter:card", "summary"),
+            ("twitter:title", META_BASIC_TWITTER_TITLE),
+            ("twitter:description", DESCRIPTION),
+        ],
+    );
+    seo.canonical =
+        Some(if query.search.is_empty() { url } else { format!("{}?search={}", url, encode(&query.search)) });
+    seo
+}
+
+/// The other choices go along as hidden fields. The page doesn't, so a new search starts at the first one.
+fn search_form(query: &UnitQuery) -> String {
+    let label = "Search by unit code or name";
+    let mut all = format!(
+        "<form role=\"search\" action=\"/list\"><input type=\"search\" name=\"search\" value=\"{}\" placeholder=\"{}\" aria-label=\"{}\">",
+        escape(&query.search),
+        label,
+        label
+    );
+    for (key, value) in &query.first_page().to_query().pairs {
+        if key.as_str() != "search" {
+            all.push_str(&hidden(key, value));
+        }
+    }
+    all.push_str("</form>");
+    all
+}
+
+fn filters(query: &UnitQuery) -> String {
+    let mut all = String::from("<div class=\"tiles\" role=\"group\" aria-label=\"Faculty\">");
+    for (value, label) in FACULTIES {
+        let target = query.toggled(Pick::Faculty, value).href();
+        all.push_str(&choice(&target, label, query.is_picked(Pick::Faculty, value)));
+        all.push(' ');
+    }
+    all.push_str("</div><div class=\"field\">Year level <div class=\"segments\" role=\"group\" aria-label=\"Year level\">");
+    all.push_str(&choice(&query.with_picks(Pick::Level, Vec::new()).href(), "Any", query.levels.is_empty()));
+    for level in LEVELS {
+        all.push(' ');
+        all.push_str(&choice(&query.toggled(Pick::Level, level).href(), level, query.is_picked(Pick::Level, level)));
+    }
+    all.push_str("</div></div>");
+    all.push_str(&picker(query, Pick::Semester, "Any semester", &SEMESTERS));
+    all.push_str(&picker(query, Pick::Campus, "Any campus", &CAMPUSES));
+
+    all.push_str("<div class=\"toggles\">");
+    for (label, reviewed) in [("Has reviews", Reviewed::Yes), ("No reviews yet", Reviewed::No)] {
+        all.push_str(&choice(&query.with_reviewed(reviewed).href(), label, query.reviewed == reviewed));
+        all.push(' ');
+    }
+    all.push_str(&choice(&query.with_offerings(!query.has_offerings).href(), "Has offerings", query.has_offerings));
+    all.push_str("</div>");
+    all
+}
+
+/// A picker's words: the first pick, then how many more.
+pub fn phrase(picked: &[String], none: &str) -> String {
+    match picked.len() {
+        0 => none.to_string(),
+        1 => picked[0].clone(),
+        count => format!("{} +{}", picked[0], count - 1),
+    }
+}
+
+fn picker(query: &UnitQuery, pick: Pick, none: &str, values: &[&str]) -> String {
+    let mut all = format!("<details class=\"pill\"><summary>{}</summary><ul>", escape(&phrase(query.picked(pick), none)));
+    for &value in values {
+        let target = query.toggled(pick, value).href();
+        all.push_str(&format!("<li>{}</li>", choice(&target, value, query.is_picked(pick, value))));
+    }
+    all.push_str("</ul></details>");
+    all
+}
+
+fn results(query: &UnitQuery, total: usize) -> String {
+    let noun = if total == 1 { "unit" } else { "units" };
+    let mut all = format!("<div class=\"results\"><h2>{} {}</h2>", thousands(total), noun);
+    if query.has_filters() {
+        all.push_str(&link(&query.cleared().href(), "Clear filters"));
+    }
+    all.push_str("<div class=\"field sort\">Sort by");
+    for sort in SORTS {
+        all.push(' ');
+        all.push_str(&choice(&query.with_sort(sort).href(), sort, query.sort.as_str() == sort));
+    }
+    all.push_str("</div></div>");
+    all
+}
+
+/// The numbers, from 0, of the up to five pages around the current one, as PrimeNG picks them.
+pub fn page_window(page: usize, pages: usize) -> (usize, usize) {
+    let shown = pages.min(5);
+    let start = page.saturating_sub(2).min(pages - shown);
+    (start, start + shown)
+}
+
+fn paginator(query: &UnitQuery, total: usize) -> String {
+    let limit = query.limit.max(1);
+    let pages = total.div_ceil(limit).max(1);
+    let page = query.page();
+    let (start, end) = page_window(page, pages);
+    let mut all = String::from("<nav class=\"paginator\" aria-label=\"Pages\">");
+    if page > 0 {
+        all.push_str(&step(query, 0, "\u{ab}", "First Page"));
+        all.push_str(&step(query, (page - 1).min(pages - 1), "\u{2039}", "Previous Page"));
+    }
+    for number in start..end {
+        all.push_str(&choice(&query.at_page(number).href(), &(number + 1).to_string(), number == page));
+        all.push(' ');
+    }
+    if page + 1 < pages {
+        all.push_str(&step(query, page + 1, "\u{203a}", "Next Page"));
+        all.push_str(&step(query, pages - 1, "\u{bb}", "Last Page"));
+    }
+    all.push_str("<span class=\"rows\">");
+    for rows in ROWS {
+        all.push_str(&choice(&query.with_rows(rows).href(), &rows.to_string(), rows == query.limit));
+        all.push(' ');
+    }
+    all.push_str("</span></nav>");
+    all
+}
+
+fn step(query: &UnitQuery, page: usize, icon: &str, name: &str) -> String {
+    format!("<a href=\"{}\" aria-label=\"{}\">{}</a> ", escape(&query.at_page(page).href()), name, icon)
+}

@@ -1,0 +1,36 @@
+// Not checked by any tool yet.
+//! The sign-in page, from `auth.component.html`.
+
+use crate::context::Context;
+use crate::forms::{form, Action};
+use crate::html::{escape, hidden, link};
+use crate::review_card::{card, ReviewView, Variant};
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+
+/// `most_liked` is what `GET /reviews/popular` gives, with authors and units.
+pub fn page(context: &Context, most_liked: &[ReviewView]) -> String {
+    let path = Route::Auth.path();
+    let mut body = String::from("<div class=\"split-container\"><div class=\"panel left\">");
+    // The original shows the list twice, for an endless scroll, and only on wide screens.
+    for view in most_liked {
+        body.push_str(&card(context, view, Variant::Compact, &path));
+    }
+    body.push_str("</div><div class=\"panel right\"><h3>Hi, Wanna sign in?</h3><p>Please use your monash student email</p>");
+
+    // TODO: Google's script has to fill `credential` with an ID token. Without it the server can only refuse or fake it.
+    let button = format!(
+        "{}<button type=\"submit\"><img src=\"/logos/google.svg\" alt=\"\" class=\"google-logo\"> <span>{}</span></button>",
+        hidden("credential", ""),
+        "Sign in with Google"
+    );
+    body.push_str(&form(context, &Action::SignIn, &Route::List.path(), &button));
+
+    body.push_str(&format!(
+        "<p class=\"privacy-note\">Read how we handle your data in our {}.</p><a class=\"browse-as-guest-link\" href=\"{}\">Browse as a guest</a></div></div>",
+        link(&Route::Privacy.path(), "privacy notice"),
+        escape(&Route::List.path())
+    ));
+    document(context, &Route::Auth, &Seo::plain(), &body)
+}

@@ -1,0 +1,203 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! The Angular UI of `frontend/src/app` as functions that return HTML. Each page takes a `Context` and its data, and
+//! gives a whole document. Links and forms replace what the original does in the browser.
+
+pub mod about;
+pub mod auth;
+pub mod changelog;
+pub mod context;
+pub mod forms;
+pub mod home;
+pub mod html;
+pub mod jobs;
+pub mod legal;
+pub mod not_found;
+pub mod notifications;
+pub mod options;
+pub mod query;
+pub mod review_card;
+pub mod review_form;
+pub mod route;
+pub mod seo;
+pub mod shell;
+pub mod text;
+pub mod unit_card;
+pub mod unit_list;
+pub mod unit_map;
+pub mod unit_overview;
+pub mod unit_query;
+pub mod user_profile;
+
+#[cfg(test)]
+mod tests {
+    use crate::context::Context;
+    use crate::forms::Action;
+    use crate::html::{escape, link, local_path, safe_url};
+    use crate::jobs::{filter_jobs, JobsQuery, Status};
+    use crate::notifications::split_message;
+    use crate::query::Query;
+    use crate::review_card::{highlight_units, ReviewView};
+    use crate::review_form::{overall, read, Dialog};
+    use crate::route::Route;
+    use crate::text::{circles, iso_date, long_date, one_decimal, short_date, thousands, time_ago};
+    use crate::unit_overview::{sort_reviews, OverviewPage, ReviewSort};
+    use crate::unit_query::{Pick, Reviewed, UnitQuery};
+    use store::model::{Job, Ratings, RequisiteGroup, Review, Unit, User};
+
+    fn context<'a>(viewer: Option<&'a User>) -> Context<'a> {
+        Context { viewer, notifications: &[], csrf_token: "token", now: 1_772_668_800_000, here: "/", notice: None }
+    }
+
+    #[test]
+    fn escapes_and_links() {
+        assert_eq!(escape("<a href='x'>&\""), "&lt;a href=&#39;x&#39;&gt;&amp;&quot;");
+        for url in ["https://a.b/c?d=e:f", "HTTP://a.b", "/list", "list?x=a:b", "#top"] {
+            assert_eq!(safe_url(url), Some(url));
+        }
+        for url in ["javascript:alert(1)", " JavaScript:x", "java\nscript:x", "data:text/html,x", "mailto:a@b", ""] {
+            assert_eq!(safe_url(url), None);
+        }
+        assert_eq!(link("javascript:x", "<b>"), "&lt;b&gt;");
+        assert_eq!(local_path("/unit/fit1045?a=1"), "/unit/fit1045?a=1");
+        for path in ["//evil.com", "/\\evil.com", "https://evil.com", ""] {
+            assert_eq!(local_path(path), "/");
+        }
+    }
+
+    #[test]
+    fn routes() {
+        assert_eq!(Route::parse("/"), Route::Home);
+        assert_eq!(Route::parse("/list?search=fit"), Route::List);
+        assert_eq!(Route::parse("/unit/fit1045/"), Route::Unit("fit1045".to_string()));
+        assert_eq!(Route::parse("/user/a%20b"), Route::User("a b".to_string()));
+        for path in ["/unit", "/unit/", "/unit/a/b", "/setu", "/List"] {
+            assert_eq!(Route::parse(path), Route::NotFound);
+        }
+        for route in [Route::Map("a/b?".to_string()), Route::Terms, Route::Privacy, Route::Changelog, Route::NotFound] {
+            assert_eq!(Route::parse(&route.path()), route);
+        }
+        assert!(Route::Jobs.hides_footer() && !Route::Home.hides_footer());
+    }
+
+    #[test]
+    fn actions() {
+        for action in [Action::SignIn, Action::Rename, Action::CreateReview("fit1045".to_string()), Action::Dislike(7)] {
+            assert_eq!(Action::parse(&action.path()), Some(action.clone()));
+        }
+        assert_eq!(Action::parse("/do/like/x"), None);
+    }
+
+    #[test]
+    fn unit_list_url() {
+        let url = "search=a%26b&faculty=Arts&faculty=Law&level=2&reviews=no&offered=yes&sort=Alphabetic&page=3";
+        let query = UnitQuery::from_query(&Query::parse(url));
+        assert_eq!(query.search, "a&b");
+        assert_eq!(query.faculties, ["Arts", "Law"]);
+        assert_eq!((query.reviewed, query.has_offerings, query.offset), (Reviewed::No, true, 48));
+        assert_eq!(query.href(), format!("/list?{}", url));
+        assert_eq!(UnitQuery::from_query(&query.to_query()), query);
+
+        let next = query.toggled(Pick::Faculty, "Arts");
+        assert_eq!((next.faculties.len(), next.offset), (1, 0));
+        assert_eq!(query.with_rows(48).page(), 1);
+        assert!(!query.cleared().has_filters() && query.cleared().search == "a&b");
+        assert_eq!(UnitQuery::from_query(&Query::parse("page=-2&rows=7")), UnitQuery::new());
+    }
+
+    #[test]
+    fn numbers_and_dates() {
+        assert_eq!(one_decimal(4.25), "4.3");
+        assert_eq!(thousands(1234567), "1,234,567");
+        assert_eq!(iso_date(1_772_668_800_000), "2026-03-05");
+        assert_eq!(iso_date(-86_400_000), "1969-12-31");
+        assert_eq!(long_date(951_782_400_000), "29 February 2000");
+        assert_eq!(short_date("2026-03-05"), "5 Mar 2026");
+        assert_eq!(time_ago(0, 59_000), "just now");
+        assert_eq!(time_ago(0, 7_200_000), "2 hours ago");
+        assert_eq!(time_ago(0, 86_400_000), "yesterday");
+        assert!(circles(5).contains("\u{25cf}\u{25cf}\u{25d0}\u{25cb}\u{25cb}"));
+    }
+
+    #[test]
+    fn highlights_units() {
+        assert_eq!(
+            highlight_units("<b> Fit1045, xfit1045"),
+            "&lt;b&gt; <a href=\"/unit/fit1045\" target=\"_blank\">FIT1045</a>, xfit1045"
+        );
+        assert_eq!(highlight_units("\u{e9}"), "\u{e9}");
+    }
+
+    #[test]
+    fn notification_parts() {
+        let parts = split_message("anika liked your review on FIT2004", "anika");
+        assert_eq!((parts.name.as_str(), parts.text.as_str(), parts.code.as_str()), ("anika", "liked your review on", "FIT2004"));
+        assert_eq!(split_message("Welcome", "anika").text, "Welcome");
+    }
+
+    #[test]
+    fn review_fields() {
+        assert_eq!(overall(10, 0, 7), 9);
+        assert_eq!(overall(0, 0, 0), 0);
+        let sent = "title=Hi&description=Good+unit&semester=First+semester&year=2025&contentRating=3.5&facultyRating=0&relevancyRating=5";
+        let draft = read(&Query::parse(sent)).unwrap();
+        assert_eq!(draft.description, "Good unit");
+        assert_eq!(draft.ratings, Ratings { overall: 9, relevancy: 10, faculty: 0, content: 7 });
+        assert!(read(&Query::parse(&sent.replace("=5", "=5.5"))).is_none());
+    }
+
+    #[test]
+    fn jobs_open_first() {
+        let job = |is_open: bool, role: &str| Job { is_open, role_types: vec![role.to_string()], ..Job::default() };
+        let jobs = [job(false, "Club"), job(true, "Team"), job(true, "Club")];
+        let mut query = JobsQuery { status: Status::All, role: None, job: None };
+        assert_eq!(filter_jobs(&jobs, &query), [1, 2, 0]);
+        query.role = Some("Club".to_string());
+        assert_eq!(filter_jobs(&jobs, &query), [2, 0]);
+    }
+
+    #[test]
+    fn overview() {
+        let user = User { id: 1, username: "<anika>".to_string(), ..User::default() };
+        let unit = Unit { unit_code: "fit1045".to_string(), name: "Algorithms".to_string(), ..Unit::default() };
+        let review = |id: u64, likes: u32| Review {
+            id,
+            likes,
+            author: 1,
+            description: "</script><script>".to_string(),
+            ..Review::default()
+        };
+        let (first, second) = (review(1, 0), review(2, 3));
+        let views = [
+            ReviewView { review: &first, author: Some(&user), unit: Some(&unit) },
+            ReviewView { review: &second, author: Some(&user), unit: Some(&unit) },
+        ];
+        assert_eq!(sort_reviews(&views, ReviewSort::MostLikes)[0].review.id, 2);
+
+        let input =
+            OverviewPage { unit: &unit, reviews: &views, sort: ReviewSort::MostLikes, has_map: false, dialog: Dialog::New };
+        let guest = crate::unit_overview::page(&context(None), &input);
+        assert!(guest.contains("You must be logged in to write a review.") && guest.contains("2 reviews"));
+        assert!(!guest.contains("<anika>") && !guest.contains("</script><script>"));
+        assert!(!guest.contains("Review for FIT1045") && !guest.contains("CONNECT WITH US"));
+        let own = crate::unit_overview::page(&context(Some(&user)), &input);
+        assert!(own.contains("You have already reviewed this unit.") && own.contains("/do/delete-review/2"));
+    }
+
+    #[test]
+    fn map() {
+        let group = RequisiteGroup { num_req: 1, units: vec!["mat1830".to_string(), "fit1045".to_string()] };
+        let mut unit = Unit { unit_code: "fit2004".to_string(), ..Unit::default() };
+        unit.requisites.prerequisites = vec![group];
+        let input = crate::unit_map::MapPage { unit: &unit, parents: &[] };
+        let page = crate::unit_map::page(&context(None), &input);
+        assert!(page.contains("<dd> MAT1830, FIT1045</dd>") && page.contains("1 of the above"));
+        assert_eq!(page.split("<line ").count(), 3);
+    }
+
+    #[test]
+    fn changelog_headings() {
+        assert_eq!(crate::changelog::heading(7, 0, 0, 2026), "July 2026");
+        assert_eq!(crate::changelog::heading(0, 1, 3, 2025), "January \u{2013} March 2025");
+    }
+}

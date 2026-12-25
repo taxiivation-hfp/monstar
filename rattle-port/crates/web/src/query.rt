@@ -1,0 +1,107 @@
+// Not checked by any tool yet.
+//! Query strings and form bodies, which `ActivatedRoute` and `Router` handle in the original.
+
+/// Keys and values in order. A key may repeat.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Query {
+    pub pairs: Vec<(String, String)>,
+}
+
+impl Query {
+    /// Reads `a=1&b=2`, without the `?`. It also reads the body of a form.
+    pub fn parse(text: &str) -> Query {
+        let mut pairs = Vec::new();
+        for part in text.split('&') {
+            if part.is_empty() {
+                continue;
+            }
+            let (key, value) = part.split_once('=').unwrap_or((part, ""));
+            pairs.push((decode(key, true), decode(value, true)));
+        }
+        Query { pairs }
+    }
+
+    /// The first value of `key`.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        for (name, value) in &self.pairs {
+            if name.as_str() == key {
+                return Some(value.as_str());
+            }
+        }
+        None
+    }
+
+    pub fn get_all(&self, key: &str) -> Vec<String> {
+        let mut values = Vec::new();
+        for (name, value) in &self.pairs {
+            if name.as_str() == key {
+                values.push(value.clone());
+            }
+        }
+        values
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+
+    pub fn push(&mut self, key: &str, value: &str) {
+        self.pairs.push((key.to_string(), value.to_string()));
+    }
+
+    /// `path?a=1&b=2`
+    pub fn href(&self, path: &str) -> String {
+        let mut all = path.to_string();
+        for (at, (key, value)) in self.pairs.iter().enumerate() {
+            all.push(if at == 0 { '?' } else { '&' });
+            all.push_str(&encode(key));
+            all.push('=');
+            all.push_str(&encode(value));
+        }
+        all
+    }
+}
+
+/// `encodeURIComponent`
+pub fn encode(text: &str) -> String {
+    let mut all = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => all.push(byte as char),
+            _ if byte.is_ascii_alphanumeric() => all.push(byte as char),
+            _ => all.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    all
+}
+
+/// Undoes `encode`. A bad `%` stays as it is, and so does a text whose bytes aren't UTF-8.
+pub fn decode(text: &str, plus_is_space: bool) -> String {
+    let bytes = text.as_bytes();
+    let mut all: Vec<u8> = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' && at + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex(bytes[at + 1]), hex(bytes[at + 2])) {
+                all.push(high * 16 + low);
+                at += 3;
+                continue;
+            }
+        }
+        all.push(if plus_is_space && bytes[at] == b'+' { b' ' } else { bytes[at] });
+        at += 1;
+    }
+    match String::from_utf8(all) {
+        Ok(decoded) => decoded,
+        Err(_) => text.to_string(),
+    }
+}
+
+fn hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}

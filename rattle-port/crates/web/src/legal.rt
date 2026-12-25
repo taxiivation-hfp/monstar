@@ -1,0 +1,48 @@
+// Not checked by any tool yet.
+//! The headings of `terms-and-conds.component.html` and `privacy.component.html`.
+
+use crate::context::Context;
+use crate::html::escape;
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+
+const TERMS: [&str; 7] = [
+    "1. About This Platform",
+    "2. Content Guidelines",
+    "3. Prohibited Content",
+    "4. Legal and Ethical Responsibilites",
+    "5. Content Ownership and Use",
+    "6. Disclaimer",
+    "7. Agreement to Terms",
+];
+
+const PRIVACY: [&str; 6] = [
+    "1. What We Collect",
+    "2. Where Your Data Lives",
+    "3. Who Can See Your Data",
+    "4. How We Protect It",
+    "5. How Long We Keep It",
+    "6. Seeing, Correcting and Deleting Your Data",
+];
+
+const MAIL: &str = "<a href=\"mailto:monstarapp@gmail.com\">monstarapp@gmail.com</a>";
+
+pub fn terms_page(context: &Context) -> String {
+    page(context, &Route::Terms, "Terms & Conditions", &TERMS, "For inquiries, contact us here", "")
+}
+
+pub fn privacy_page(context: &Context) -> String {
+    page(context, &Route::Privacy, "Privacy", &PRIVACY, "For questions or complaints about your data, email", ".")
+}
+
+fn page(context: &Context, route: &Route, title: &str, headings: &[&str], contact: &str, end: &str) -> String {
+    let mut body = format!("<h1>{}</h1>", escape(title));
+    // TODO: the long text under each heading, 147 and 291 lines of HTML, isn't copied. Without it these pages
+    // aren't the site's terms or its privacy notice.
+    for heading in headings {
+        body.push_str(&format!("<h2>{}</h2>", escape(heading)));
+    }
+    body.push_str(&format!("<h2>Contact Us</h2><p>{} {}{}</p>", contact, MAIL, end));
+    document(context, route, &Seo::plain(), &body)
+}

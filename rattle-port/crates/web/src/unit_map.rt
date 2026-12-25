@@ -1,0 +1,168 @@
+// Not checked by any tool yet.
+//! A unit's prerequisites and the units that need it, from `unit-map.component.html`. `pathways` makes the graph.
+//! The original lays it out with dagre. Here prerequisites, unit and parents are three columns.
+
+use crate::context::Context;
+use crate::html::{escape, link};
+use crate::route::Route;
+use crate::seo::Seo;
+use crate::shell::document;
+use pathways::{EdgeKind, NodeKind, UnitMap};
+use store::model::Unit;
+
+const COLUMN: usize = 200;
+const ROW: usize = 50;
+const WIDTH: usize = 90;
+const HEIGHT: usize = 30;
+
+pub struct MapPage<'a> {
+    pub unit: &'a Unit,
+    /// The units that list `unit` as a prerequisite.
+    pub parents: &'a [&'a Unit],
+}
+
+/// What `pathways` needs of a unit.
+pub fn pathways_unit(unit: &Unit) -> pathways::Unit {
+    let mut prerequisites = Vec::new();
+    for group in &unit.requisites.prerequisites {
+        let mut units = Vec::new();
+        for code in &group.units {
+            units.push(code.as_bytes().to_vec());
+        }
+        prerequisites.push(pathways::Group { num_req: group.num_req as usize, units });
+    }
+    pathways::Unit { code: unit.unit_code.as_bytes().to_vec(), name: unit.name.as_bytes().to_vec(), prerequisites }
+}
+
+// TODO: no reset, centring, zoom or change of layout, which need a script.
+
+pub fn page(context: &Context, input: &MapPage) -> String {
+    let unit = input.unit;
+    let mut parents = Vec::new();
+    for parent in input.parents {
+        parents.push(pathways_unit(parent));
+    }
+    let map = pathways::assemble(&pathways_unit(unit), parents.as_slice());
+    let body = format!("{}{}", sidebar(unit, &map), graph(&map));
+    document(context, &Route::Map(unit.unit_code.clone()), &Seo::plain(), &body)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap_or_default()
+}
+
+/// Each label starts with a space already.
+fn joined(labels: &[Vec<u8>]) -> String {
+    let mut all = String::new();
+    for (at, label) in labels.iter().enumerate() {
+        if at > 0 {
+            all.push(',');
+        }
+        all.push_str(&text(label));
+    }
+    all
+}
+
+fn sidebar(unit: &Unit, map: &UnitMap) -> String {
+    let code = unit.unit_code.to_uppercase();
+    let mut all = format!(
+        "<section class=\"unit-info\"><h1>{}</h1>{}<h3>{}</h3><dl>",
+        escape(&code),
+        link(&Route::Unit(unit.unit_code.clone()).path(), "Go back"),
+        escape(&unit.name)
+    );
+    let prerequisites =
+        if map.prerequisite_labels.is_empty() { "None".to_string() } else { joined(&map.prerequisite_labels) };
+    let needed =
+        if map.prerequisite_num_req > 0 { map.prerequisite_num_req.to_string() } else { "None".to_string() };
+    let parents_tip = format!("Parent units are units where {} is a prerequisite.", code);
+    for (label, tip, value) in [
+        ("Credit Points", "The number of credit points this unit is worth.", unit.credit_points.to_string()),
+        ("Prerequisites", "Prerequisites are units that must be completed before this unit.", prerequisites),
+        (
+            "No. of Prerequisites",
+            "The number of prerequisites needed to be completed before this unit.",
+            format!("{} of the above", needed),
+        ),
+        ("Parent Units", parents_tip.as_str(), joined(&map.parent_labels)),
+    ] {
+        all.push_str(&format!("<dt title=\"{}\">{}</dt><dd>{}</dd>", escape(tip), label, escape(&value)));
+    }
+    all.push_str("</dl></section>");
+    all
+}
+
+struct Place<'a> {
+    id: &'a [u8],
+    x: usize,
+    y: usize,
+}
+
+/// Where the first node with this id is. A code in two groups has two nodes, and its edges meet at the first.
+fn place_of(places: &[Place], id: &[u8]) -> (usize, usize) {
+    for place in places {
+        if place.id == id {
+            return (place.x, place.y);
+        }
+    }
+    (0, 0)
+}
+
+pub fn graph(map: &UnitMap) -> String {
+    let rows = map.prerequisite_labels.len().max(map.parent_labels.len()).max(1);
+    let mut places: Vec<Place> = Vec::new();
+    let mut nodes = String::new();
+    let mut before = 0;
+    let mut after = 0;
+    for node in &map.nodes {
+        let (class, x, y) = match node.kind {
+            NodeKind::Current => ("current", COLUMN, (rows - 1) * ROW / 2),
+            NodeKind::Prerequisite => {
+                before += 1;
+                ("prerequisite", 0, (before - 1) * ROW)
+            }
+            NodeKind::Parent => {
+                after += 1;
+                ("parent", 2 * COLUMN, (after - 1) * ROW)
+            }
+        };
+        nodes.push_str(&format!(
+            "<g class=\"node {}\"><title>{}</title><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"8\" fill=\"none\" stroke=\"currentColor\"/><text x=\"{}\" y=\"{}\" text-anchor=\"middle\" dominant-baseline=\"middle\">{}</text></g>",
+            class,
+            escape(&text(&node.name)),
+            x,
+            y,
+            WIDTH,
+            HEIGHT,
+            x + WIDTH / 2,
+            y + HEIGHT / 2,
+            escape(&text(&node.label))
+        ));
+        places.push(Place { id: node.id.as_slice(), x, y });
+    }
+
+    let mut edges = String::new();
+    for edge in &map.edges {
+        let class = match edge.kind {
+            EdgeKind::FromPrerequisite => "prerequisite",
+            EdgeKind::ToParent => "parent",
+        };
+        let from = place_of(&places, &edge.source);
+        let to = place_of(&places, &edge.target);
+        edges.push_str(&format!(
+            "<line class=\"edge {}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"currentColor\" marker-end=\"url(#arrow)\"/>",
+            class,
+            from.0 + WIDTH,
+            from.1 + HEIGHT / 2,
+            to.0,
+            to.1 + HEIGHT / 2
+        ));
+    }
+    format!(
+        "<svg class=\"graph\" role=\"img\" aria-label=\"Unit map\" viewBox=\"-5 -5 {} {}\"><defs><marker id=\"arrow\" viewBox=\"0 -5 10 10\" refX=\"10\" refY=\"0\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,-5L10,0L0,5\"/></marker></defs>{}{}</svg>",
+        2 * COLUMN + WIDTH + 10,
+        (rows - 1) * ROW + HEIGHT + 10,
+        edges,
+        nodes
+    )
+}

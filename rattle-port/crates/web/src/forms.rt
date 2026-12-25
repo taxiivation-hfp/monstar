@@ -1,0 +1,83 @@
+// Not checked by any tool yet.
+//! What a page can ask the server to change. The original sends these from services by PUT, PATCH and DELETE.
+//! A form can only POST, so each has a path of its own.
+
+use crate::context::Context;
+use crate::html::{escape, hidden};
+use crate::query::{decode, encode};
+use store::model::Id;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Field `credential`
+    SignIn,
+    SignOut,
+    DeleteAccount,
+    /// Field `username`
+    Rename,
+    /// On a unit code. `review_form::read` reads its fields.
+    CreateReview(String),
+    /// The same fields
+    EditReview(Id),
+    DeleteReview(Id),
+    Like(Id),
+    Dislike(Id),
+    DismissNotification(Id),
+    ClearNotifications,
+}
+
+impl Action {
+    pub fn path(&self) -> String {
+        match self {
+            Action::SignIn => "/do/sign-in".to_string(),
+            Action::SignOut => "/do/sign-out".to_string(),
+            Action::DeleteAccount => "/do/delete-account".to_string(),
+            Action::Rename => "/do/rename".to_string(),
+            Action::CreateReview(code) => format!("/do/create-review/{}", encode(code)),
+            Action::EditReview(id) => format!("/do/edit-review/{}", id),
+            Action::DeleteReview(id) => format!("/do/delete-review/{}", id),
+            Action::Like(id) => format!("/do/like/{}", id),
+            Action::Dislike(id) => format!("/do/dislike/{}", id),
+            Action::DismissNotification(id) => format!("/do/dismiss-notification/{}", id),
+            Action::ClearNotifications => "/do/clear-notifications".to_string(),
+        }
+    }
+
+    /// Reads the path of a POST.
+    pub fn parse(path: &str) -> Option<Action> {
+        let rest = path.strip_prefix("/do/")?;
+        let Some((name, argument)) = rest.split_once('/') else {
+            return match rest {
+                "sign-in" => Some(Action::SignIn),
+                "sign-out" => Some(Action::SignOut),
+                "delete-account" => Some(Action::DeleteAccount),
+                "rename" => Some(Action::Rename),
+                "clear-notifications" => Some(Action::ClearNotifications),
+                _ => None,
+            };
+        };
+        if name == "create-review" {
+            return if argument.is_empty() { None } else { Some(Action::CreateReview(decode(argument, false))) };
+        }
+        let id = argument.parse::<u64>().ok()?;
+        match name {
+            "edit-review" => Some(Action::EditReview(id)),
+            "delete-review" => Some(Action::DeleteReview(id)),
+            "like" => Some(Action::Like(id)),
+            "dislike" => Some(Action::Dislike(id)),
+            "dismiss-notification" => Some(Action::DismissNotification(id)),
+            _ => None,
+        }
+    }
+}
+
+/// A form around HTML that is already safe. The server has to pass `return_to` through `html::local_path`.
+pub fn form(context: &Context, action: &Action, return_to: &str, inner: &str) -> String {
+    format!(
+        "<form method=\"post\" action=\"{}\">{}{}{}</form>",
+        escape(&action.path()),
+        hidden("_csrf", context.csrf_token),
+        hidden("return_to", return_to),
+        inner
+    )
+}

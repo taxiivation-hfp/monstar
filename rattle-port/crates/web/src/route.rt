@@ -1,0 +1,87 @@
+// Not checked by any tool yet.
+//! The 12 routes of `app.routes.ts`.
+
+use crate::query::{decode, encode};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Route {
+    Home,
+    Auth,
+    List,
+    /// By username
+    User(String),
+    /// By unit code
+    Unit(String),
+    /// By unit code
+    Map(String),
+    Terms,
+    Privacy,
+    Jobs,
+    About,
+    Changelog,
+    /// `**`, every other path
+    NotFound,
+}
+
+impl Route {
+    /// Reads a path. A query and a fragment are ignored, and so is one slash at the end.
+    pub fn parse(url: &str) -> Route {
+        let end = url.find(|letter: char| letter == '?' || letter == '#').unwrap_or(url.len());
+        let path = &url[..end];
+        let path = path.strip_prefix('/').unwrap_or(path);
+        let path = path.strip_suffix('/').unwrap_or(path);
+        let mut parts: Vec<String> = Vec::new();
+        for part in path.split('/') {
+            parts.push(decode(part, false));
+        }
+        if parts.len() == 1 {
+            return match parts[0].as_str() {
+                "" => Route::Home,
+                "auth" => Route::Auth,
+                "list" => Route::List,
+                "terms-and-conditions" => Route::Terms,
+                "privacy" => Route::Privacy,
+                "jobs" => Route::Jobs,
+                "about" => Route::About,
+                "changelog" => Route::Changelog,
+                _ => Route::NotFound,
+            };
+        }
+        if parts.len() == 2 && !parts[1].is_empty() {
+            let name = parts[1].clone();
+            return match parts[0].as_str() {
+                "user" => Route::User(name),
+                "unit" => Route::Unit(name),
+                "map" => Route::Map(name),
+                _ => Route::NotFound,
+            };
+        }
+        Route::NotFound
+    }
+
+    /// The path, ready for a URL. `NotFound` gives a path that no route has.
+    pub fn path(&self) -> String {
+        match self {
+            Route::Home => "/".to_string(),
+            Route::Auth => "/auth".to_string(),
+            Route::List => "/list".to_string(),
+            Route::User(name) => format!("/user/{}", encode(name)),
+            Route::Unit(code) => format!("/unit/{}", encode(code)),
+            Route::Map(code) => format!("/map/{}", encode(code)),
+            Route::Terms => "/terms-and-conditions".to_string(),
+            Route::Privacy => "/privacy".to_string(),
+            Route::Jobs => "/jobs".to_string(),
+            Route::About => "/about".to_string(),
+            Route::Changelog => "/changelog".to_string(),
+            Route::NotFound => "/404".to_string(),
+        }
+    }
+
+    /// `data: { hideFooter: true }`
+    pub fn hides_footer(&self) -> bool {
+        match self {
+            Route::Unit(_) | Route::Jobs => true,
+            _ => false,
+        }
+    }
+}

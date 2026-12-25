@@ -1,0 +1,157 @@
+// Not checked by any tool yet.
+//! Titles, meta tags and structured data, from `seo.service.ts` and the head of `index.html`.
+//! The original changes a loaded page's tags. Here a page's tags replace the defaults before it is sent.
+
+use crate::html::escape;
+use crate::options::BASE_URL;
+use json::Value;
+
+pub struct Seo {
+    pub title: String,
+    /// Keys that start with `og:` become `property` tags, the rest `name` tags.
+    pub tags: Vec<(&'static str, String)>,
+    pub canonical: Option<String>,
+    pub json_ld: Option<Value>,
+}
+
+const DEFAULTS: [(&str, &str); 18] = [
+    ("description", "MonSTAR - Browse, Review, and Share Feedback on Monash University Units"),
+    (
+        "keywords",
+        "Monash University, Monash, student reviews, Monash reviews, Monash units, MonSTAR, WIRED Monash",
+    ),
+    ("author", "WIRED Monash"),
+    ("og:site_name", "MonSTAR"),
+    ("og:type", "website"),
+    ("og:locale", "en_AU"),
+    ("og:title", "MonSTAR | Student Reviews for Monash University Units"),
+    (
+        "og:description",
+        "Find honest reviews of Monash University units from fellow students. Discover the best units for your degree path.",
+    ),
+    ("og:url", "https://monstar.wired.org.au/"),
+    ("og:image", "https://monstar.wired.org.au/social-preview.png"),
+    ("og:image:width", "1200"),
+    ("og:image:height", "630"),
+    ("og:image:alt", "MonSTAR \u{2014} browse and review Monash University units"),
+    ("twitter:card", "summary_large_image"),
+    ("twitter:title", "MonSTAR - Monash Student Unit Reviews"),
+    ("twitter:description", "Find the best Monash University units based on student reviews and ratings."),
+    ("twitter:image", "https://monstar.wired.org.au/social-preview.png"),
+    ("twitter:url", "https://monstar.wired.org.au/"),
+];
+
+impl Seo {
+    pub fn new(title: &str, tags: &[(&'static str, &str)]) -> Seo {
+        let mut all = Vec::new();
+        for (key, content) in tags {
+            all.push((*key, content.to_string()));
+        }
+        Seo { title: title.to_string(), tags: all, canonical: None, json_ld: None }
+    }
+
+    /// For the pages that set no tags of their own.
+    pub fn plain() -> Seo {
+        Seo::new("MonSTAR | Browse and Review Monash University Units", &[])
+    }
+
+    /// The inside of `<head>`.
+    pub fn head(&self) -> String {
+        let mut head = String::from("<meta charset=\"utf-8\">");
+        head.push_str(&format!("<title>{}</title>", escape(&self.title)));
+        head.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+        head.push_str("<meta name=\"robots\" content=\"index, follow\">");
+        for (key, usual) in DEFAULTS {
+            let mut content = usual;
+            for (name, own) in &self.tags {
+                if *name == key {
+                    content = own.as_str();
+                }
+            }
+            head.push_str(&tag(key, content));
+        }
+        for (name, own) in &self.tags {
+            if !DEFAULTS.iter().any(|usual| usual.0 == *name) {
+                head.push_str(&tag(*name, own));
+            }
+        }
+        let home = format!("{}/", BASE_URL);
+        let canonical = match &self.canonical {
+            Some(url) => url.as_str(),
+            None => home.as_str(),
+        };
+        head.push_str(&format!("<link rel=\"canonical\" href=\"{}\">", escape(canonical)));
+        head.push_str("<link rel=\"icon\" type=\"image/x-icon\" href=\"/favicon.ico\">");
+        head.push_str(&script(&website()));
+        head.push_str(&script(&organisation()));
+        if let Some(data) = &self.json_ld {
+            head.push_str(&script(data));
+        }
+        head
+    }
+}
+
+fn tag(key: &str, content: &str) -> String {
+    let kind = if key.starts_with("og:") { "property" } else { "name" };
+    format!("<meta {}=\"{}\" content=\"{}\">", kind, escape(key), escape(content))
+}
+
+/// Structured data. In JSON a `<` is always inside a string, so escaping it there keeps a review from closing the tag.
+pub fn script(data: &Value) -> String {
+    let safe = json::stringify(data).replace("<", "\\u003c");
+    format!("<script type=\"application/ld+json\">{}</script>", safe)
+}
+
+fn website() -> Value {
+    Value::object(vec![
+        ("@context", Value::text("https://schema.org")),
+        ("@type", Value::text("WebSite")),
+        ("name", Value::text("MonSTAR")),
+        ("url", Value::text("https://monstar.wired.org.au/")),
+        ("description", Value::text("Student Reviews for Monash University Units")),
+        (
+            "potentialAction",
+            Value::object(vec![
+                ("@type", Value::text("SearchAction")),
+                ("target", Value::text("https://monstar.wired.org.au/list?search={search_term_string}")),
+                ("query-input", Value::text("required name=search_term_string")),
+            ]),
+        ),
+    ])
+}
+
+fn organisation() -> Value {
+    Value::object(vec![
+        ("@context", Value::text("https://schema.org")),
+        ("@type", Value::text("Organization")),
+        ("name", Value::text("MonSTAR")),
+        ("url", Value::text(BASE_URL)),
+        (
+            "logo",
+            Value::object(vec![
+                ("@type", Value::text("ImageObject")),
+                ("url", Value::text("https://monstar.wired.org.au/favicon.png")),
+                ("width", Value::text("256")),
+                ("height", Value::text("256")),
+                ("caption", Value::text("MonSTAR Logo")),
+            ]),
+        ),
+        (
+            "sameAs",
+            Value::Array(vec![
+                Value::text("https://www.facebook.com/wiredmonash"),
+                Value::text("https://www.instagram.com/wiredmonash"),
+                Value::text("https://twitter.com/wiredmonash"),
+                Value::text("https://www.linkedin.com/company/wired-monash"),
+            ]),
+        ),
+        (
+            "parentOrganization",
+            Value::object(vec![
+                ("@type", Value::text("Organization")),
+                ("name", Value::text("WIRED Monash")),
+                ("url", Value::text("https://wired.org.au")),
+            ]),
+        ),
+    ])
+}

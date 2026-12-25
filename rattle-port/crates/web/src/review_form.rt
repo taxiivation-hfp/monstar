@@ -1,0 +1,175 @@
+// Not checked by any tool yet.
+//! Writing and editing a review, from `write-review-unit.component.html`. The original asks one question at a time
+//! in a dialog, which needs a script. Here all the questions are in one form.
+
+use crate::context::Context;
+use crate::forms::{form, Action};
+use crate::html::{button, escape, link, option};
+use crate::options::SEMESTERS;
+use crate::query::Query;
+use crate::review_card::{is_author, ReviewView};
+use crate::text::{date, short_decimal};
+use store::model::{Id, Ratings, Review, Unit};
+
+/// Which form is open, from `?review=new` or `?edit=ID`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dialog {
+    Closed,
+    New,
+    Edit(Id),
+}
+
+impl Dialog {
+    pub fn from_query(query: &Query) -> Dialog {
+        if query.get("review") == Some("new") {
+            return Dialog::New;
+        }
+        if let Some(id) = query.get("edit") {
+            if let Ok(id) = id.parse::<u64>() {
+                return Dialog::Edit(id);
+            }
+        }
+        Dialog::Closed
+    }
+}
+
+/// The fields of a sent form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft {
+    pub title: String,
+    pub description: String,
+    pub semester: String,
+    pub year: u32,
+    /// `overall` is `overall(..)` of the others.
+    pub ratings: Ratings,
+}
+
+/// The form that `dialog` asks for, if the viewer may use it. `page` is where it leads back to.
+pub fn dialog(context: &Context, dialog: Dialog, unit: Option<&Unit>, reviews: &[ReviewView], page: &str) -> String {
+    match dialog {
+        Dialog::Closed => String::new(),
+        Dialog::New => {
+            let reviewed = reviews.iter().any(|view| is_author(context.viewer, view.review));
+            match unit {
+                Some(unit) if context.viewer.is_some() && !reviewed => write_review(context, unit, None, page),
+                _ => String::new(),
+            }
+        }
+        Dialog::Edit(id) => {
+            for view in reviews {
+                if view.review.id == id && is_author(context.viewer, view.review) {
+                    if let Some(unit) = view.unit.or(unit) {
+                        return write_review(context, unit, Some(view.review), page);
+                    }
+                }
+            }
+            String::new()
+        }
+    }
+}
+
+/// A blank form, or one that edits `review`.
+pub fn write_review(context: &Context, unit: &Unit, review: Option<&Review>, page: &str) -> String {
+    let blank = Review { semester: SEMESTERS[0].to_string(), ..Review::default() };
+    let this_year = date(context.now).year as u32;
+    let editing = review.is_some();
+    let filled = review.unwrap_or(&blank);
+    let year = if editing { filled.year } else { this_year };
+
+    let mut fields = format!(
+        "<label>Give your review a title (sum it up)<input name=\"title\" value=\"{}\" placeholder=\"Enter your title\" autocomplete=\"off\" required></label>",
+        escape(&filled.title)
+    );
+    fields.push_str(&format!(
+        "<label>Describe your experience with this unit<textarea name=\"description\" placeholder=\"Enter your description\" autocomplete=\"off\" required>\n{}</textarea></label>",
+        escape(&filled.description)
+    ));
+    fields.push_str("<label>What semester did you take this unit?<select name=\"semester\">");
+    for semester in SEMESTERS {
+        fields.push_str(&option(semester, semester, filled.semester.as_str() == semester));
+    }
+    fields.push_str("</select></label><label>What year did you take this unit?<select name=\"year\">");
+    for back in 0..=10 {
+        let shown = (this_year - back).to_string();
+        fields.push_str(&option(&shown, &shown, this_year - back == year));
+    }
+    // An old review's year may have left the list, and saving must not change it.
+    if year + 10 < this_year || year > this_year {
+        let shown = year.to_string();
+        fields.push_str(&option(&shown, &shown, true));
+    }
+    fields.push_str("</select></label>");
+    for (name, question, value) in [
+        ("contentRating", "How much did you enjoy this unit?", filled.ratings.content),
+        ("facultyRating", "How manageable was the unit content?", filled.ratings.faculty),
+        ("relevancyRating", "How useful was it for your future career or studies?", filled.ratings.relevancy),
+    ] {
+        fields.push_str(&format!(
+            "<label>{}<input type=\"range\" name=\"{}\" min=\"0\" max=\"5\" step=\"0.5\" value=\"{}\"></label>",
+            question,
+            name,
+            short_decimal(value as f64 / 2.0)
+        ));
+    }
+    fields.push_str(&format!("<p>Ready to {} your review?</p>", if editing { "edit" } else { "post" }));
+    fields.push_str(&button(if editing { "Edit" } else { "Post" }, "", true));
+    fields.push_str(&link(page, "\u{d7}"));
+
+    // TODO: the original stops the keys { } / > < + \ * while typing. Escaping makes that needless for safety.
+    // TODO: no keyboard rating (1 to 0) and no steps ([ and ]), which need a script.
+    let action = match review {
+        Some(review) => Action::EditReview(review.id),
+        None => Action::CreateReview(unit.unit_code.clone()),
+    };
+    format!(
+        "<section class=\"write-review\"><h2>Review for {}</h2>{}</section>",
+        escape(&unit.unit_code.to_uppercase()),
+        form(context, &action, page, &fields)
+    )
+}
+
+/// The mean of the ratings that aren't 0. The original keeps one decimal, and the store keeps half stars.
+pub fn overall(content: u8, faculty: u8, relevancy: u8) -> u8 {
+    let mut sum = 0u32;
+    let mut count = 0u32;
+    for rating in [content, faculty, relevancy] {
+        if rating > 0 {
+            sum += rating as u32;
+            count += 1;
+        }
+    }
+    if count == 0 { 0 } else { ((2 * sum + count) / (2 * count)) as u8 }
+}
+
+/// Reads a sent form. `None` if a field is missing or isn't one of the choices.
+pub fn read(fields: &Query) -> Option<Draft> {
+    let title = fields.get("title")?.trim();
+    let description = fields.get("description")?.trim();
+    let semester = fields.get("semester")?;
+    if title.is_empty() || description.is_empty() || !SEMESTERS.contains(&semester) {
+        return None;
+    }
+    let year = fields.get("year")?.parse::<u32>().ok()?;
+    let content = half_stars(fields.get("contentRating")?)?;
+    let faculty = half_stars(fields.get("facultyRating")?)?;
+    let relevancy = half_stars(fields.get("relevancyRating")?)?;
+    Some(Draft {
+        title: title.to_string(),
+        description: description.to_string(),
+        semester: semester.to_string(),
+        year,
+        ratings: Ratings { overall: overall(content, faculty, relevancy), relevancy, faculty, content },
+    })
+}
+
+/// `3.5` as 7
+fn half_stars(text: &str) -> Option<u8> {
+    let (whole, half) = match text.split_once('.') {
+        Some((whole, "5")) => (whole, 1),
+        Some((whole, "0")) => (whole, 0),
+        Some(_) => return None,
+        None => (text, 0),
+    };
+    let whole = whole.parse::<u8>().ok()?;
+    if whole < 5 || (whole == 5 && half == 0) { Some(whole * 2 + half) } else { None }
+}
