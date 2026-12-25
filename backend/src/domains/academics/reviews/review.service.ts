@@ -13,6 +13,7 @@ import {
   Error422Unprocessable,
 } from '@shared/errors/errors';
 
+import { checkNumbers } from './review.numbers';
 import ReviewRepository from './review.repository';
 import type { IReview } from './review.types';
 
@@ -103,6 +104,8 @@ class ReviewService {
     const author = await UserRepository.findById(reviewData.author);
     if (!author) throw new Error404NotFound('User not found');
 
+    checkNumbers({ ...reviewData });
+
     const existingReview = await ReviewRepository.findByAuthorAndUnit(
       reviewData.author,
       unit._id
@@ -174,6 +177,7 @@ class ReviewService {
     checkLengths({ ...updateData }, review);
 
     // Update the review
+    checkNumbers({ ...updateData }, review);
     const updatedReview = await ReviewRepository.updateById(
       reviewId,
       updateData
