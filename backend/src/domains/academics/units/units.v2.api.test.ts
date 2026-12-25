@@ -1,6 +1,8 @@
 import request from 'supertest';
 import mongoose from 'mongoose';
 
+import { UnitService } from '@domains/academics/units';
+import { TokenProvider } from '@domains/identity/users';
 import { accessTokenCookie } from '@shared/testing/helpers';
 
 import { expectPublicUserFields } from '@shared/testing/helpers';
@@ -42,6 +44,14 @@ describe('GET /api/v2/units (list all, admin only)', () => {
 });
 
 describe('GET /api/v2/units/popular', () => {
+  // As on Vercel: lists are only stored where they can be purged
+  beforeEach(() => {
+    vi.stubGlobal(Symbol.for('@vercel/request-context') as any, {
+      get: () => ({ purge: { dangerouslyDeleteByTag: vi.fn() } }),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
   it('returns up to 10 most-reviewed units', async () => {
     const res = await request(global.app).get('/api/v2/units/popular');
 
@@ -49,6 +59,122 @@ describe('GET /api/v2/units/popular', () => {
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body.length).toBeLessThanOrEqual(10);
   });
+
+  // The CDN hands one stored response to every visitor
+  it.each(['/api/v2/units/popular', '/api/v2/units/filter?limit=5'])(
+    'sends the same cacheable %s, without cookies, to everyone',
+    async (url) => {
+      const userId = new mongoose.Types.ObjectId();
+      const refreshToken = 'plain-refresh-token';
+      await mongoose.connection.collection('users').insertOne({
+        _id: userId,
+        username: 'visitor',
+        email: 'v@example.com',
+        admin: true,
+        refreshToken: TokenProvider.hashRefreshToken(refreshToken),
+        refreshTokenExpires: new Date(Date.now() + 60 * 60 * 1000),
+      });
+      const visitors = [
+        '', // First visit: csurf wants to set its cookie
+        '_csrf=secret',
+        accessTokenCookie(userId),
+        `_csrf=secret; refresh_token=${refreshToken}`,
+        `_csrf=secret; refresh_token=${refreshToken}; ${accessTokenCookie(userId, true)}`,
+      ];
+
+      const responses = [];
+      for (const cookie of visitors)
+        responses.push(
+          await request(global.app).get(url).set('Cookie', cookie)
+        );
+
+      for (const res of responses) {
+        expect(res.status).toBe(200);
+        expect(res.headers['cache-control']).toBe(
+          'public, max-age=0, s-maxage=3600'
+        );
+        expect(res.headers['vercel-cache-tag']).toBe('unit-lists');
+        expect(res.headers.vary ?? '').not.toMatch(/cookie|authorization|\*/i);
+        expect(res.headers).not.toHaveProperty('set-cookie');
+        expect(res.body).toEqual(responses[0].body);
+      }
+    }
+  );
+
+  it('keeps a failure out of the CDN', async () => {
+    vi.spyOn(UnitService, 'fetchMostReviewed').mockRejectedValueOnce(
+      new Error('database down')
+    );
+
+    const res = await request(global.app).get('/api/v2/units/popular');
+
+    expect(res.status).toBe(500);
+    expect(res.headers).not.toHaveProperty('cache-control');
+  });
+});
+
+describe('units for the unit cards', () => {
+  it.each(['/api/v2/units/popular', '/api/v2/units/filter?limit=100'])(
+    '%s sends what a card shows and leaves out the rest',
+    async (url) => {
+      const badges = {
+        tags: ['most-reviews'],
+        handbookYear: 2025,
+        discontinued: true,
+      };
+      const averages = {
+        avgContentRating: 4,
+        avgFacultyRating: 4,
+        avgRelevancyRating: 4,
+      };
+      await mongoose.connection.collection('units').updateMany(
+        {},
+        {
+          $set: {
+            ...badges,
+            ...averages,
+            description: 'long',
+            requisites: { permission: true },
+            aiOverview: { summary: 'long' },
+            school: 'a school',
+            academicOrg: 'an org',
+            scaBand: '1',
+            creditPoints: 6,
+          },
+        }
+      );
+
+      const res = await request(global.app).get(url);
+
+      expect(res.status).toBe(200);
+      const units = res.body.units ?? res.body;
+      const unit = units.find(
+        (u: any) => u.reviews.length && u.offerings?.length
+      );
+      expect(unit).toMatchObject({
+        unitCode: expect.any(String),
+        name: expect.any(String),
+        avgOverallRating: expect.any(Number),
+        ...badges,
+      });
+      expect(unit.reviews[0]).toEqual(expect.any(String));
+      expect(Object.keys(unit.offerings[0]).sort()).toEqual([
+        'location',
+        'period',
+      ]);
+      for (const field of [
+        ...Object.keys(averages),
+        'description',
+        'requisites',
+        'aiOverview',
+        'school',
+        'academicOrg',
+        'scaBand',
+        'creditPoints',
+      ])
+        expect(unit).not.toHaveProperty(field);
+    }
+  );
 });
 
 describe('GET /api/v2/units/filter', () => {
@@ -165,6 +291,21 @@ describe('GET /api/v2/units/:unitCode/required-by', () => {
 
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
+  });
+
+  it('sends the code and name of each unit and nothing else', async () => {
+    const res = await request(global.app).get(
+      '/api/v2/units/acb1120/required-by'
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body.map((u: any) => u.unitCode).sort()).toEqual([
+      'acb2120',
+      'acb2220',
+      'acb2420',
+    ]);
+    for (const unit of res.body)
+      expect(Object.keys(unit).sort()).toEqual(['_id', 'name', 'unitCode']);
   });
 
   it('returns 404 for an unknown unit code', async () => {

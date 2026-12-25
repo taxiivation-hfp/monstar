@@ -3,6 +3,7 @@ import type { FilterQuery, UpdateQuery } from 'mongoose';
 import { UnitRepository } from '@domains/academics/units';
 import { NotificationService } from '@domains/identity/notifications';
 import { UserRepository } from '@domains/identity/users';
+import { clearUnitLists } from '@infrastructure/cache/unitLists';
 import type { Id } from '@shared/types';
 import {
   Error404NotFound,
@@ -77,6 +78,7 @@ class ReviewService {
     await ReviewRepository.addReviewToUnit(unit._id, review._id);
     await ReviewRepository.addReviewToUser(reviewData.author, review._id);
     await this._recalculateUnitAverages(unit._id);
+    await clearUnitLists();
 
     return review;
   };
@@ -130,6 +132,7 @@ class ReviewService {
 
     // Recalculate unit averages
     await this._recalculateUnitAverages(review.unit);
+    await clearUnitLists();
 
     return updatedReview;
   };
@@ -160,6 +163,7 @@ class ReviewService {
     await ReviewRepository.removeReviewFromUser(review.author, reviewId);
     await ReviewRepository.removeReviewFromUnit(unitId, reviewId);
     await this._recalculateUnitAverages(unitId);
+    await clearUnitLists();
   };
 
   /**
