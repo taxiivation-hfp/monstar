@@ -7,10 +7,10 @@ use std::io::{self, Read};
 
 use json::Value;
 use pathways::{EdgeKind, NodeKind};
-use requisites::{Requisites, Rule, refine};
+use requisites::{Requisites, Rule};
 use scraper::format::{code_list, group_list, handbook_blocks};
 use scraper::go;
-use scraper::process::merge_requisites;
+use scraper::process::{merge_requisites, read_rules};
 
 fn bytes(value: &Value) -> &[u8] {
     value.as_str().unwrap_or("").as_bytes()
@@ -26,6 +26,19 @@ fn list(value: &Value) -> &[Value] {
 
 fn all_bytes(value: &Value) -> Vec<Vec<u8>> {
     list(value).iter().map(|it| bytes(it).to_vec()).collect()
+}
+
+fn units(value: &Value) -> Vec<u16> {
+    value.as_str().unwrap_or("").encode_utf16().collect()
+}
+
+/// As `web` prepares a name.
+fn lower(value: &Value) -> Vec<u16> {
+    value.as_str().unwrap_or("").to_lowercase().encode_utf16().collect()
+}
+
+fn all_lower(value: &Value) -> Vec<Vec<u16>> {
+    list(value).iter().map(lower).collect()
 }
 
 /// The port cuts bytes, which may be inside a character.
@@ -47,7 +60,7 @@ fn refined(rules: &Value) -> Option<Requisites> {
         let parts = list(rule);
         all.push(Rule { title: bytes(&parts[0]).to_vec(), description: bytes(&parts[1]).to_vec() });
     }
-    Some(refine(&all))
+    Some(read_rules(&all))
 }
 
 fn refine_all(rules: &Value) -> Value {
@@ -129,8 +142,8 @@ fn answer(function: &str, args: &[Value]) -> Option<Value> {
         }
         "default_name" => text(identity::default_username(bytes(&args[0]))),
         "username" => {
-            let name = bytes(&args[0]);
-            if identity::is_username(name) { text(identity::trim(name)) } else { Value::Null }
+            let name = units(&args[0]);
+            if identity::is_username(&name) { Value::String(String::from_utf16_lossy(identity::trim(&name))) } else { Value::Null }
         }
         "expiry" => {
             let now = number(&args[0]);
@@ -141,7 +154,7 @@ fn answer(function: &str, args: &[Value]) -> Option<Value> {
         }
         "average" => {
             let halves: Vec<u8> = list(&args[0]).iter().map(|it| number(it) as u8).collect();
-            Value::Number(ratings::average(&halves) as f64 / 1000.0)
+            Value::Number(store::reviews::mean(&halves))
         }
         "star" => of_number(ratings::star(number(&args[0]) as u8, number(&args[1]) as u8) as u64),
         "click" => {
@@ -154,12 +167,12 @@ fn answer(function: &str, args: &[Value]) -> Option<Value> {
         }
         "full_period" => Value::text(periods::full_name(args[0].as_str().unwrap_or(""))),
         "similar" => {
-            let score = similarity::compare(bytes(&args[0]), bytes(&args[1]));
+            let score = similarity::compare(&lower(&args[0]), &lower(&args[1]));
             Value::Number(score.part as f64 / score.whole as f64)
         }
         "logos" => {
             let mut chosen = Vec::new();
-            for it in similarity::choose_all(&all_bytes(&args[0]), &all_bytes(&args[1])) {
+            for it in similarity::choose_all(&all_lower(&args[0]), &all_lower(&args[1])) {
                 chosen.push(match it {
                     Some(index) => of_number(index as u64),
                     None => Value::Null,

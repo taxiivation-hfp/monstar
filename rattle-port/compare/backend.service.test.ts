@@ -49,6 +49,7 @@ const FUNCTIONS: Record<string, (...args: any[]) => Promise<unknown>> = {
     (await new User({ email }).save()).username,
 
   username: async (username: string) => {
+    await User.deleteMany({}); // an account of another case may have the name
     const user = await new User({ email: 'a', username: 'before' }).save();
     const id = user._id.toString();
     const given = await unlessRefused(

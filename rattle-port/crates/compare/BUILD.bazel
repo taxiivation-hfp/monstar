@@ -13,6 +13,7 @@ rattle_binary(
         "//crates/requisites",
         "//crates/scraper",
         "//crates/similarity",
+        "//crates/store",
         "@rattle//library/std",
     ],
 )

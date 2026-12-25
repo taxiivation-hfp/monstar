@@ -14,15 +14,28 @@ for (const [i, all] of [port, ...originals].entries()) {
 }
 
 const throws = (it) => it !== null && typeof it === 'object' && 'throws' in it;
-/** What the port says that it does differently, by function. */
+const wellFormed = (it) =>
+  typeof it === 'string'
+    ? it.toWellFormed()
+    : Array.isArray(it)
+      ? it.map(wellFormed)
+      : it !== null && typeof it === 'object'
+        ? Object.fromEntries(Object.entries(it).map(([key, value]) => [wellFormed(key), wellFormed(value)]))
+        : it;
+const same = isDeepStrictEqual;
+/** What the port says that it does differently, by function: whether that explains the whole difference. */
 const EXPECTED = {
-  // The port keeps whole thousandths, rounded down
-  average: (original, ported) => ported <= original + 1e-12 && original - ported < 0.001 + 1e-12,
   // Go panics on a message without a colon, and the port skips it
   refine: (original) => throws(original),
   merge: (original) => throws(original),
   // The table is a plain object there, so these names find what every object has
   periods: (_original, _ported, names) => names.some((it) => it in {}),
+  // Rust's text has no lone surrogate, so it becomes U+FFFD
+  json: (original, ported, text) => same(JSON.stringify(wellFormed(JSON.parse(text))), ported) && original !== null,
+  // The port puts only ASCII letters in upper case
+  map: (original, ported) => same(JSON.parse(JSON.stringify(original).toUpperCase()), JSON.parse(JSON.stringify(ported).toUpperCase())),
+  // Such an email can't log in, so no account gets this name. The port cuts bytes.
+  default_name: (_original, _ported, email) => /[^\x00-\x7f]/.test(email),
 };
 
 const kinds = new Map();
