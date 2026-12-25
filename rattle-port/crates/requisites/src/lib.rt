@@ -249,6 +249,7 @@ pub fn merge(unit: &[u8], monplan: Option<Requisites>, handbook: Handbook) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scan::trim;
 
     fn codes(text: &str) -> Vec<Code> {
         named_units(text.as_bytes())

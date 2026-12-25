@@ -17,9 +17,9 @@ build() {
     [ "${state[$it]}" = ok ] || { say blocked "$crate" "by $it"; status=1; return 0; }
     externs+=(--extern "$it=$out/lib$it.rlib")
   done
-  rm -rf "${out:?}/$crate"; python3 "$PORT/tools/strip.py" "$PORT/crates/$crate/src" "$out/$crate"
-  root=$out/$crate/lib.rs kind=(--crate-type lib)
-  [ -f "$root" ] || { root=$out/$crate/main.rs; kind=(--crate-type bin); }
+  rm -rf "$out/src/$crate"; python3 "$PORT/tools/strip.py" "$PORT/crates/$crate/src" "$out/src/$crate"
+  root=$out/src/$crate/lib.rs kind=(--crate-type lib)
+  [ -f "$root" ] || { root=$out/src/$crate/main.rs; kind=(--crate-type bin); }
   rustc --edition 2024 -Awarnings -L "$out" "${externs[@]}" --crate-name "$crate" "${kind[@]}" --out-dir "$out" "$root" ||
     { say failed "$crate" "to compile as Rust"; status=1; return 0; }
   state[$crate]=ok

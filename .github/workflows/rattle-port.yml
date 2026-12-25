@@ -39,6 +39,7 @@ jobs:
       - if: steps.rust.outputs.cache-hit != 'true'
         run: tools/rust.sh
       - run: PATH=$CARGO_HOME/bin:$PATH tools/check-rust.sh $(ls crates)
+      - run: tools/check-server.sh $WORK/rust/server_main
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: results-rust, path: /home/runner/work-port/results, if-no-files-found: ignore }
