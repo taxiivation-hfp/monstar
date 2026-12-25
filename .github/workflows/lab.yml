@@ -20,7 +20,10 @@ jobs:
           set -euxo pipefail
           sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
           grep localhost /etc/hosts
-          bash lab/.agents/skills/preview-worktree/preview-up.sh app || { tail -30 app/.preview/*.log; ss -ltnp | grep -E '420|808'; exit 1; }
+          (sleep 100; ss -ltn | grep -E ':(420|808)'; tail -n 12 app/.preview/frontend.log) &
+          if bash lab/.github/lab/preview-up-main.sh app; then echo "MAIN SCRIPT PASSED"; fi
+          bash lab/.agents/skills/preview-worktree/preview-down.sh app
+          bash lab/.agents/skills/preview-worktree/preview-up.sh app
           bash lab/.agents/skills/preview-worktree/ensure-playwright.sh
           ~/.venvs/playwright/bin/pip list | grep -i playwright
           mkdir -p app/.preview/demo
@@ -41,18 +44,3 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: demo, path: app/.preview/demo, include-hidden-files: true }
-  specs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with: { ref: fix/dev-login-credentials, fetch-depth: 3 }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24 }
-      - run: |
-          set +e -uo pipefail
-          cd frontend; npm ci --no-audit >/dev/null
-          t() { npm test -- --watch=false --browsers=ChromeHeadless 2>&1 | tee $1.log | grep -E "FAILED|Expected|TOTAL|SUCCESS" | tail -12; true; }
-          git checkout -q HEAD~1; echo "--- tests only"; t red
-          git checkout -q -; echo "--- with the fix"; t green
-          grep -q "2 FAILED" red.log && ! grep -q FAILED green.log && grep -q "SUCCESS" green.log
