@@ -1,0 +1,112 @@
+/// The cached jobs board. Ported from job.service.ts. Keys carry the Melbourne date, so a job
+/// whose closing date passes at midnight is re-read as closed.
+namespace monstar.jobs
+
+pub const JOBS_TTL: u64 = 900
+
+/// `jobs:<parts>:<Melbourne date>`.
+pub fn cache_key(parts: str) -> str needs { std.sys.Clock } {
+    "jobs:$parts:${melbourne_date(monstar.now_ms())}"
+}
+
+priv fn status_of(job: std.json.Value) -> str { text_of(job, "Status") }
+
+/// `job`, with status CLOSED when it says open but its closing date is before `today`.
+pub fn sanitize(job: std.json.Value, today: str) -> std.json.Value {
+    if std.text.upper(status_of(job)) != STATUS_OPEN || !has_passed(text_of(job, "Close Date"), today) {
+        return job.clone()
+    }
+    let out = std.json.object()
+    match job {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys.get(i) == "Status" {
+                    out.push("Status", std.json.Value.Str { value: STATUS_CLOSED.clone() })
+                } else {
+                    out.push(keys.get(i), values.get(i))
+                }
+            }
+        }
+        _ => {}
+    }
+    out.finish()
+}
+
+/// Every job. An empty board is not cached, since it may only mean Notion is not configured.
+pub fn fetch_all() -> Vec<std.json.Value>
+    needs { http.Client, monstar.Config, monstar.cache.Cache, std.sys.Clock }
+    fails { monstar.Fail }
+{
+    let key = cache_key("all")
+    if monstar.cache.get_as<Vec<std.json.Value>>(key) is .Some(hit) { return hit }
+    let found = fetch_database()?
+    if found.len() == 0 { return [] }
+    let today = melbourne_date(monstar.now_ms())
+    let jobs: Vec<std.json.Value> = [sanitize(job, today) for job in found]
+    monstar.cache.Cache.put(key, std.json.encode(jobs), JOBS_TTL)
+    jobs
+}
+
+/// Jobs with the canonical `status`.
+pub fn fetch_by_status(status: str) -> Vec<std.json.Value>
+    needs { http.Client, monstar.Config, monstar.cache.Cache, std.sys.Clock }
+    fails { monstar.Fail }
+{
+    let key = cache_key("status:$status")
+    if monstar.cache.get_as<Vec<std.json.Value>>(key) is .Some(hit) { return hit }
+    let wanted = std.text.upper(status)
+    let jobs: Vec<std.json.Value> = []
+    for job in fetch_all()? {
+        if std.text.upper(status_of(job)) == wanted { jobs.push(job.clone()) }
+    }
+    monstar.cache.Cache.put(key, std.json.encode(jobs), JOBS_TTL)
+    jobs
+}
+
+/// Whether `role_type` is one of the job's role types, in any case.
+priv fn has_role_type(job: std.json.Value, role_type: str) -> bool {
+    let wanted = std.text.lower(role_type)
+    let types = child(job, "Role Type")
+    for i in 0..types.len() {
+        if std.text.lower(item(types, i).as_str() ?? "") == wanted { return true }
+    }
+    false
+}
+
+/// Jobs that list the canonical `role_type`.
+pub fn fetch_by_role_type(role_type: str) -> Vec<std.json.Value>
+    needs { http.Client, monstar.Config, monstar.cache.Cache, std.sys.Clock }
+    fails { monstar.Fail }
+{
+    let key = cache_key("roleType:$role_type")
+    if monstar.cache.get_as<Vec<std.json.Value>>(key) is .Some(hit) { return hit }
+    let jobs: Vec<std.json.Value> = []
+    for job in fetch_all()? {
+        if has_role_type(job, role_type) { jobs.push(job.clone()) }
+    }
+    monstar.cache.Cache.put(key, std.json.encode(jobs), JOBS_TTL)
+    jobs
+}
+
+/// The job with this Notion id, or a 404.
+pub fn fetch_by_notion_id(notion_id: str) -> std.json.Value
+    needs { http.Client, monstar.Config, monstar.cache.Cache, std.sys.Clock }
+    fails { monstar.Fail }
+{
+    let key = cache_key("notionId:$notion_id")
+    if monstar.cache.get_as<std.json.Value>(key) is .Some(hit) {
+        if !hit.is_null() { return hit }
+    }
+    for job in fetch_all()? {
+        if text_of(job, "notionId") == notion_id {
+            monstar.cache.Cache.put(key, std.json.encode(job), JOBS_TTL)
+            return job.clone()
+        }
+    }
+    fail monstar.not_found("Job listing not found")
+}
+
+/// Forgets every cached job and where the Notion table lives.
+pub fn invalidate_cache() needs { monstar.cache.Cache } {
+    monstar.cache.Cache.invalidate("jobs:*")
+}

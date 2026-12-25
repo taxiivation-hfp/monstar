@@ -1,0 +1,150 @@
+/// Organisation logos for the jobs board. Ported from orgLogo.service.ts, orgLogo.repository.ts
+/// and the upload settings in infrastructure/storage/cloudinary.ts.
+namespace monstar.jobs
+
+priv const LOGO_FOLDER: str = "orgs"
+
+@derive(std.Json, sql.Row, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct OrgLogo {
+    @std.Json(rename: "_id") pub id: str,
+    pub organisation: str,
+    pub logo_url: str,
+    pub created_at: str,
+    pub updated_at: str,
+    @std.Json(rename: "__v") pub version: i64 = 0,
+}
+
+@derive(sql.Row)
+priv struct LogoRow {
+    id: str,
+    organisation: str,
+    logo_url: str,
+    created_at: i64,
+    updated_at: i64,
+}
+
+@derive(std.Json)
+priv struct UploadedLogo { secure_url: str }
+
+priv fn logo_of(r: LogoRow) -> OrgLogo {
+    OrgLogo {
+        id: r.id.clone(),
+        organisation: r.organisation.clone(),
+        logo_url: r.logo_url.clone(),
+        created_at: monstar.iso_ms(r.created_at),
+        updated_at: monstar.iso_ms(r.updated_at),
+    }
+}
+
+/// The form an organisation name is stored and looked up in.
+pub fn normalise_organisation(name: str) -> str { std.text.lower(name).trim().clone() }
+
+pub fn find_logos() -> Vec<OrgLogo> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT id, organisation, logo_url, created_at, updated_at FROM org_logos ORDER BY created_at, id".query_as<LogoRow>()?
+    [logo_of(r) for r in rows]
+}
+
+pub fn find_logo(organisation: str) -> Option<OrgLogo> needs { sql.Db } fails { sql.Error } {
+    let name = normalise_organisation(organisation)
+    let row = sql"SELECT id, organisation, logo_url, created_at, updated_at FROM org_logos WHERE organisation = $name".query_opt<LogoRow>()?
+    if row is .Some(r) { .Some(logo_of(r)) } else { .None }
+}
+
+/// Points `organisation` at `logo_url`, deleting the image it had before. A failure to delete
+/// that image is not an error, as in the original.
+pub fn save_logo(organisation: str, logo_url: str) -> OrgLogo
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let name = normalise_organisation(organisation)
+    if find_logo(name)? is .Some(old) {
+        let _ = monstar.users.destroy_by_url(old.logo_url, LOGO_FOLDER)
+    }
+    let id = monstar.new_id()?
+    let now = monstar.now_ms()
+    let _ = sql"INSERT INTO org_logos(id, organisation, logo_url, created_at, updated_at) VALUES($id, $name, $logo_url, $now, $now) ON CONFLICT(organisation) DO UPDATE SET logo_url = excluded.logo_url, updated_at = excluded.updated_at".exec()?
+    let .Some(saved) = find_logo(name)? else { fail monstar.not_found("Logo not found") }
+    saved
+}
+
+/// Deletes the organisation's logo and image; false when it has none.
+pub fn delete_logo(organisation: str) -> bool
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock }
+    fails { sql.Error }
+{
+    let name = normalise_organisation(organisation)
+    let .Some(old) = find_logo(name)? else { return false }
+    let _ = monstar.users.destroy_by_url(old.logo_url, LOGO_FOLDER)
+    let _ = sql"DELETE FROM org_logos WHERE organisation = $name".exec()?
+    true
+}
+
+priv fn push_logo_field(mut b: std.bytes.Bytes, boundary: str, name: str, value: str) {
+    b.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n")
+    b.push_str(value)
+    b.push_str("\r\n")
+}
+
+/// Uploads `file` cropped to 200 by 200 into `orgs` and returns its delivery URL.
+pub fn upload_logo_image(file: [u8]) -> str
+    needs { http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail }
+{
+    let params: Vec<(str, str)> = [
+        ("allowed_formats", "jpg,png,jpeg,svg,webp"),
+        ("folder", LOGO_FOLDER.clone()),
+        ("timestamp", "${monstar.now_ms() / 1000}"),
+        ("transformation", "c_fill,f_auto,g_auto,h_200,q_auto,w_200"),
+    ]
+    let signature = monstar.users.cloudinary_signature(params, monstar.Config.setting("CLOUDINARY_API_SECRET") ?? "")
+    let boundary = "monstar${monstar.random_hex(16)?}"
+    let b = std.bytes.Bytes.new()
+    for p in params { push_logo_field(mut b, boundary, p.0, p.1) }
+    push_logo_field(mut b, boundary, "api_key", monstar.Config.setting("CLOUDINARY_API_KEY") ?? "")
+    push_logo_field(mut b, boundary, "signature", signature)
+    b.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"logo\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+    b.push_bytes(file)
+    b.push_str("\r\n--$boundary--\r\n")
+    let cloud = monstar.Config.setting("CLOUDINARY_CLOUD_NAME") ?? ""
+    let uploaded: UploadedLogo = try {
+        let req = http.ClientRequest.post("https://api.cloudinary.com/v1_1/$cloud/image/upload")
+            .with_header("Content-Type", "multipart/form-data; boundary=$boundary")?
+            .with_bytes_body(std.bytes.Bytes.into_vec(move b))
+        http.Client.execute(req)?.filter_status_ok()?.json<UploadedLogo>()?
+    } catch {
+        _ => fail monstar.Fail { status: 500, message: "Logo upload failed" },
+    }
+    uploaded.secure_url.clone()
+}
+
+/// The text field `name` of a multipart or urlencoded request body, or `None` when it is missing
+/// or empty.
+pub fn request_text(req: http.Request, name: str) -> Option<str> {
+    let kind = req.header("Content-Type") ?? ""
+    if !kind.starts_with("multipart/form-data") { return monstar.form_first(req, name) }
+    let .Some(cut) = (try kind.find("boundary=")).ok() else { return .None }
+    let tail = kind[cut + 9..kind.len()].split(";")
+    let boundary = tail[0].trim().replace("\"", "")
+    if boundary.len() == 0 { return .None }
+    let body = req.body_bytes()
+    let n = body.len()
+    let open = "--$boundary"
+    let next = "\r\n--$boundary"
+    let at = std.bytes.find(body, 0, n, open)
+    while at < n {
+        let head = at + open.len()
+        let head_end = std.bytes.find(body, head, n, "\r\n\r\n")
+        if head_end == n { return .None }
+        let start = head_end + 4
+        let end = std.bytes.find(body, start, n, next)
+        if end == n { return .None }
+        let header = std.bytes.to_str(body[head..head_end]) ?? ""
+        if header.contains("; name=\"$name\"") && !header.contains("; filename=") {
+            let value = std.bytes.to_str(body[start..end]) ?? ""
+            return if value.len() == 0 { .None } else { .Some(value) }
+        }
+        at = end + 2
+    }
+    .None
+}

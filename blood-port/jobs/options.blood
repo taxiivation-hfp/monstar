@@ -1,0 +1,25 @@
+/// The status and role type names the jobs board uses. Ported from job.options.ts.
+namespace monstar.jobs
+
+pub const STATUS_OPEN: str = "OPEN"
+pub const STATUS_CLOSED: str = "CLOSED"
+
+priv fn match_name(names: Vec<str>, wanted: str) -> Option<str> {
+    let low = std.text.lower(wanted)
+    names.find(|name: str| -> bool { std.text.lower(name) == low })
+}
+
+/// The canonical spelling of a status given in any case, or `None` when there is no such status.
+pub fn normalize_status(status: str) -> Option<str> {
+    let names: Vec<str> = ["OPEN", "CLOSED", "Opening Soon"]
+    match_name(names, status)
+}
+
+/// The canonical spelling of a role type given in any case, or `None` when there is none.
+pub fn normalize_role_type(role_type: str) -> Option<str> {
+    let names: Vec<str> = [
+        "Consulting", "Education", "Events", "Finance", "HR", "IT", "Marketing / Media", "Other",
+        "Partnerships / Sponsorships", "Subcommittee",
+    ]
+    match_name(names, role_type)
+}

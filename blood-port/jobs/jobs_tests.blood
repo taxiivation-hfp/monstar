@@ -1,0 +1,135 @@
+/// Jobs board and logo routes against a stubbed Notion and Cloudinary.
+namespace monstar.jobs
+
+priv const PAGE: str = r#"{"recordMap":{"block":{"p":{"value":{"type":"page"}},"v":{"value":{"type":"collection_view","collection_id":"c1","view_ids":["w1"],"space_id":"s1"}}},"collection":{"c1":{"value":{"schema":{"title":{"type":"title","name":"Name"},"a":{"type":"status","name":"Status"},"b":{"type":"multi_select","name":"Role Type"},"c":{"type":"date","name":"Close Date"},"d":{"type":"url","name":"Link"}}}}}}}"#
+priv const ROWS: str = r#"{"result":{"reducerResults":{"collection_group_results":{"blockIds":["j1","j2"]}}},"recordMap":{"block":{"j1":{"value":{"value":{"id":"j1","properties":{"title":[["Dev "],["role"]],"a":[["OPEN"]],"b":[["IT, Marketing / Media"]],"c":[["x",[["d",{"start_date":"2999-01-01"}]]]]}}}},"j2":{"value":{"id":"j2","properties":{"title":[["Old"]],"a":[["Open"]],"c":[["x",[["d",{"start_date":"1960-01-01"}]]]]}}}}}}"#
+
+priv layer JobsApp: http.App
+    needs { sql.Db, http.Client, monstar.Config, monstar.cache.Cache, std.sys.Clock, std.sys.Random }
+{
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let table = monstar.jobs.routes()
+        for i in 0..table.len() { b.add_endpoint(table[i], i.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        try { monstar.jobs.handle(req.route_id(), req)? } catch {
+            monstar.Fail { status, message } => monstar.fail_response(monstar.Fail { status, message }),
+            e => monstar.fail_response(monstar.Fail { status: 500, message: std.text.show(e) }),
+        }
+    }
+}
+
+priv fn settings() -> Vec<(str, str)> {
+    [
+        ("NOTION_PAGE_ID", "0123456789abcdef0123456789abcdef"),
+        ("JWT_SECRET", "0123456789abcdef0123456789abcdef"),
+        ("CLOUDINARY_CLOUD_NAME", "demo"),
+        ("CLOUDINARY_API_KEY", "key"),
+        ("CLOUDINARY_API_SECRET", "secret"),
+    ]
+}
+
+test "dates follow the Melbourne calendar" {
+    assert (date_key("2026-01-01T12:59:59Z") ?? "") == "2026-01-01"
+    assert (date_key("2026-01-01T13:00:00Z") ?? "") == "2026-01-02"
+    assert (date_key("2026-06-30T13:59:59Z") ?? "") == "2026-06-30"
+    assert (date_key("2026-06-30T14:00:00Z") ?? "") == "2026-07-01"
+    assert date_key("not a date") is .None
+    // Clocks went back at 2026-04-04T16:00Z: 13:30 UTC is past midnight before it, not after
+    assert (date_key("2026-04-04T13:30:00Z") ?? "") == "2026-04-05"
+    assert (date_key("2026-04-05T13:30:00Z") ?? "") == "2026-04-05"
+    assert has_passed("2026-01-01", "2026-01-02")
+    assert !has_passed("2026-01-02", "2026-01-02")
+}
+
+test "status and role type names match in any case" {
+    assert (normalize_status("opening soon") ?? "") == "Opening Soon"
+    assert (normalize_role_type("marketing / media") ?? "") == "Marketing / Media"
+    assert normalize_status("gone") is .None
+}
+
+test "jobs are read from Notion, sanitised and cached" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.Config.Fixed(settings()),
+        http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        provide { monstar.cache.Cache.Memory } {
+            monstar.db.init()?
+            http.ClientStubCtrl.on_post("/api/v3/loadPageChunk", 200, PAGE)
+            http.ClientStubCtrl.on_post("/api/v3/queryCollection", 200, ROWS)
+            provide { JobsApp } {
+                let all = monstar.testing.body(http.call(.Get, "/api/v2/jobs"))
+                assert all.contains(r#"{"notionId":"j1","Name":"Dev role","Status":"OPEN","Role Type":["IT","Marketing / Media"],"Close Date":"2999-01-01","Link":null}"#)
+                // The fixed clock says 1970, so a 1960 closing date has passed
+                assert all.contains(r#""Name":"Old","Status":"CLOSED""#)
+                let open = monstar.testing.body(http.call(.Get, "/api/v2/jobs/open"))
+                assert open.contains("j1") && !open.contains("j2")
+                assert monstar.testing.body(http.call(.Get, "/api/v2/jobs/role-type/it")).contains("j1")
+                assert http.call(.Get, "/api/v2/jobs/j2").status == 200
+                assert http.call(.Get, "/api/v2/jobs/nope").status == 404
+                assert http.call(.Get, "/api/v2/jobs/status/nope").status == 400
+                assert http.call(.Get, "/api/v2/jobs/role-type/nope").status == 400
+                assert http.ClientStubCtrl.request_count() == 2
+
+                assert http.call(.Post, "/api/v2/jobs/refresh-cache").status == 401
+                let token = monstar.sign_access_token("u1", false)?
+                assert http.call(.Post, "/api/v2/jobs/refresh-cache", headers: "Cookie: access_token=$token").status == 200
+                let _ = http.call(.Get, "/api/v2/jobs")
+                assert http.ClientStubCtrl.request_count() == 4
+            }
+        }
+    }
+}
+
+test "a Notion failure is a 500 and an unset page id is an empty board" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        http.ClientStubCtrl.on_post("/api/v3/loadPageChunk", 403, "{}")
+        provide { monstar.Config.Fixed(settings()) } {
+            let message = try {
+                let _ = fetch_all()?
+                ""
+            } catch { monstar.Fail { message, .. } => message }
+            assert message == "Notion loadPageChunk failed with 403"
+        }
+        provide { monstar.Config.Fixed([]) } {
+            assert fetch_all()?.len() == 0
+        }
+    }
+}
+
+test "only admins change logos" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        monstar.Config.Fixed(settings()), http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        monstar.db.init()?
+        http.ClientStubCtrl.on_post("/v1_1/demo/image/upload", 200, r#"{"secure_url":"https://img.example/orgs/abc.png"}"#)
+        http.ClientStubCtrl.on_post("/v1_1/demo/image/destroy", 200, r#"{"result":"ok"}"#)
+        provide { JobsApp } {
+            let user = monstar.sign_access_token("u1", false)?
+            let admin = monstar.sign_access_token("u2", true)?
+            let form = "Content-Type: multipart/form-data; boundary=XX\r\nCookie: access_token="
+            let name = "--XX\r\nContent-Disposition: form-data; name=\"organisation\"\r\n\r\n Acme \r\n"
+            let file = "--XX\r\nContent-Disposition: form-data; name=\"logo\"; filename=\"a.png\"\r\n\r\nPNG\r\n"
+            let whole = "$name$file--XX--\r\n"
+
+            assert http.call(.Put, "/api/v2/jobs/logos").status == 401
+            assert http.call(.Put, "/api/v2/jobs/logos", headers: "$form$user", body: whole).status == 403
+            assert monstar.testing.body(http.call(.Put, "/api/v2/jobs/logos", headers: "$form$admin", body: "$file--XX--\r\n")).contains("Organisation name is required")
+            assert monstar.testing.body(http.call(.Put, "/api/v2/jobs/logos", headers: "$form$admin", body: "$name--XX--\r\n")).contains("Logo file is required")
+
+            let saved = http.call(.Put, "/api/v2/jobs/logos", headers: "$form$admin", body: whole)
+            assert saved.status == 200
+            assert monstar.testing.body(saved).contains(r#""organisation":"acme","logoUrl":"https://img.example/orgs/abc.png""#)
+            assert find_logos()?.len() == 1
+
+            assert http.call(.Delete, "/api/v2/jobs/logos/ACME", headers: "Cookie: access_token=$admin").status == 200
+            assert http.call(.Delete, "/api/v2/jobs/logos/ACME", headers: "Cookie: access_token=$admin").status == 404
+        }
+    }
+}
