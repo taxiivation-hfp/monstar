@@ -68,6 +68,9 @@ async function reply(method: string, url: URL, body: unknown) {
   await new Promise((resolve) => setTimeout(resolve, 150));
   const path = decodeURIComponent(url.pathname.replace(API, ''));
 
+  // Shows check.mjs which calls a page made
+  performance.mark(`demo ${method} ${path}`);
+
   // For checking error states, from the console:
   // sessionStorage.setItem('demo-fail', 'GET /units/fit') fails what matches
   const failing = sessionStorage.getItem('demo-fail');

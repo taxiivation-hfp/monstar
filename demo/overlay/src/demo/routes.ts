@@ -121,6 +121,24 @@ const editable = (body: any): Partial<DemoReview> => {
   return fields;
 };
 
+// The limits of the backend's review.service.ts. A review keeps longer text it
+// already has
+const MAX_LENGTHS = { title: 100, description: 5000, semester: 100 } as const;
+
+const checkLengths = (fields: Partial<DemoReview>, stored?: DemoReview) => {
+  for (const [name, max] of Object.entries(MAX_LENGTHS)) {
+    const field = name as keyof typeof MAX_LENGTHS;
+    const value: unknown = fields[field];
+    if (value == null || value === stored?.[field]) continue;
+    if (typeof value !== 'string' || value.length > max)
+      throw new Fail(
+        400,
+        `The review ${field} must be at most ${max} characters of text`
+      );
+  }
+  return fields;
+};
+
 const withAuthor = (db: Store, review: DemoReview) => {
   const author = db.user(review.author);
   return {
@@ -191,7 +209,7 @@ route('POST', '/reviews/:code/create', (call) => {
   const now = new Date().toISOString();
   const review = {
     grade: null,
-    ...editable(body),
+    ...checkLengths(editable(body)),
     _id: newId(),
     likes: 0,
     dislikes: 0,
@@ -212,7 +230,7 @@ route('POST', '/reviews/:code/create', (call) => {
 
 route('PUT', '/reviews/update/:id', (call) => {
   const review = ownReview(call);
-  Object.assign(review, editable(call.body), {
+  Object.assign(review, checkLengths(editable(call.body), review), {
     updatedAt: new Date().toISOString(),
   });
   return { message: 'Review successfully updated', review };
