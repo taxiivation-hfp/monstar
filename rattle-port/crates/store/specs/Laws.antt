@@ -31,7 +31,7 @@ whole-of (fin false m e) (fin t a d) n small has same =
     let level : m * up e * down d ≡ a * up d * down e = grind_qf only same in
     let times : a * up d * down e ≡ n * down d * down e = ap (◌* down e) (omega only has.1) in
     let cancelled : m * up e ≡ n * down e =
-      eq_of_mul-eq-mul_right (down_pos d) (omega only (level, times)) in
+      eq_of_mul-eq-mul_right _ (down_pos d) _ _ (omega only (level, times)) in
     let part : m * up e / down e ≡ n = ap (◌/ down e) cancelled ∙ mul-div_cancel n (down_pos e) in
     grind_qf (part, small)
 whole-of (fin true m e) (fin false a d) n small has same =
@@ -39,11 +39,11 @@ whole-of (fin true m e) (fin false a d) n small has same =
     let empty : m * up e * down d ≡ 0 * down d = grind_qf only same in
     let times : a * up d * down e ≡ n * down d * down e = ap (◌* down e) (omega only has.1) in
     let cancelled : m * up e ≡ n * down e =
-      eq_of_mul-eq-mul_right (down_pos d) (omega only (level, times)) in
+      eq_of_mul-eq-mul_right _ (down_pos d) _ _ (omega only (level, times)) in
     let part : m * up e / down e ≡ n = ap (◌/ down e) cancelled ∙ mul-div_cancel n (down_pos e) in
-    let none : m * up e ≡ 0 = eq_of_mul-eq-mul_right (down_pos d) empty in
+    let none : m * up e ≡ 0 = eq_of_mul-eq-mul_right _ (down_pos d) _ _ empty in
     let nothing : n ≡ 0 =
-      eq_of_mul-eq-mul_right (down_pos e) (sym cancelled ∙ none ∙ omega) in
+      eq_of_mul-eq-mul_right _ (down_pos e) _ _ (sym cancelled ∙ none ∙ omega) in
     ap (λ it. positive_part (neg_ℤ (pos (min it (2 ^ 64))))) (part ∙ nothing) ∙ sym nothing
 whole-of (fin true _ _) (fin true _ _) _ _ has _ = absurd (false≢true (sym has.0))
 

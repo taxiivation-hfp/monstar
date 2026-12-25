@@ -55,7 +55,7 @@ mutual
     null : Value
     boolean : Bool → Value
     number : Float → Value
-    text : List ℕ → Value
+    chars : List ℕ → Value
     array : Values → Value
     object : Fields → Value
 
@@ -85,7 +85,7 @@ abbrev mutual
   Shows null tree = tree ≡ word (bytes "null")
   Shows (boolean it) tree = tree ≡ word (cond it (bytes "true") (bytes "false"))
   Shows (number _) tree = (spelled : List ℕ) × (tree ≡ word spelled)
-  Shows (text it) tree = tree ≡ quote it
+  Shows (chars it) tree = tree ≡ quote it
   Shows (array all) tree = (inner : Trees) × (tree ≡ branch false [] inner) × ShowValues all inner
   Shows (object all) tree = (inner : Trees) × (tree ≡ branch true (keys all) inner) × ShowFields all inner
 
@@ -130,7 +130,7 @@ abbrev mutual
       cond (same_text it (bytes "null")) (some null)
         (cond (same_text it (bytes "true")) (some (boolean true))
           (cond (same_text it (bytes "false")) (some (boolean false)) (as_number (float_of binary64 it))))
-  value_in (quote it) = some (text it)
+  value_in (quote it) = some (chars it)
   value_in (branch false _ inner) = as_array (values_in inner)
   value_in (branch true names inner) = as_object (fields_in names inner)
 

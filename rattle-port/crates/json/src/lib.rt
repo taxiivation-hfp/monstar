@@ -28,7 +28,7 @@ impl Model for Value {
     ghost Null = { specs.null };
     ghost Bool = { specs.boolean };
     ghost Number = { specs.number };
-    ghost String = { specs.text };
+    ghost String = { specs.chars };
     ghost Array = { λ all. specs.array (specs.values all) };
     ghost Object = { λ fields. specs.object (specs.fields fields) };
     ghost any = { specs.null };

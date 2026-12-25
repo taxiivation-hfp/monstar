@@ -46,16 +46,16 @@ mod _ {V : Type 0} where
 
   once-put : (field : List ℕ × V) (fields : List (List ℕ × V)) → Once fields → Once (put field fields)
   once-put field [] h = (refl, tt)
-  once-put field (first ∷ rest) (new, others) = by_bool (same field.0 first.0) here there
+  once-put field (first ∷ rest) (new, others) = by_bool (same field.0 first.0) here (there (once-put field rest others))
     where
       here : same field.0 first.0 ≡ true → Once (put field (first ∷ rest))
       here is = rw is (new, others)
-      there : same field.0 first.0 ≡ false → Once (put field (first ∷ rest))
-      there is =
+      there : Once (put field rest) → same field.0 first.0 ≡ false → Once (put field (first ∷ rest))
+      there later is =
           rw is
             (value-put first.0 field rest
               ∙ ap (λ it. cond it (some field.1) (value_of first.0 rest)) (same-flip first.0 field.0 ∙ is) ∙ new,
-              once-put field rest others)
+              later)
 
   once-merged : (so_far given : List (List ℕ × V)) → Once so_far → Once (merged so_far given)
   once-merged so_far [] h = h
@@ -98,9 +98,10 @@ mod _ {V : Type 0} where
   place-kept key field (first ∷ rest) at h =
       by_bool (same field.0 first.0)
         (λ is. grind is)
-        (λ is. grind (is, inner (place field.0 rest) refl (grind (is, h))))
+        (λ is. grind (is, inner (λ n. place-kept key field rest n) (place field.0 rest) refl (grind (is, h))))
     where
-      inner : (it : Option ℕ) → place field.0 rest ≡ it → later it ≡ some at
+      inner : ((n : ℕ) → place field.0 rest ≡ some n → place key (put field rest) ≡ place key rest)
+          → (it : Option ℕ) → place field.0 rest ≡ it → later it ≡ some at
           → place key (put field rest) ≡ place key rest
-      inner none is h = absurd (grind h)
-      inner (some n) is h = place-kept key field rest n is
+      inner _ none is h = absurd (grind h)
+      inner again (some n) is h = again n is
