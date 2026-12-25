@@ -28,7 +28,7 @@ env:
   RESUME: "51805213449" # the run whose state-bootstrap has the compiler
   BAZEL_FROM: "51805213449" # the run whose bazel-cache has what Bazel built and proved
   ONLY: proofs # `proofs` only tries the proofs of TRY, and `servers` also compares the servers. Empty does everything.
-  TRY: requisites scraper # the crates of such a run
+  TRY: quotes requisites scraper # the crates of such a run
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
