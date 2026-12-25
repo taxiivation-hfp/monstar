@@ -5,16 +5,18 @@
  * port's address. It has made up its users and reviews. This gives them to the original with the same ids, and lets the
  * original's own sync write the units, and its own service their averages.
  */
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 
 import { accessTokenCookie, getCsrf } from '@shared/testing/helpers';
 
-type Answer = { status: number; body: any; cookies: string[] };
+type Answer = { status: number; body: any; cookies: string[]; set: string[] };
 type Step = {
   kind: string;
   path: string;
@@ -57,6 +59,7 @@ const send = (
             status: res.statusCode!,
             body: given,
             cookies: (res.headers['set-cookie'] ?? []).map((it) => it.split(';')[0]),
+            set: res.headers['set-cookie'] ?? [],
           });
         });
       })
@@ -84,6 +87,7 @@ const EXPECTED: [RegExp, string][] = [
   [/, last bits of .*avg\w+Rating: /, 'the port adds whole tenths, and the original doubles'],
   [/^writing a review, status 400 vs 201 \(Cast to whole number failed at path "year"\)/, 'the port has no year such as -5 or 2025.5'],
   [/^renaming, status 400 vs 500 \(Username is required to update\)/, 'the original fails on a username that is not a text'],
+  [/^odd cookies, status 403 vs 500 \(Invalid or expired refresh token\)/, 'cookie-parser makes an object of `j:{}`, which the original then fails to hash'],
 ];
 
 it('answers like the original', { timeout: 1_800_000 }, async () => {
@@ -199,6 +203,8 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       const isPart = /(offerings|requisites)\[\]$/.test(at); // Mongoose gives these an id that nothing uses
       for (const name of new Set([...Object.keys(port), ...Object.keys(original)]))
         if (name !== '__v' && !(isPart && name === '_id')) compare(step, `${at}.${name}`, name, port[name], original[name]);
+    } else if ((key === 'iat' || key === 'exp') && Math.abs(port - original) <= 60) {
+      // Seconds, of two tokens that were made one after the other
     } else if (typeof port === 'number' && typeof original === 'number' && port !== original && Math.abs(port - original) < 1e-12) {
       report(step, `last bits of ${at}`, port, original);
     } else if (!Object.is(port, original)) report(step, at, port, original);
@@ -253,6 +259,52 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     }
     compare(step, '', '', port.body, original.body);
   };
+
+  // ---- Sessions
+  const { cookies: guestCookies, body: guestBody } = await send(PORT_AT, 'GET', '/api/v1/csrf-token');
+  const namesToken = (it: string) => /^(access|refresh)_token=/.test(it);
+  /** What a cookie is, whatever its value, and however its end is written */
+  const shapes = ({ set }: Answer) =>
+    set
+      .filter(namesToken)
+      .map((raw) => {
+        const [pair, ...rest] = raw.split(/;\s*/);
+        const [name, value] = [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)];
+        const about = Object.fromEntries(rest.map((it) => it.toLowerCase().split('=')));
+        const life = about['max-age'] ? Number(about['max-age']) : (Date.parse(about.expires) - Date.now()) / 1000;
+        const { path, samesite } = about;
+        const flags = ['httponly', 'secure'].filter((it) => it in about).join(' ');
+        return `${name} ${value ? 'set' : 'empty'}, lasts ${life > 0 ? life : 'no time'}, ${path}, ${samesite}, ${flags}`;
+      })
+      .sort()
+      .join('; ');
+  /** Asks both with the cookies that each side gave. */
+  const visit = async (method: string, path: string, port: string[], original: string[], { kind = 'sessions', csrf = true } = {}) => {
+    const step: Step = { kind, method, path: `/api/v2/users/${path}`, body: { port, original } };
+    total.set(kind, (total.get(kind) ?? 0) + 1);
+    const a = await send(PORT_AT, method, step.path, {
+      headers: { Cookie: [...guestCookies, ...port].join('; '), ...(csrf ? { 'X-CSRF-Token': guestBody.csrfToken } : {}) },
+    });
+    const b = await send(APP_AT, method, step.path, {
+      headers: { Cookie: [...cookies, ...original].join('; '), ...(csrf ? { 'X-CSRF-Token': token } : {}) },
+    });
+    if (hasContent(a) && hasContent(b)) filled.set(kind, (filled.get(kind) ?? 0) + 1);
+    if (a.status !== b.status) report(step, `status ${a.status} vs ${b.status} (${a.body?.message ?? a.body?.error ?? ''})`, a.body, b.body);
+    else {
+      compare(step, '', '', a.body, b.body);
+      if (shapes(a) !== shapes(b)) report(step, 'the cookies that it sets', shapes(a), shapes(b));
+    }
+    return [a, b].map((answer) => ['access_token', 'refresh_token'].map((name) => answer.cookies.find((it) => it.startsWith(`${name}=`)) ?? ''));
+  };
+  /** Gives the original's user a refresh token, as its login does, which only Google can start. */
+  const giveToken = async (id: number, text: string, expires: number) => {
+    const refreshToken = createHash('sha256').update(text).digest('hex');
+    await of('users').updateOne({ _id: oid(id) }, { $set: { refreshToken, refreshTokenExpires: new Date(expires) } });
+    return `refresh_token=${text}`;
+  };
+  const DAY = 24 * 60 * 60 * 1000;
+  const portToken = (id: number) => sessions.get(id)!.Cookie.split('; ').find((it) => it.startsWith('refresh_token='))!;
+  const setClock = (ahead: number) => writeFileSync(process.env.CLOCK_AHEAD!, String(ahead));
 
   /** Errors that the original leaves to nobody, which end its process */
   const loose: string[] = [];
@@ -350,6 +402,39 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     await ask({ kind: 'refusals', path: '/api/v2/units', as: one });
     await ask({ kind: 'refusals', path: '/api/v2/users', as: one });
     await ask({ kind: 'refusals', path: `/api/v2/notifications/user/{#${two}}`, as: one });
+
+    // ---- Sessions: missing, malformed, valid, rotated, expired and ended ones
+    const other = jwt.sign({ id: hex(two), isAdmin: true }, 'another secret');
+    for (const held of [
+      [], ['refresh_token='], ['refresh_token=x'], ['refresh_token="x"'], ['refresh_token=%zz'], ['refresh_token=x', 'refresh_token=y'],
+      ['access_token='], ['access_token=x'], ['access_token=a.b.c'], [`access_token=${other}`], [`access_token=${other.replace(/[^.]*$/, '')}`], ['access_token=x', 'refresh_token=x'],
+    ])
+      for (const [method, path] of [['POST', 'refresh'], ['GET', 'validate'], ['GET', 'me'], ['POST', 'logout']]) await visit(method, path, held, held);
+    const object = [`refresh_token=${encodeURIComponent('j:{"a":1}')}`];
+    await visit('POST', 'refresh', object, object, { kind: 'odd cookies' });
+
+    const firsts = [portToken(two), await giveToken(two, 'a'.repeat(80), Date.now() + 180 * DAY)];
+    await visit('POST', 'refresh', [firsts[0]], [firsts[1]], { csrf: false });
+    let [[portAccess, portRefresh], [access, refresh]] = await visit('POST', 'refresh', [firsts[0]], [firsts[1]]);
+    await visit('POST', 'refresh', [firsts[0]], [firsts[1]]);
+    for (const path of ['validate', 'me']) await visit('GET', path, [portAccess], [access]);
+    await visit('GET', 'validate', [portRefresh], [refresh]);
+    setClock(16 * 60 * 1000);
+    const seconds = Math.floor(Date.now() / 1000);
+    const late = `access_token=${jwt.sign({ id: hex(two), isAdmin: false, iat: seconds - 16 * 60, exp: seconds - 60 }, process.env.JWT_SECRET!)}`;
+    for (const [method, path] of [['GET', 'validate'], ['GET', 'me'], ['POST', 'logout']]) await visit(method, path, [portAccess], [late]);
+    [[portAccess, portRefresh], [access, refresh]] = await visit('POST', 'refresh', [portRefresh], [refresh]);
+    setClock(181 * DAY);
+    const expire = (at: number) => of('users').updateOne({ _id: oid(two) }, { $set: { refreshTokenExpires: new Date(at) } });
+    await expire(Date.now() - DAY);
+    await visit('POST', 'refresh', [portRefresh], [refresh]);
+    setClock(0);
+    await expire(Date.now() + 179 * DAY);
+    [[portAccess, portRefresh], [access, refresh]] = await visit('POST', 'refresh', [portRefresh], [refresh]);
+    await visit('POST', 'logout', [portAccess, portRefresh], [access, refresh]);
+    await visit('POST', 'refresh', [portRefresh], [refresh]);
+    await visit('GET', 'validate', [portAccess], [access]); // it lasts until its own end
+    await visit('POST', 'logout', [portAccess], [access]);
 
     // ---- Changes, each with what can be seen of it afterwards
     const quiet = units.filter((unit) => !unit.reviews.length).map((unit) => unit.unitCode);
@@ -449,7 +534,9 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       ask({ kind: 'removing a user', method: 'DELETE', path: `/api/v2/users/delete/{#${id}}`, as });
     await drop(undefined, three);
     await drop(one, three);
+    const last = [portToken(three), await giveToken(three, 'b'.repeat(80), Date.now() + 180 * DAY)];
     await drop(three, three);
+    await visit('POST', 'refresh', [last[0]], [last[1]]);
     await create(three, codeB, {});
     await react(three, '{first}', 'like');
     await ask({ kind: 'refusals', path: '/api/v2/users/validate', as: three });
@@ -482,5 +569,5 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
   writeFileSync(process.env.COMPARE_OUT!, `${lines.join('\n')}\n`);
   expect(failure).toBeUndefined();
   // Nobody has a notification before the first reaction.
-  for (const kind of total.keys()) if (!['refusals', 'notifications'].includes(kind)) expect(filled.get(kind) ?? 0, kind).toBeGreaterThan(0);
+  for (const kind of total.keys()) if (!['refusals', 'notifications', 'odd cookies'].includes(kind)) expect(filled.get(kind) ?? 0, kind).toBeGreaterThan(0);
 });

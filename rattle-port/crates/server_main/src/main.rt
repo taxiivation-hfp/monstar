@@ -122,10 +122,14 @@ fn answer(mut stream: TcpStream, app: &Mutex<App>) {
     let _ = stream.shutdown(Shutdown::Write);
 }
 
-/// `Date.now()`
+/// `Date.now()`, plus the milliseconds in the file that `CLOCK_AHEAD` names. With it a test can let a session expire.
 fn now() -> i64 {
+    let ahead = match env::var("CLOCK_AHEAD") {
+        Ok(path) => fs::read_to_string(path).unwrap_or_default().trim().parse::<i64>().unwrap_or(0),
+        Err(_) => 0,
+    };
     match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(since) => since.as_millis() as i64,
+        Ok(since) => since.as_millis() as i64 + ahead,
         Err(_) => 0,
     }
 }

@@ -6,8 +6,8 @@ set -uo pipefail
 source "$(dirname "$0")/env.sh"
 root=$(cd "$PORT/.." && pwd)
 export UNITS=$root/backend/src/docs/sample-data/processed_units.json
-export PORT_AT=http://127.0.0.1:18081 COMPARE_OUT=$WORK/results/compare-server.txt
-rm -f "$COMPARE_OUT"
+export PORT_AT=http://127.0.0.1:18081 COMPARE_OUT=$WORK/results/compare-server.txt CLOCK_AHEAD=$WORK/clock-ahead
+rm -f "$COMPARE_OUT" "$CLOCK_AHEAD"
 env -C "$root" PORT=18081 DEVELOPMENT=true "$1" > "$WORK/server-real.log" 2>&1 &
 trap 'kill %1' EXIT
 for ((i = 0; i < 300; i++)); do curl -s -o /dev/null $PORT_AT/ && break; sleep 0.1; done
