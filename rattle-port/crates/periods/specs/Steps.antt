@@ -9,13 +9,13 @@ from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-pub row-at : {A B : Type 0} {rows : List A} {at : ℕ} {row : A}
+pub row-at {ℓ} : {A : Type ℓ} {B : Type 0} (rows : List A) (at : ℕ) {row : A}
     → get_elem? rows at ≡ some row
     → (f : A → B)
     → get_elem? (map f rows) at ≡ some (f row)
-row-at {rows = []} here f = absurd (grind only (here))
-row-at {rows = first ∷ rest} {at = zero} here f = grind only (here)
-row-at {rows = first ∷ rest} {at = suc at} here f = row-at {rows = rest} {at = at} here f
+row-at [] at here f = absurd (grind only (here))
+row-at (first ∷ rest) zero here f = grind only (here)
+row-at (first ∷ rest) (suc at) here f = row-at rest at here f
 
 mod _ {A : Type 0} where
   drop-at : (xs : List A) (i : ℕ) {x : A} → get_elem? xs i ≡ some x → drop i xs ≡ x ∷ drop (suc i) xs
