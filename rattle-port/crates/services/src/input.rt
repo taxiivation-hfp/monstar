@@ -49,13 +49,33 @@ pub fn text(field: &str, value: &Value) -> Result<String, ServiceError> {
     if text.is_empty() { Err(missing(field)) } else { Ok(text) }
 }
 
-/// JavaScript's `Number(text)`, but for hexadecimal and the like.
+/// JavaScript's `Number(text)`
 pub fn to_number(text: &str) -> f64 {
     let text = text.trim();
     if text.is_empty() {
         return 0.0;
     }
+    for (prefix, radix) in [("0x", 16), ("0X", 16), ("0o", 8), ("0O", 8), ("0b", 2), ("0B", 2)] {
+        if let Some(digits) = text.strip_prefix(prefix) {
+            return whole_of(digits, radix);
+        }
+    }
+    // Rust also reads `inf`, `infinity` and `nan`.
+    if text.trim_start_matches(|c: char| c == '+' || c == '-') != "Infinity" && (text.contains('n') || text.contains('N')) {
+        return f64::NAN;
+    }
     text.parse::<f64>().unwrap_or(f64::NAN)
+}
+
+fn whole_of(digits: &str, radix: u32) -> f64 {
+    let mut number = if digits.is_empty() { f64::NAN } else { 0.0 };
+    for c in digits.chars() {
+        number = match c.to_digit(radix) {
+            Some(digit) => number * radix as f64 + digit as f64,
+            None => return f64::NAN,
+        };
+    }
+    number
 }
 
 /// A required `Number`.
