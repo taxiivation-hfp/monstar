@@ -1,5 +1,7 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { MAX_SESSION_WAIT } from './session-lock.interceptor';
 import { AuthState, IUser } from './user.schema';
 import { environment } from 'environments/environment';
 import {
@@ -7,14 +9,20 @@ import {
   catchError,
   defer,
   distinctUntilChanged,
+  EMPTY,
+  filter,
   finalize,
+  fromEvent,
   map,
+  merge,
   Observable,
   of,
   shareReplay,
   skip,
   switchMap,
   tap,
+  timeout,
+  timer,
 } from 'rxjs';
 import { markReviewed } from '@features/reviews/reviewed-at';
 
@@ -23,12 +31,23 @@ interface UserResponse {
   data: IUser;
 }
 
+interface SessionResponse {
+  message: string;
+  data: IUser | null;
+}
+
 /**
  * Local storage key for the id of the account signed in on this browser, empty
  * once signed out. Other tabs only learn of either through it: each has its own
  * UserService, and keeps its user until a request fails.
  */
 export const ACCOUNT_KEY = 'signedInAccount';
+
+/** Leaves room for a token refresh that itself waits for another tab. */
+const MAX_ANSWER_WAIT = 2 * MAX_SESSION_WAIT;
+
+/** How long a tab waits to ask again whose cookies it has. */
+const ASK_AGAIN_AFTER = 30_000;
 
 @Injectable({
   providedIn: 'root',
@@ -46,7 +65,7 @@ export class UserService {
 
   // Until the startup session check answers, no user can mean not known yet
   readonly sessionChecked = signal(false);
-  private sessionCheck$: Observable<unknown> = of(null);
+  private sessionCheck$: Observable<unknown> | null = null;
 
   // Goes up on every sign-in and sign-out, so that late answers can be ignored
   private sessionNumber = 0;
@@ -63,6 +82,10 @@ export class UserService {
   /** False until the first session check ends: no user can mean not known yet. */
   sessionAnswered$: Observable<boolean> = this._sessionAnswered.asObservable();
 
+  // Another tab changed the account, and the server has not yet said whose
+  // cookies there are now. Until then this tab must not tell the others.
+  private accountInDoubt = false;
+
   constructor() {
     this._currentUser
       .pipe(
@@ -72,17 +95,99 @@ export class UserService {
         skip(1)
       )
       .subscribe((id) => {
-        try {
-          localStorage.setItem(ACCOUNT_KEY, id);
-        } catch {
-          // Storage is blocked or full: no answer is better than an old one
-          try {
-            localStorage.removeItem(ACCOUNT_KEY);
-          } catch {
-            // Blocked, so there is no old answer either
-          }
-        }
+        if (!this.accountInDoubt) this.noteAccount(id);
       });
+
+    merge(
+      fromEvent<StorageEvent>(window, 'storage').pipe(
+        filter(({ key }) => key === ACCOUNT_KEY),
+        // The note itself may already hold this tab's older answer again
+        tap(({ newValue }) => {
+          const news = newValue !== (this.getId() ?? '');
+          if (newValue !== null && (news || !this.sessionChecked()))
+            this.accountInDoubt = true;
+        })
+      ),
+      // A sleeping page misses storage events
+      fromEvent(document, 'visibilitychange'),
+      fromEvent(window, 'pageshow')
+    )
+      .pipe(
+        // Each event replaces a question about an account that is now an old one
+        switchMap(() =>
+          (this.sessionCheck$ ?? EMPTY).pipe(
+            timeout({ first: MAX_ANSWER_WAIT, with: () => of(null) }),
+            filter(() => this.accountInDoubt || this.accountChanged()),
+            switchMap(() => this.followAccount())
+          )
+        ),
+        takeUntilDestroyed()
+      )
+      .subscribe();
+  }
+
+  /* ------------------------------- Other tabs ------------------------------- */
+
+  private noteAccount(id: string): void {
+    try {
+      localStorage.setItem(ACCOUNT_KEY, id);
+    } catch {
+      // Storage is blocked or full: no answer is better than an old one
+      try {
+        localStorage.removeItem(ACCOUNT_KEY);
+      } catch {
+        // Blocked, so there is no old answer either
+      }
+    }
+  }
+
+  /** The account the last tab to sign in or out left, empty if signed out. */
+  latestAccount(): string {
+    const ours = this.getId() ?? '';
+    try {
+      return localStorage.getItem(ACCOUNT_KEY) ?? ours;
+    } catch {
+      return ours;
+    }
+  }
+
+  private accountChanged(): boolean {
+    return this.latestAccount() !== (this.getId() ?? '');
+  }
+
+  /**
+   * Shows the account that the cookies belong to, which another tab changed.
+   * The server decides, not the note: a tab can leave an old one. The page does
+   * not reload, so that an unsaved review stays.
+   */
+  private followAccount(): Observable<unknown> {
+    const session = ++this.sessionNumber; // Ignore answers about the old account
+    return this.http
+      .get<SessionResponse>(`${this.url}/validate`, { withCredentials: true })
+      .pipe(
+        timeout(MAX_ANSWER_WAIT),
+        map((response) => response.data),
+        tap((user) => {
+          if (session !== this.sessionNumber) return;
+          this.accountInDoubt = false;
+          // No user: the browser has no session cookies any more
+          if (user?._id !== this.getId()) this._currentUser.next(user);
+          this.noteAccount(user?._id ?? '');
+        }),
+        catchError((error: HttpErrorResponse) => {
+          const signedOut = [401, 403, 404].includes(error.status);
+          if (session === this.sessionNumber) {
+            // Nobody is safer than the old account, whose cookies are gone
+            this.accountInDoubt = !signedOut;
+            if (this.getId()) this._currentUser.next(null);
+          }
+          if (signedOut) this.noteAccount(this.getId() ?? '');
+          return timer(ASK_AGAIN_AFTER).pipe(
+            filter(() => this.accountInDoubt),
+            switchMap(() => this.followAccount())
+          );
+        })
+      );
   }
 
   /* -------------------------- Auth state management ------------------------- */
@@ -102,14 +207,26 @@ export class UserService {
   clearSession(): void {
     const session = this.refreshingSession ?? this.sessionNumber;
     if (session !== this.sessionNumber) return;
-    this.changeSession(null);
+    this.endSession();
     this._authState.next('logged out');
+  }
+
+  /** Drops the user after the server said that the session is over. */
+  private endSession(): void {
+    if (!this.accountInDoubt) this.changeSession(null);
+    // The question about the new account is still open, and tells the other tabs
+    else if (this.getId()) this._currentUser.next(null);
   }
 
   /** Sets the user after a sign-in or sign-out. */
   private changeSession(user: IUser | null): void {
     this.sessionNumber++;
-    this._currentUser.next(user);
+    this.accountInDoubt = false;
+    // Open pages load again on every value, so don't repeat that nobody is here
+    if (user || this.getId()) this._currentUser.next(user);
+    // Also when this tab showed the same before, but another tab did not
+    if (user || this.latestAccount()) this.noteAccount(user?._id ?? '');
+    this.sessionChecked.set(true);
   }
 
   /** Sets the user from a read, unless someone signed in or out meanwhile. */
@@ -120,7 +237,9 @@ export class UserService {
       const session = this.sessionNumber;
       return request.pipe(
         tap((user) => {
-          if (session === this.sessionNumber) this._currentUser.next(user);
+          if (session !== this.sessionNumber) return;
+          if (user) this._currentUser.next(user);
+          else this.endSession();
         })
       );
     });
@@ -225,10 +344,12 @@ export class UserService {
 
   /**
    * Waits for the startup check first. If the check refreshed the tokens after
-   * the sign-in, its cookies would replace the new user's.
+   * the sign-in, its cookies would replace the new user's. A check that hangs
+   * does not block the sign-in forever.
    */
   googleAuthenticate(idToken: string): Observable<IUser> {
-    return this.sessionCheck$.pipe(
+    return (this.sessionCheck$ ?? of(null)).pipe(
+      timeout({ first: MAX_SESSION_WAIT, with: () => of(null) }),
       switchMap(() =>
         this.http.post<UserResponse>(
           `${this.url}/google/authenticate`,
@@ -256,10 +377,7 @@ export class UserService {
   validateSession(): Observable<IUser | null> {
     return this.readSession(
       this.http
-        .get<{
-          message: string;
-          data: IUser | null;
-        }>(`${this.url}/validate`, { withCredentials: true })
+        .get<SessionResponse>(`${this.url}/validate`, { withCredentials: true })
         .pipe(map((response) => response.data))
     ).pipe(finalize(() => this._sessionAnswered.next(true)));
   }
