@@ -15,6 +15,7 @@ mode=$1; shift
 rm -rf "$RATTLE/rattle/crates"
 cp -r "$PORT/crates" "$RATTLE/rattle/crates"
 cd "$RATTLE/rattle"
+[ "$mode" != program ] || for crate; do grep -q "proved = False" crates/$crate/BUILD.bazel || sed -i "s/^    name = .*/&\n    proved = False,/" crates/$crate/BUILD.bazel; done
 
 export USE_BAZEL_VERSION=$(cat .bazelversion)
 export BAZELISK_VERIFY_SHA256=7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c

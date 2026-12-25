@@ -24,8 +24,9 @@ env:
   WORK: /home/runner/work-port
   RUSTUP_HOME: /home/runner/rust/rustup
   CARGO_HOME: /home/runner/rust/cargo
-  RESUME: "51801970329" # the run whose state-bootstrap has the compiler
-  BAZEL_FROM: "51801970329" # the run whose bazel-cache has what Bazel built and proved
+  RESUME: "51805213449" # the run whose state-bootstrap has the compiler
+  BAZEL_FROM: "51805213449" # the run whose bazel-cache has what Bazel built and proved
+  ONLY: servers # `servers` only compares the servers, in minutes and without a proof. Empty does everything.
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
@@ -51,6 +52,7 @@ jobs:
           for it in $(find state -name '*.zst'); do tar --zstd -xf "$it" -C $RATTLE/rattle; done
           rm -rf state/*; ls $RATTLE/rattle/build
       - name: Laws
+        if: env.ONLY == ''
         id: laws
         continue-on-error: true
         env:
@@ -69,16 +71,16 @@ jobs:
           ls $RATTLE/rattle/build/stage1/bootstrap.work/src | sed 's/[0-9].*//; s/_.*//' | sort | uniq -c || true
           [ $status = 0 ] || [ $status = 124 ] # 124 is the time limit: the next run goes on
       - name: Save
-        if: always()
+        if: always() && env.ONLY == ''
         run: |
           sleep 5; cd $RATTLE/rattle
           if [ -x build/stage2/rattle ]; then echo build/stage2/rattle > list; else find build -type f ! -path 'build/cargo/*' > list; fi; ls build/cargo/release/antt >> list || true
           tar --zstd -cf "$GITHUB_WORKSPACE/state/state.tar.zst" -T list
           ls -lh "$GITHUB_WORKSPACE/state"; ls -lh build/stage2/rattle || true; df -h /
-      - if: always()
+      - if: always() && env.ONLY == ''
         uses: actions/upload-artifact@v7
         with: { name: state-bootstrap, path: state, retention-days: 7, compression-level: 0 }
-      - if: always()
+      - if: always() && env.ONLY == ''
         uses: actions/upload-artifact@v7
         with: { name: measured, path: measured, retention-days: 14 }
       - name: Restore what Bazel built
@@ -90,6 +92,7 @@ jobs:
           for it in bazel-cache/*.zst; do [ ! -e "$it" ] || tar --zstd -xf "$it" -C /home/runner; done
           rm -rf bazel-cache/*; du -sh /home/runner/bazel
       - name: Crates, by Rattle's compiler
+        if: env.ONLY == ''
         id: crates
         continue-on-error: true
         timeout-minutes: 150
@@ -114,8 +117,10 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/setup-go@v7
+        if: env.ONLY == ''
         with: { go-version-file: backend/scrapers/unit/go.mod, cache: false }
       - name: Compare with the original
+        if: env.ONLY == ''
         id: compare
         continue-on-error: true
         timeout-minutes: 75
@@ -127,6 +132,7 @@ jobs:
           for it in backend frontend; do (cd $it && npm ci --no-audit --no-fund > $WORK/npm-$it.log 2>&1 || { tail -30 $WORK/npm-$it.log; exit 1; }); done
           rattle-port/tools/compare.sh
       - name: Server, as a verified program
+        if: env.ONLY == ''
         id: server
         continue-on-error: true
         timeout-minutes: 75
@@ -138,18 +144,27 @@ jobs:
           ls -l $RATTLE/rattle/bazel-bin/crates/server_main/
           cat $RATTLE/rattle/bazel-bin/crates/server_main/*.axioms || echo 'no list of axioms'
           rattle-port/tools/check-server.sh $RATTLE/rattle/bazel-bin/crates/server_main/server_main
+      - name: Server, without its proofs
+        id: trial
+        if: env.ONLY == 'servers'
+        env:
+          BAZEL_CACHE: /home/runner/bazel
+        run: |
+          cp $RATTLE/rattle/build/stage2/rattle $RATTLE/rattle/build/rattle
+          rattle-port/tools/check-code.sh program server_main
+          cd backend && npm ci --no-audit --no-fund > $WORK/npm-backend.log 2>&1 || { tail -30 $WORK/npm-backend.log; exit 1; }
       - name: Compare the servers
         id: servers
-        if: steps.server.outcome == 'success'
+        if: steps.server.outcome == 'success' || steps.trial.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 45
         run: rattle-port/tools/compare-server.sh $RATTLE/rattle/bazel-bin/crates/server_main/server_main
       - name: Keep what Bazel built
-        if: always()
+        if: always() && env.ONLY == ''
         run: |
           du -sh /home/runner/bazel; df -h /
           tar --zstd -cf bazel-cache/bazel.tar.zst -C /home/runner bazel; ls -lh bazel-cache
-      - if: always()
+      - if: always() && env.ONLY == ''
         uses: actions/upload-artifact@v7
         with: { name: bazel-cache, path: bazel-cache, retention-days: 7, compression-level: 0 }
       - if: always()
