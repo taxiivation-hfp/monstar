@@ -1,0 +1,73 @@
+/// Filter and sort options for the unit list. Ported from unit.filterHelpers.ts and
+/// unit.sortOptions.ts: the Mongo query object becomes a `sql.Query`.
+namespace monstar.units
+
+@derive(Copy, Eq, Show)
+pub enum Sort { Alphabetic, MostReviews, HighestOverall, LowestOverall }
+
+pub fn Sort.parse(s: str) -> Option<Sort> {
+    if s == "Alphabetic" { return .Some(.Alphabetic) }
+    if s == "Most Reviews" { return .Some(.MostReviews) }
+    if s == "Highest Overall" { return .Some(.HighestOverall) }
+    if s == "Lowest Overall" { return .Some(.LowestOverall) }
+    .None
+}
+
+pub struct Filter {
+    pub search: str = "",
+    pub faculty: Vec<str> = [],
+    pub semesters: Vec<str> = [],
+    pub campuses: Vec<str> = [],
+    pub level: Vec<i64> = [],
+    pub show_reviewed: bool = false,
+    pub show_unreviewed: bool = false,
+    pub hide_no_offerings: bool = false,
+    pub sort: Sort = .Alphabetic,
+    pub offset: i64 = 0,
+    pub limit: i64 = 10,
+}
+
+/// `text` with LIKE's wildcards escaped, inside `%..%`, so input matches as plain text.
+pub fn like_pattern(text: str) -> str {
+    let safe = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    "%$safe%"
+}
+
+/// The `WHERE` clause for `f` over `units u`, empty when nothing is filtered.
+pub fn where_of(f: Filter) -> sql.Query {
+    let parts: Vec<sql.Query> = []
+    if f.search.len() > 0 {
+        let pat = like_pattern(f.search)
+        parts.push(sql"(u.unit_code LIKE $pat ESCAPE '\\' OR u.name LIKE $pat ESCAPE '\\')")
+    }
+    if f.faculty.len() > 0 {
+        let schools: Vec<str> = ["Faculty of $x" for x in f.faculty]
+        parts.push(sql"u.school IN ${sql.list(schools)}")
+    }
+    if f.level.len() > 0 { parts.push(sql"u.level IN ${sql.list(f.level)}") }
+    // Semester and campus must hold for the same offering.
+    if f.semesters.len() > 0 || f.campuses.len() > 0 {
+        let inner: Vec<sql.Query> = [sql"o.unit_id = u.id"]
+        if f.semesters.len() > 0 { inner.push(sql"o.period IN ${sql.list(f.semesters)}") }
+        if f.campuses.len() > 0 { inner.push(sql"o.location IN ${sql.list(f.campuses)}") }
+        parts.push(sql"EXISTS (SELECT 1 FROM offerings o WHERE ${sql.and_all(inner)})")
+    } else if f.hide_no_offerings {
+        parts.push(sql"EXISTS (SELECT 1 FROM offerings o WHERE o.unit_id = u.id)")
+    }
+    // As in the original, "unreviewed" wins when both are set.
+    if f.show_unreviewed {
+        parts.push(sql"NOT EXISTS (SELECT 1 FROM reviews r WHERE r.unit_id = u.id)")
+    } else if f.show_reviewed {
+        parts.push(sql"EXISTS (SELECT 1 FROM reviews r WHERE r.unit_id = u.id)")
+    }
+    sql.where_all(parts)
+}
+
+pub fn order_of(s: Sort) -> sql.Query {
+    match s {
+        .Alphabetic => sql.frag("ORDER BY u.unit_code, u.id"),
+        .MostReviews => sql.frag("ORDER BY review_count DESC, u.id"),
+        .HighestOverall => sql.frag("ORDER BY (review_count > 0) DESC, u.avg_overall DESC, u.id"),
+        .LowestOverall => sql.frag("ORDER BY (review_count > 0) DESC, u.avg_overall ASC, u.id"),
+    }
+}

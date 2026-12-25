@@ -1,0 +1,39 @@
+/// The first end-to-end slice: list units over HTTP, in memory.
+namespace monstar.units
+
+pub fn sample(id: str, code: str, name: str) -> Unit {
+    Unit {
+        id: id.clone(), unit_code: code.clone(), name: name.clone(), reviews: "[]",
+        level: 1, credit_points: 6, school: "Faculty of Information Technology",
+        academic_org: "Software", sca_band: "2", requisites: Requisites {}, offerings: [],
+        handbook_year: .None, tags: [], ai_overview: .None,
+    }
+}
+
+test "units can be filtered over HTTP" {
+    provide {
+        std.sys.Clock.Fixed,
+        std.sys.Random.Fixed,
+        sql.sqlite.Memory,
+        monstar.cache.Cache.None,
+        monstar.Config.Fixed([]),
+        http.Client.Stub(.empty()),
+    } {
+        monstar.db.init()?
+        save(sample("a1", "FIT1008", "Algorithms"))?
+        save(sample("a2", "FIT1045", "Programming"))?
+        provide { monstar.server.App } {
+            let all = http.call(.Get, "/api/v2/units/filter")
+            assert all.status == 200
+            let page = std.json.decode<UnitPage>(monstar.testing.body(all))?
+            assert page.total == 2
+            assert page.units[0].unit_code == "fit1008"
+            assert monstar.testing.body(http.call(.Get, "/api/v2/units/filter?search=prog")).contains("fit1045")
+            assert http.call(.Get, "/api/v2/units/filter?sort=Nope").status == 400
+            assert http.call(.Get, "/api/v2/units/filter?search=zzz").status == 404
+            assert http.call(.Get, "/api/v2/units").status == 401
+            assert http.call(.Get, "/api/v2/units/FIT1045").status == 200
+            assert http.call(.Get, "/api/v2/units/abc0000").status == 404
+        }
+    }
+}

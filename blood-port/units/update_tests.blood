@@ -1,0 +1,43 @@
+/// The admin unit edit, in memory.
+namespace monstar.units
+
+/// The status `update_unit` fails with, or 200.
+priv fn update_status(code: str, body: str) -> u16 needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    let v = std.json.Value.parse(body)?
+    try {
+        let _ = update_unit(code, v)?
+        200u16
+    } catch {
+        monstar.Fail { status, .. } => status,
+        _ => ?,
+    }
+}
+
+test "an update changes only the fields it names" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        monstar.db.init()?
+        save(sample("a1", "fit1049", "Practice"))?
+        let body = std.json.Value.parse("{\"name\":\"A new name\",\"avgContentRating\":5}")?
+        let u = update_unit("FIT1049", body)?
+        assert u.name == "A new name"
+        assert u.avg_content_rating == 5.0
+        assert u.avg_overall_rating == 0.0
+        assert update_unit("a1", std.json.Value.parse("{\"description\":\"By id\"}")?)?.description == "By id"
+    }
+}
+
+test "an update refuses other fields, bad ratings and unknown units" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        monstar.db.init()?
+        save(sample("a1", "fit1049", "Practice"))?
+        assert update_status("fit1049", "{\"unitCode\":\"fit6969\"}")? == 422
+        assert update_status("fit1049", "{\"avgOverallRating\":99}")? == 500
+        assert update_status("fit1049", "{\"name\":\"\"}")? == 500
+        assert update_status("zzz9999", "{\"name\":\"x\"}")? == 404
+        let .Some(u) = find_by_code("fit1049")? else {
+            assert false
+            return
+        }
+        assert u.name == "Practice"
+    }
+}

@@ -1,0 +1,128 @@
+/// Unit storage. Ported from unit.repository.ts.
+namespace monstar.units
+
+@derive(sql.Row)
+priv struct UnitRow {
+    id: str,
+    unit_code: str,
+    name: str,
+    description: str,
+    avg_overall: f64,
+    avg_relevancy: f64,
+    avg_faculty: f64,
+    avg_content: f64,
+    level: i64,
+    credit_points: i64,
+    school: str,
+    academic_org: str,
+    sca_band: str,
+    requisites: str,
+    handbook_year: Option<i64>,
+    discontinued: bool,
+    tags: str,
+    ai_overview: Option<str>,
+    review_count: i64,
+}
+
+priv const SELECT_UNIT: str = "SELECT u.id, u.unit_code, u.name, u.description, u.avg_overall, u.avg_relevancy, u.avg_faculty, u.avg_content, u.level, u.credit_points, u.school, u.academic_org, u.sca_band, u.requisites, u.handbook_year, u.discontinued, u.tags, u.ai_overview, (SELECT count(*) FROM reviews rc WHERE rc.unit_id = u.id) AS review_count FROM units u"
+
+@derive(sql.Row)
+priv struct IdRow { id: str }
+
+/// The row's stored JSON decoded, its offerings and review ids loaded.
+priv fn load(move r: UnitRow) -> Unit needs { sql.Db } fails { sql.Error } {
+    let id = r.id.clone()
+    let offerings = sql"SELECT location, mode, name, period FROM offerings WHERE unit_id = $id ORDER BY pos".query_as<Offering>()?
+    let rows = sql"SELECT id FROM reviews WHERE unit_id = $id ORDER BY created_at, id".query_as<IdRow>()?
+    let ids: Vec<str> = [x.id.clone() for x in rows]
+    let requisites = std.json.decode<Requisites>(r.requisites) ?? Requisites {}
+    let tags = std.json.decode<Vec<str>>(r.tags) ?? []
+    let ai: Option<AiOverview> = if r.ai_overview is .Some(text) {
+        (try std.json.decode<AiOverview>(text)).ok()
+    } else { .None }
+    Unit {
+        id,
+        unit_code: r.unit_code.clone(),
+        name: r.name.clone(),
+        description: r.description.clone(),
+        reviews: std.json.encode(ids),
+        avg_overall_rating: r.avg_overall,
+        avg_relevancy_rating: r.avg_relevancy,
+        avg_faculty_rating: r.avg_faculty,
+        avg_content_rating: r.avg_content,
+        level: r.level,
+        credit_points: r.credit_points,
+        school: r.school.clone(),
+        academic_org: r.academic_org.clone(),
+        sca_band: r.sca_band.clone(),
+        requisites,
+        offerings,
+        handbook_year: r.handbook_year,
+        discontinued: r.discontinued,
+        tags,
+        ai_overview: ai,
+        review_count: r.review_count,
+    }
+}
+
+priv fn load_all(q: sql.Query) -> Vec<Unit> needs { sql.Db } fails { sql.Error } {
+    let rows = q.query_as<UnitRow>()?
+    let out: Vec<Unit> = []
+    for r in move rows { out.push(load(move r)?) }
+    out
+}
+
+pub fn find_all() -> Vec<Unit> needs { sql.Db } fails { sql.Error } {
+    load_all(sql"${sql.frag(SELECT_UNIT)} ORDER BY u.unit_code")?
+}
+
+pub fn find_by_code(code: str) -> Option<Unit> needs { sql.Db } fails { sql.Error } {
+    let low = std.text.lower(code)
+    let found = load_all(sql"${sql.frag(SELECT_UNIT)} WHERE u.unit_code = $low")?
+    (try found.pop()).ok()
+}
+
+pub fn find_by_id(id: str) -> Option<Unit> needs { sql.Db } fails { sql.Error } {
+    let found = load_all(sql"${sql.frag(SELECT_UNIT)} WHERE u.id = $id")?
+    (try found.pop()).ok()
+}
+
+/// One page of the filtered, sorted list and the size of the whole list.
+pub fn find_page(f: Filter) -> UnitPage needs { sql.Db } fails { sql.Error } {
+    let filter = where_of(f)
+    let total = sql"SELECT count(*) FROM units u $filter".scalar<i64>()?
+    let units = load_all(sql"${sql.frag(SELECT_UNIT)} $filter ${order_of(f.sort)} LIMIT ${f.limit} OFFSET ${f.offset}")?
+    UnitPage { units, total }
+}
+
+pub fn find_most_reviewed(n: i64) -> Vec<Unit> needs { sql.Db } fails { sql.Error } {
+    load_all(sql"${sql.frag(SELECT_UNIT)} ORDER BY review_count DESC, u.id LIMIT $n")?
+}
+
+/// Units that list `code` as a prerequisite.
+pub fn find_required_by(code: str) -> Vec<Unit> needs { sql.Db } fails { sql.Error } {
+    let low = std.text.lower(code)
+    load_all(sql"${sql.frag(SELECT_UNIT)} WHERE u.id IN (SELECT unit_id FROM prerequisites WHERE needs_code = $low) ORDER BY u.unit_code")?
+}
+
+/// Inserts `u`, or replaces the stored unit with the same id, with its offerings and prerequisites.
+pub fn save(u: Unit) needs { sql.Db } fails { sql.Error } {
+    let code = std.text.lower(u.unit_code)
+    let requisites = std.json.encode(u.requisites)
+    let tags = std.json.encode(u.tags)
+    let ai: Option<str> = if u.ai_overview is .Some(a) { .Some(std.json.encode(a)) } else { .None }
+    let _ = sql"INSERT INTO units(id, unit_code, name, description, avg_overall, avg_relevancy, avg_faculty, avg_content, level, credit_points, school, academic_org, sca_band, requisites, handbook_year, discontinued, tags, ai_overview) VALUES(${u.id}, $code, ${u.name}, ${u.description}, ${u.avg_overall_rating}, ${u.avg_relevancy_rating}, ${u.avg_faculty_rating}, ${u.avg_content_rating}, ${u.level}, ${u.credit_points}, ${u.school}, ${u.academic_org}, ${u.sca_band}, $requisites, ${u.handbook_year}, ${u.discontinued}, $tags, $ai) ON CONFLICT(id) DO UPDATE SET unit_code = excluded.unit_code, name = excluded.name, description = excluded.description, avg_overall = excluded.avg_overall, avg_relevancy = excluded.avg_relevancy, avg_faculty = excluded.avg_faculty, avg_content = excluded.avg_content, level = excluded.level, credit_points = excluded.credit_points, school = excluded.school, academic_org = excluded.academic_org, sca_band = excluded.sca_band, requisites = excluded.requisites, handbook_year = excluded.handbook_year, discontinued = excluded.discontinued, tags = excluded.tags, ai_overview = excluded.ai_overview".exec()?
+    let _ = sql"DELETE FROM offerings WHERE unit_id = ${u.id}".exec()?
+    for i in 0..u.offerings.len() {
+        let o = u.offerings[i].clone()
+        let pos = i.to_i64()
+        let _ = sql"INSERT INTO offerings(unit_id, pos, location, mode, name, period) VALUES(${u.id}, $pos, ${o.location}, ${o.mode}, ${o.name}, ${o.period})".exec()?
+    }
+    let _ = sql"DELETE FROM prerequisites WHERE unit_id = ${u.id}".exec()?
+    for rule in u.requisites.prerequisites {
+        for needed in rule.units {
+            let low = std.text.lower(needed)
+            let _ = sql"INSERT OR IGNORE INTO prerequisites(unit_id, needs_code) VALUES(${u.id}, $low)".exec()?
+        }
+    }
+}
