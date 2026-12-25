@@ -30,7 +30,7 @@ jobs:
       - name: build
         working-directory: app/frontend
         run: |
-          rm -rf node_modules; npm ci --no-audit --no-fund
+          npm ci --no-audit --no-fund
           (npm audit --json || true) > "$OUT/audit.json"; (npm audit --omit=dev --json || true) > "$OUT/audit-prod.json"
           for i in 1 2 3; do rm -rf .angular dist; /usr/bin/time -f "%e s %M KB" -a -o "$OUT/time.txt" npx ng build > "$OUT/build.log" 2>&1 || { cat "$OUT/build.log"; exit 1; }; done
           d=$(dirname "$(find dist -name index.html | head -1)"); cp -r "$d" "$OUT/dist"; node ../../lab/lab/size.mjs "$d" | tee "$OUT/size.json"
