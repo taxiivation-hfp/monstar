@@ -19,9 +19,6 @@ const FORBIDDEN = /(^|\.)(wired\.org\.au|accounts\.google\.com|vercel\.app)$/;
 
 // Angular logs what a component throws as "ERROR TypeError: ..."
 const FATAL = /^(forbidden|uncaught|ERROR \w*Error):|501|no answer|NG0/;
-// On main too: the last step of a review focuses a p-button as if it were an
-// element (write-review-unit.component.ts). Take this out once it is fixed
-const KNOWN = /reading 'focus'/;
 
 const results = [];
 const hosts = new Set();
@@ -423,7 +420,8 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   await check('sign out on all devices', async () => {
     await go('auth');
     await page.getByRole('button', { name: 'Demo student' }).click();
-    await page.locator('.bell .count').waitFor();
+    // No count: the notifications were cleared above
+    await page.locator('.bell').waitFor();
     await go('user/demo_student');
     const button = page.getByRole('button', { name: 'Logout on all devices' });
     await button.waitFor();
@@ -450,7 +448,7 @@ fs.writeFileSync(
 );
 console.log('hosts:', [...hosts].join(', '));
 const bad = results.filter(
-  (r) => !r.ok || r.problems.some((p) => FATAL.test(p) && !KNOWN.test(p))
+  (r) => !r.ok || r.problems.some((p) => FATAL.test(p))
 );
 console.log(`${results.length - bad.length} of ${results.length} checks pass`);
 process.exit(bad.length ? 1 : 0);
