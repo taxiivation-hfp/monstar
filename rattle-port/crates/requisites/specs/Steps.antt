@@ -1,8 +1,9 @@
 -- What the loops of src/ rest on: one step of each.
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.requisites.specs use
-    after, before, cut, digits, has_code, is_digit, is_space, less, number, onto, replace_or, same, scan, starts,
-    topic, trim_back, unless_blank
+    Container, Containers, after, all_items, arrange, before, box, boxes, cut, digits, groups, groups_in, has_code,
+    inner_of, is_any, is_digit, is_space, items_in, less, more, none, number, one_group, onto, own_items, replace_or,
+    same, scan, starts, taken, topic, trim_back, units_among, units_in, units_of, units_taken, unless_blank
 from Rattle.requisites.specs.Laws use cut-some
 from native.Bool use eqb, eqb-eq-false_iff, ltb
 from native.List use drop, drop-drop, drop-take, get_elem?, length, take
@@ -292,3 +293,64 @@ topic-is title = refl
 pub map-append : {A B : Type 0} (f : A → B) (xs ys : List A) → map f (xs ++ ys) ≡ map f xs ++ map f ys
 map-append f [] ys = refl
 map-append f (x ∷ xs) ys = ap (f x ∷◌) (map-append f xs ys)
+
+-- ---- Boxes
+
+pub units_among-append : (xs ys : List (List ℕ)) → units_among (xs ++ ys) ≡ units_among xs ++ units_among ys
+units_among-append [] ys = refl
+units_among-append (x ∷ xs) ys = go (has_code x) (units_among-append xs ys)
+  where
+    go : (b : Bool) → units_among (xs ++ ys) ≡ units_among xs ++ units_among ys
+        → cond b (x ∷ units_among (xs ++ ys)) (units_among (xs ++ ys))
+          ≡ cond b (x ∷ units_among xs) (units_among xs) ++ units_among ys
+    go true h = ap (x ∷◌) h
+    go false h = h
+
+mutual
+  pub units-all : (c : Container) → units_among (all_items c) ≡ units_of c
+  units-all (box any items inner) =
+      units_among-append items (items_in inner) ∙ ap (units_among items ++◌) (units-in inner)
+
+  pub units-in : (cs : Containers) → units_among (items_in cs) ≡ units_in cs
+  units-in none = refl
+  units-in (more c cs) =
+      units_among-append (all_items c) (items_in cs) ∙ (λ i. units-all c i ++ units-in cs i)
+
+pub units-taken : (nested : Bool) (c : Container) → units_among (taken nested c) ≡ units_taken nested c
+units-taken true c = units-all c
+units-taken false c = refl
+
+pub all-parts : (c : Container) → all_items c ≡ own_items c ++ items_in (inner_of c)
+all-parts (box any items inner) = refl
+
+pub groups-or : (c : Container) → is_any c ≡ true → groups c ≡ one_group 1 (arrange (units_of c) [])
+groups-or (box true items inner) h = refl
+groups-or (box false items inner) h = absurd (grind only (h))
+
+pub groups-and : (c : Container)
+    → is_any c ≡ false
+    → groups c
+      ≡ one_group (length (arrange (units_among (own_items c)) [])) (arrange (units_among (own_items c)) [])
+        ++ groups_in (inner_of c)
+groups-and (box true items inner) h = absurd (grind only (h))
+groups-and (box false items inner) h = refl
+
+pub one_group-none : (needed : ℕ) (units : List (List ℕ)) → length units ≤ 0 → one_group needed units ≡ []
+one_group-none needed [] h = refl
+one_group-none needed (u ∷ us) h = absurd (omega h)
+
+pub one_group-some : (needed : ℕ) (units : List (List ℕ)) → 0 < length units → one_group needed units ≡ [ (needed, units) ]
+one_group-some needed [] h = absurd (omega h)
+one_group-some needed (u ∷ us) h = refl
+
+-- Going into a box ends, because what is inside is smaller.
+abbrev mutual
+  pub size : Container → ℕ
+  size (box _ _ inner) = suc (size_in inner)
+
+  pub size_in : Containers → ℕ
+  size_in none = 0
+  size_in (more c cs) = size c + size_in cs
+
+pub size-parts : (c : Container) → size c ≡ suc (size_in (inner_of c))
+size-parts (box any items inner) = refl

@@ -2,14 +2,17 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.requisites.crate.given use
+    append-given, flatten_into-given, gather-given, handbook_requisites-given,
     codes-insert-given, codes-less-given, codes-prohibitions-given, codes-same-given, codes-sorted_units-given,
     refine-given,
     scan-colon-given, scan-copy-given, scan-cut-given, scan-has_code-given, scan-named_units-given, scan-number-given,
     scan-replace_or-given, scan-trim-given, scan-unit_list-given
 from Rattle.requisites.specs use
-    arrange, asks, before, cut, digits, gather, has_code, insert, less, named_units, needed, number, place, points,
+    Container, RuleBox, all_items, asked, asked_in, banned, banned_in, boxes, groups, groups_in, items_in,
+    arrange, asks, before, cut, digits, gather as gathered, has_code, insert, less, named_units, needed, number, place, points,
     prohibited, prohibitions, replace_or, same, scan, together, trim_all, trim_back, trim_front, unit_list, units_among
-from Rattle.requisites.specs.Steps use glue
+from Rattle.requisites.specs.Steps use glue, size, size_in
+from RattleOwnership.References use MutValue, RefValue
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -120,10 +123,10 @@ codes-sorted_units = record {
 abbrev pub codes-prohibitions {𝓁} : codes-prohibitions-given {𝓁, _}
 codes-prohibitions = record {
   loop-code = λ now.
-      gather now.unit.now (now.code-iterator ++ now.handbook.now) now.all
+      gathered now.unit.now (now.code-iterator ++ now.handbook.now) now.all
       ≡ prohibitions now.unit.now (now.monplan.now ++ now.handbook.now);
   loop-code-2 = λ now.
-      gather now.unit.now now.code-iterator now.all ≡ prohibitions now.unit.now (now.monplan.now ++ now.handbook.now);
+      gathered now.unit.now now.code-iterator now.all ≡ prohibitions now.unit.now (now.monplan.now ++ now.handbook.now);
 }
 
 abbrev messages : List types.Rule → List (List ℕ × List ℕ)
@@ -139,4 +142,61 @@ refine = record {
           ≡ together (messages now.rules.now))
       × (points now.all.cp_required (messages now.rule-iterator) ≡ points 0 (messages now.rules.now))
       × ((now.all.permission || asks (messages now.rule-iterator)) ≡ asks (messages now.rules.now));
+}
+
+-- ---- The handbook
+
+abbrev pairs : List types.Group → List (ℕ × List (List ℕ))
+pairs all = map (λ (g : types.Group). (g.num_req, g.units)) all
+
+abbrev rule_boxes : List types.RuleBox → List RuleBox
+rule_boxes all = map (λ (b : types.RuleBox). (b.kind, b.containers)) all
+
+abbrev pub append {𝓁} : append-given {𝓁, _}
+append = record {
+  loop-code = λ now. now.all.old ++ now.code-iterator ≡ now.args.all.old ++ now.args.codes.now;
+}
+
+abbrev pub gather-size : RefValue Container → Bool → MutValue (List (List ℕ)) → ℕ
+gather-size container _ _ = size container.now
+
+abbrev pub gather {𝓁} : gather-given {𝓁, _}
+gather = record {
+  loop-inner = λ now.
+      (now.all.old ++ items_in (boxes now.inner-iterator) ≡ now.args.all.old ++ all_items now.args.container.now)
+      × (size_in (boxes now.inner-iterator) < size now.args.container.now);
+}
+
+abbrev pub flatten_into-size : RefValue Container → MutValue (List types.Group) → ℕ
+flatten_into-size container _ = size container.now
+
+abbrev pub flatten_into {𝓁} : flatten_into-given {𝓁, _}
+flatten_into = record {
+  loop-inner = λ now.
+      (pairs now.groups.old ++ groups_in (boxes now.inner-iterator)
+        ≡ pairs now.args.groups.old ++ groups now.args.container.now)
+      × (size_in (boxes now.inner-iterator) < size now.args.container.now);
+}
+
+abbrev pub handbook_requisites {𝓁} : handbook_requisites-given {𝓁, _}
+handbook_requisites = record {
+  loop-rule_box = λ now.
+      (now.prohibitions ++ banned (rule_boxes now.rule_box-iterator) ≡ banned (rule_boxes now.args.boxes.now))
+      × (pairs now.prerequisites ++ asked 1 (rule_boxes now.rule_box-iterator)
+          ≡ asked 1 (rule_boxes now.args.boxes.now))
+      × (pairs now.corequisites ++ asked 2 (rule_boxes now.rule_box-iterator)
+          ≡ asked 2 (rule_boxes now.args.boxes.now));
+  loop-container = λ now.
+      (now.prohibitions
+          ++ (cond (eqb now.rule_box.now.kind 0) (banned_in now.container-iterator) []
+            ++ banned (rule_boxes now.rule_box-iterator))
+        ≡ banned (rule_boxes now.args.boxes.now))
+      × (pairs now.prerequisites
+          ++ (cond (eqb now.rule_box.now.kind 1) (asked_in now.container-iterator) []
+            ++ asked 1 (rule_boxes now.rule_box-iterator))
+          ≡ asked 1 (rule_boxes now.args.boxes.now))
+      × (pairs now.corequisites
+          ++ (cond (eqb now.rule_box.now.kind 2) (asked_in now.container-iterator) []
+            ++ asked 2 (rule_boxes now.rule_box-iterator))
+          ≡ asked 2 (rule_boxes now.args.boxes.now));
 }

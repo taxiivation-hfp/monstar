@@ -219,7 +219,7 @@ abbrev pub asks : List Message → Bool
 asks [] = false
 asks (m ∷ ms) = eqb (topic m.0) 6 || asks ms
 
--- The handbook's nested boxes. No clause in src/ names what follows: it only models `requisite_groups`.
+-- The handbook's nested boxes. AnTT has no nested data types, so the boxes in a box are a list of their own kind.
 mutual
   pub data Container : Type 0 where
     box : (any : Bool) → (items : List (List ℕ)) → (inner : Containers) → Container
@@ -235,6 +235,38 @@ abbrev mutual
   pub units_in : Containers → List (List ℕ)
   units_in none = []
   units_in (more c cs) = units_of c ++ units_in cs
+
+-- What src/ holds: a list of boxes in a box
+abbrev pub boxes : List Container → Containers
+boxes [] = none
+boxes (c ∷ cs) = more c (boxes cs)
+
+abbrev pub container : Bool → List (List ℕ) → List Container → Container
+container any items inner = box any items (boxes inner)
+
+abbrev pub is_any : Container → Bool
+is_any (box any _ _) = any
+
+abbrev pub own_items : Container → List (List ℕ)
+own_items (box _ items _) = items
+
+abbrev pub inner_of : Container → Containers
+inner_of (box _ _ inner) = inner
+
+abbrev mutual
+  pub all_items : Container → List (List ℕ)
+  all_items (box _ items inner) = items ++ items_in inner
+
+  pub items_in : Containers → List (List ℕ)
+  items_in none = []
+  items_in (more c cs) = all_items c ++ items_in cs
+
+-- With or without the boxes inside
+abbrev pub taken : Bool → Container → List (List ℕ)
+taken nested c = cond nested (all_items c) (own_items c)
+
+abbrev pub units_taken : Bool → Container → List (List ℕ)
+units_taken nested c = cond nested (units_of c) (units_among (own_items c))
 
 abbrev pub one_group : ℕ → List (List ℕ) → List (ℕ × List (List ℕ))
 one_group _ [] = []
@@ -254,6 +286,26 @@ abbrev mutual
   pub groups_in : Containers → List (ℕ × List (List ℕ))
   groups_in none = []
   groups_in (more c cs) = groups c ++ groups_in cs
+
+-- A box of the page is its kind, 0 for prohibitions, 1 for prerequisites and 2 for corequisites, and its containers.
+abbrev pub RuleBox : Type 0
+RuleBox = ℕ × List Container
+
+abbrev pub banned_in : List Container → List (List ℕ)
+banned_in [] = []
+banned_in (c ∷ cs) = arrange (units_of c) [] ++ banned_in cs
+
+abbrev pub asked_in : List Container → List (ℕ × List (List ℕ))
+asked_in [] = []
+asked_in (c ∷ cs) = groups c ++ asked_in cs
+
+abbrev pub banned : List RuleBox → List (List ℕ)
+banned [] = []
+banned (b ∷ bs) = cond (eqb b.0 0) (banned_in b.1) [] ++ banned bs
+
+abbrev pub asked : ℕ → List RuleBox → List (ℕ × List (List ℕ))
+asked _ [] = []
+asked kind (b ∷ bs) = cond (eqb b.0 kind) (asked_in b.1) [] ++ asked kind bs
 
 -- Every group asks for at least one unit, and for no more than it lists.
 abbrev pub all_meetable : List (ℕ × List (List ℕ)) → Bool

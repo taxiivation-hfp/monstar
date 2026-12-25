@@ -14,7 +14,7 @@ from Rattle.requisites.specs.Steps use
     back-none, back-other, back-space, code-between, code-fits, cut-first, cut-last, cut-second, digits-none, digits-other,
     digits-step, digits-zero, drop-before, glue-cut, glue-end, glue-onto, has-hit, has-miss, less-end-left, number-digits,
     replace-first, replace-second, replace-short, replace-third, same-length, scan-hit, scan-miss, take-before,
-    map-append, topic-is
+    all-parts, groups-and, groups-or, map-append, one_group-none, one_group-some, size-parts, topic-is, units-taken
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -32,7 +32,8 @@ eq-is-same (x ∷ xs) [] = refl
 eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, cut-first, cut-last, cut-second, digits-none, digits-other,
-    digits-step, digits-zero, drop_next, drop_of_length-le, eq-is-same, map-append, topic-is, glue-cut, glue-end, glue-onto, less-end-left, number-digits,
+    digits-step, digits-zero, drop_next, drop_of_length-le, eq-is-same, map-append, all-parts, groups-and,
+    groups-or, one_group-none, one_group-some, size-parts, units-taken, topic-is, glue-cut, glue-end, glue-onto, less-end-left, number-digits,
     replace-first, replace-second, replace-short, replace-third, same-length, take-append-drop, take_next,
     take_of_length-le)
 

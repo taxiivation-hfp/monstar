@@ -6,7 +6,8 @@ rustc's verdict on the result is a check of types, borrows and behaviour as Rust
 import pathlib, re, sys
 
 CLAUSE = re.compile(r"^\s*(requires|ensures|always|total_if|panics_only_if)\b[^{\n]*\{")
-GHOST = re.compile(r"^\s*(pub\s+)?ghost\b|^\s*prove!\s*\{")
+GHOST = re.compile(r"^\s*(pub\s+)?ghost\b|^\s*prove!\s*\{|^\s*impl\b.*\bModel for\b")
+MODEL = re.compile(r"^\s*use (core|std)::marker::Model;")
 ATTR = re.compile(r"^\s*#!?\[(total|never_panics|partial|unconfined|targets\(.*\)|dialect\(.*\))\]\s*$")
 
 
@@ -14,7 +15,7 @@ def strip(text):
     out, lines, i = [], text.split("\n"), 0
     while i < len(lines):
         line = lines[i]
-        if ATTR.match(line):
+        if ATTR.match(line) or MODEL.match(line):
             i += 1
             continue
         if CLAUSE.match(line) or GHOST.match(line):

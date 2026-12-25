@@ -10,6 +10,8 @@ ghost { from std.List use map };
 pub mod codes;
 pub mod scan;
 
+use core::marker::Model;
+
 use crate::codes::{prohibitions, sorted_units};
 use crate::scan::{Code, colon, copy, named_units, number, unit_list};
 
@@ -55,12 +57,26 @@ pub struct Container {
     pub inner: Vec<Container>,
 }
 
+impl Model for Container {
+    ghost Value = { specs.Container };
+    ghost Container = { specs.container };
+    ghost any = { specs.box false [] specs.none };
+}
+
 #[derive(Drop)]
 pub enum BoxKind {
     Prohibitions,
     Prerequisite,
     Corequisite,
     Other,
+}
+
+impl Model for BoxKind {
+    ghost Value = { ℕ };
+    ghost Prohibitions = { 0 };
+    ghost Prerequisite = { 1 };
+    ghost Corequisite = { 2 };
+    ghost Other = { 3 };
 }
 
 #[derive(Drop)]
@@ -165,10 +181,20 @@ pub fn nothing() -> Requisites
     }
 }
 
-fn gather(container: &Container, nested: bool, all: &mut Vec<Code>) {
-    for item in &container.items {
-        all.push(copy(item));
+#[total]
+fn append(all: &mut Vec<Code>, codes: &[Code])
+    ensures { all.new ≡ all.old ++ codes.now }
+{
+    for code in codes {
+        all.push(copy(code));
     }
+}
+
+#[total]
+fn gather(container: &Container, nested: bool, all: &mut Vec<Code>)
+    ensures { all.new ≡ all.old ++ specs.taken nested container.now }
+{
+    append(all, container.items.as_slice());
     if nested {
         for inner in &container.inner {
             gather(inner, true, all);
@@ -177,12 +203,13 @@ fn gather(container: &Container, nested: bool, all: &mut Vec<Code>) {
 }
 
 /// `containerUnits`
-// TODO: contract. `specs.units_in` is the claim, but it needs a `Model` that maps `Container` to `specs.Container`,
-// which `tools/strip.py` can't turn into Rust.
-pub fn container_units(container: &Container, nested: bool) -> Vec<Code> {
+#[total]
+pub fn container_units(container: &Container, nested: bool) -> Vec<Code>
+    ensures { result ≡ specs.arrange (specs.units_taken nested container.now) [] }
+{
     let mut all = Vec::new();
     gather(container, nested, &mut all);
-    sorted_units(&all)
+    sorted_units(all.as_slice())
 }
 
 /// No units make no group.
@@ -190,13 +217,23 @@ pub fn container_units(container: &Container, nested: bool) -> Vec<Code> {
 fn add_group(groups: &mut Vec<Group>, num_req: usize, units: Vec<Code>)
     ensures none { units ≡ [] → groups.new ≡ groups.old }
     ensures one { (g : types.Group) → g.num_req ≡ num_req → g.units ≡ units → units ≢ [] → groups.new ≡ groups.old ++ [ g ] }
+    ensures listed {
+        map (λ (g : types.Group). (g.num_req, g.units)) groups.new
+        ≡ map (λ (g : types.Group). (g.num_req, g.units)) groups.old ++ specs.one_group num_req units
+    }
 {
     if units.len() > 0 {
         groups.push(Group { num_req, units });
     }
 }
 
-fn flatten_into(container: &Container, groups: &mut Vec<Group>) {
+#[total]
+fn flatten_into(container: &Container, groups: &mut Vec<Group>)
+    ensures {
+        map (λ (g : types.Group). (g.num_req, g.units)) groups.new
+        ≡ map (λ (g : types.Group). (g.num_req, g.units)) groups.old ++ specs.groups container.now
+    }
+{
     if container.any {
         add_group(groups, 1, container_units(container, true));
         return;
@@ -209,27 +246,37 @@ fn flatten_into(container: &Container, groups: &mut Vec<Group>) {
 }
 
 /// `requisiteGroups` in `format_units.go`. An OR over nested boxes is loosened to one of all the units in it.
-// TODO: contract, `specs.groups` through the same `Model`
-pub fn requisite_groups(container: &Container) -> Vec<Group> {
+#[total]
+pub fn requisite_groups(container: &Container) -> Vec<Group>
+    ensures { map (λ (g : types.Group). (g.num_req, g.units)) result ≡ specs.groups container.now }
+{
     let mut groups = Vec::new();
     flatten_into(container, &mut groups);
     groups
 }
 
 /// `handbookRequisites`
-// TODO: contract
-pub fn handbook_requisites(boxes: &[RuleBox]) -> Handbook {
+#[total]
+pub fn handbook_requisites(boxes: &[RuleBox]) -> Handbook
+    ensures prohibited {
+        result.prohibitions ≡ specs.banned (map (λ (b : types.RuleBox). (b.kind, b.containers)) boxes.now)
+    }
+    ensures before {
+        map (λ (g : types.Group). (g.num_req, g.units)) result.prerequisites
+        ≡ specs.asked 1 (map (λ (b : types.RuleBox). (b.kind, b.containers)) boxes.now)
+    }
+    ensures beside {
+        map (λ (g : types.Group). (g.num_req, g.units)) result.corequisites
+        ≡ specs.asked 2 (map (λ (b : types.RuleBox). (b.kind, b.containers)) boxes.now)
+    }
+{
     let mut prohibitions = Vec::new();
     let mut prerequisites = Vec::new();
     let mut corequisites = Vec::new();
     for rule_box in boxes {
         for container in &rule_box.containers {
             match rule_box.kind {
-                BoxKind::Prohibitions => {
-                    for code in container_units(container, true) {
-                        prohibitions.push(code);
-                    }
-                }
+                BoxKind::Prohibitions => append(&mut prohibitions, container_units(container, true).as_slice()),
                 BoxKind::Prerequisite => flatten_into(container, &mut prerequisites),
                 BoxKind::Corequisite => flatten_into(container, &mut corequisites),
                 BoxKind::Other => {}
