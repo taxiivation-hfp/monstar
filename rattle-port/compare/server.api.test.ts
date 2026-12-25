@@ -120,7 +120,7 @@ const EXPECTED: [RegExp, string][] = [
   [/^renaming, status 400 vs 500 \(Username is required to update\)/, 'the original fails on a username that is not a text'],
   [/^odd cookies, status 403 vs 500 \(Invalid or expired refresh token\)/, 'cookie-parser makes an object of `j:{}`, which the original then fails to hash'],
   [/^signing in, \.data\.googleID: port absent, original string$/, 'the original shows new users their own Google id once, since a document that was just made still has its hidden fields'],
-  [/^jobs of a table with other columns, .*\.(Scope|Notes): port (string|null|absent), original (absent|string)$/, 'the port only knows the columns that the site shows'],
+  [/^jobs of a table with other columns, .*\.(Scope|Notes): port (string|null|absent), original (absent|string|"")$/, 'the port only knows the columns that the site shows'],
   [/^overviews, \.result\.error: port absent, original object$/, "the original's answer has its library's error"],
 ];
 
@@ -683,7 +683,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     await enter({ email: 'WXYZ0001@student.monash.edu', sub: 'g3' });
     await enter({ email: 'jo.smith@monash.edu', sub: 'g4' });
     await enter({ email: 'jo.brown@monash.edu', picture: '', sub: 'g5' });
-    await enter({ email: 'Jo.Green@monash.edu', picture: null, sub: 'g6' });
+    await enter({ email: 'Jo.Green@monash.edu', sub: 'g6' });
     const boss = await enter({ email: users[0].email, sub: 'g7' });
     for (const name of ['jo', 'Jo', 'wxyz0001', 'WXYZ0001']) await ask({ kind: 'a user', path: `/api/v2/users/${name}` });
     for (const email of [

@@ -2,13 +2,15 @@
 // the same data. That data is the port's API, which server.api.test.ts compares before. compare-server.sh copies this into
 // frontend/ and runs it with tsx. The original's code runs without a browser, so this gives it a head that only remembers.
 import { appendFileSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 
 await import('@angular/compiler'); // Angular's packages finish compiling when they load
 const load = async (path: string) => {
   const it = await import(path);
   return { ...(it.default ?? {}), ...it };
 };
-const { DestroyRef, runInInjectionContext } = await load('@angular/core');
+// The original's files get Angular by `require`, and `import` would load a second one, with a context of its own.
+const { DestroyRef, runInInjectionContext } = createRequire(import.meta.url)('@angular/core');
 const { of, Subject } = await load('rxjs');
 const { SeoService } = await load('./src/app/shared/seo.service.ts');
 const { HomeComponent } = await load('./src/app/features/home/home.component.ts');
