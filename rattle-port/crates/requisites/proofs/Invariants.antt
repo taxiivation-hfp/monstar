@@ -149,8 +149,8 @@ refine = record {
 abbrev pairs : List types.Group → List (ℕ × List (List ℕ))
 pairs all = map (λ (g : types.Group). (g.num_req, g.units)) all
 
-abbrev rule_boxes : List types.RuleBox → List RuleBox
-rule_boxes all = map (λ (b : types.RuleBox). (b.kind, b.containers)) all
+abbrev rule_boxes : List (types.RuleBox ℕ (List Container)) → List RuleBox
+rule_boxes all = map (λ (b : types.RuleBox ℕ (List Container)). (b.kind, b.containers)) all
 
 abbrev pub append {𝓁} : append-given {𝓁, _}
 append = record {
