@@ -24,8 +24,8 @@ env:
   WORK: /home/runner/work-port
   RUSTUP_HOME: /home/runner/rust/rustup
   CARGO_HOME: /home/runner/rust/cargo
-  RESUME: "51737925306" # the run whose state-bootstrap has the compiler
-  BAZEL_FROM: "" # the run whose bazel-cache has what Bazel built and proved
+  RESUME: "51784672002" # the run whose state-bootstrap has the compiler
+  BAZEL_FROM: "51784672002" # the run whose bazel-cache has what Bazel built and proved
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
