@@ -1,0 +1,24 @@
+
+func refined(rules json.RawMessage) *RefinedRequisite {
+	var pairs [][2]string
+	read(rules, &pairs)
+	if pairs == nil {
+		return nil
+	}
+	raw := make([]RawRequisite, 0)
+	for _, pair := range pairs {
+		raw = append(raw, RawRequisite{Title: pair[0], Description: pair[1]})
+	}
+	return refineRequisites(map[string][]RawRequisite{"it": raw})["it"]
+}
+
+var functions = map[string]func([]json.RawMessage) interface{}{
+	"refine": func(args []json.RawMessage) interface{} { return refined(args[0]) },
+	"merge": func(args []json.RawMessage) interface{} {
+		var unit string
+		read(args[0], &unit)
+		var handbook map[string]interface{}
+		read(args[2], &handbook)
+		return mergeRequisites(unit, refined(args[1]), handbook)
+	},
+}

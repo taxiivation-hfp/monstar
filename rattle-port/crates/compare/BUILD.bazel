@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# No proofs: it only calls the others, to compare their answers with the original's. See ../../compare.
+rattle_binary(
+    name = "compare",
+    proved = False,
+    deps = [
+        "//crates/identity",
+        "//crates/json",
+        "//crates/pathways",
+        "//crates/periods",
+        "//crates/ratings",
+        "//crates/requisites",
+        "//crates/scraper",
+        "//crates/similarity",
+        "@rattle//library/std",
+    ],
+)

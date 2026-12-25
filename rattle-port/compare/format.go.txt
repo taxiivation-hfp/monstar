@@ -1,0 +1,8 @@
+
+var functions = map[string]func([]json.RawMessage) interface{}{
+	"handbook": func(args []json.RawMessage) interface{} {
+		var unit map[string]interface{}
+		read(args[0], &unit)
+		return handbookRequisites(unit)
+	},
+}

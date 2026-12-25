@@ -1,0 +1,192 @@
+#![dialect(Rust)]
+//! Answers cases with the port, for `compare/differ.mjs` to compare with the original's answers.
+//!
+//! Each line of the input is `[function, ...arguments]` in JSON, and each line of the output is the answer.
+
+use std::io::{self, Read};
+
+use json::Value;
+use pathways::{EdgeKind, NodeKind};
+use requisites::{Requisites, Rule, refine};
+use scraper::format::{code_list, group_list, handbook_blocks};
+use scraper::go;
+use scraper::process::merge_requisites;
+
+fn bytes(value: &Value) -> &[u8] {
+    value.as_str().unwrap_or("").as_bytes()
+}
+
+fn number(value: &Value) -> u64 {
+    value.as_f64().unwrap_or(0.0) as u64
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap_or(&[])
+}
+
+fn all_bytes(value: &Value) -> Vec<Vec<u8>> {
+    list(value).iter().map(|it| bytes(it).to_vec()).collect()
+}
+
+/// The port cuts bytes, which may be inside a character.
+fn text(bytes: &[u8]) -> Value {
+    match String::from_utf8(bytes.to_vec()) {
+        Ok(text) => Value::String(text),
+        Err(_) => Value::text("(not UTF-8)"),
+    }
+}
+
+fn of_number(number: u64) -> Value {
+    Value::Number(number as f64)
+}
+
+/// None if there are no rules at all, as for a unit that MonPlan didn't mention.
+fn refined(rules: &Value) -> Option<Requisites> {
+    let mut all = Vec::new();
+    for rule in rules.as_array()? {
+        let parts = list(rule);
+        all.push(Rule { title: bytes(&parts[0]).to_vec(), description: bytes(&parts[1]).to_vec() });
+    }
+    Some(refine(&all))
+}
+
+fn refine_all(rules: &Value) -> Value {
+    match refined(rules) {
+        Some(all) => Value::object(vec![
+            ("permission", Value::Bool(all.permission)),
+            ("prohibitions", code_list(all.prohibitions)),
+            ("corequisites", group_list(all.corequisites)),
+            ("prerequisites", group_list(all.prerequisites)),
+            ("cp_required", of_number(all.cp_required as u64)),
+        ]),
+        None => Value::Null,
+    }
+}
+
+fn or_error(result: Result<Value, String>) -> Value {
+    match result {
+        Ok(value) => value,
+        Err(error) => Value::object(vec![("throws", Value::String(error))]),
+    }
+}
+
+fn unit_from(value: &Value) -> pathways::Unit {
+    let mut prerequisites = Vec::new();
+    for group in go::any_items(value, "prerequisites") {
+        prerequisites.push(pathways::Group {
+            num_req: number(&go::field(group, "NumReq")) as usize,
+            units: all_bytes(&go::field(group, "units")),
+        });
+    }
+    pathways::Unit { code: bytes(&go::field(value, "unitCode")).to_vec(), name: bytes(&go::field(value, "name")).to_vec(), prerequisites }
+}
+
+fn map(unit: &Value, parents: &Value) -> Value {
+    let parents: Vec<pathways::Unit> = list(parents).iter().map(unit_from).collect();
+    let map = pathways::assemble(&unit_from(unit), &parents);
+    let mut nodes = Vec::new();
+    for it in &map.nodes {
+        let kind = match it.kind {
+            NodeKind::Current => "current",
+            NodeKind::Prerequisite => "prerequisite",
+            NodeKind::Parent => "parent",
+        };
+        nodes.push(Value::Array(vec![text(&it.id), text(&it.label), Value::text(kind), text(&it.name)]));
+    }
+    let mut edges = Vec::new();
+    for it in &map.edges {
+        let kind = match it.kind {
+            EdgeKind::FromPrerequisite => "prerequisite",
+            EdgeKind::ToParent => "parent",
+        };
+        edges.push(Value::Array(vec![text(&it.id), text(&it.source), text(&it.target), Value::text(kind)]));
+    }
+    Value::object(vec![
+        ("nodes", Value::Array(nodes)),
+        ("edges", Value::Array(edges)),
+        ("before", code_list(map.prerequisite_labels)),
+        ("needed", of_number(map.prerequisite_num_req as u64)),
+        ("after", code_list(map.parent_labels)),
+    ])
+}
+
+fn again(text: &str) -> Value {
+    match json::parse(text) {
+        Ok(value) => Value::String(json::stringify(&value)),
+        Err(_) => Value::Null,
+    }
+}
+
+fn answer(function: &str, args: &[Value]) -> Option<Value> {
+    Some(match function {
+        "login" => {
+            let email = bytes(&args[0]);
+            if identity::is_student_email(email) || identity::is_staff_email(email) {
+                text(identity::default_username(email))
+            } else {
+                Value::Null
+            }
+        }
+        "default_name" => text(identity::default_username(bytes(&args[0]))),
+        "username" => {
+            let name = bytes(&args[0]);
+            if identity::is_username(name) { text(identity::trim(name)) } else { Value::Null }
+        }
+        "expiry" => {
+            let now = number(&args[0]);
+            Value::Array(vec![of_number(identity::refresh_token_expiry(now)), of_number(identity::access_token_expiry(now))])
+        }
+        "may_change" => {
+            Value::Bool(identity::may_change_account(bytes(&args[0]), args[1].as_bool() == Some(true), bytes(&args[2])))
+        }
+        "average" => {
+            let halves: Vec<u8> = list(&args[0]).iter().map(|it| number(it) as u8).collect();
+            Value::Number(ratings::average(&halves) as f64 / 1000.0)
+        }
+        "star" => of_number(ratings::star(number(&args[0]) as u8, number(&args[1]) as u8) as u64),
+        "click" => {
+            let left_half = args[2].as_bool() == Some(true);
+            of_number(ratings::click(number(&args[0]) as u8, number(&args[1]) as u8, left_half) as u64)
+        }
+        "periods" => {
+            let names: Vec<String> = list(&args[0]).iter().map(|it| it.as_str().unwrap_or("").to_string()).collect();
+            Value::Array(periods::short_period_names(&names).into_iter().map(Value::String).collect())
+        }
+        "full_period" => Value::text(periods::full_name(args[0].as_str().unwrap_or(""))),
+        "similar" => {
+            let score = similarity::compare(bytes(&args[0]), bytes(&args[1]));
+            Value::Number(score.part as f64 / score.whole as f64)
+        }
+        "logos" => {
+            let mut chosen = Vec::new();
+            for it in similarity::choose_all(&all_bytes(&args[0]), &all_bytes(&args[1])) {
+                chosen.push(match it {
+                    Some(index) => of_number(index as u64),
+                    None => Value::Null,
+                });
+            }
+            Value::Array(chosen)
+        }
+        "refine" => refine_all(&args[0]),
+        "merge" => or_error(merge_requisites(args[0].as_str().unwrap_or(""), refined(&args[1]), &args[2])),
+        "handbook" => or_error(handbook_blocks(&args[0])),
+        "map" => map(&args[0], &args[1]),
+        "number" | "json" => again(args[0].as_str().unwrap_or("")),
+        _ => return None,
+    })
+}
+
+fn main() {
+    let mut cases = String::new();
+    if let Err(error) = io::stdin().read_to_string(&mut cases) {
+        println!("can't read the cases: {error}");
+        return;
+    }
+    for line in cases.lines() {
+        let given = match json::parse(line) {
+            Ok(Value::Array(case)) if case.len() > 0 => answer(case[0].as_str().unwrap_or(""), &case[1..]),
+            _ => None,
+        };
+        println!("{}", given.map(|it| json::stringify(&it)).unwrap_or_default());
+    }
+}

@@ -1,9 +1,10 @@
 #!/bin/bash
-# check-code.sh code|dev|proofs|run CRATE...: has Rattle's compiler, at $RATTLE/rattle/build/rattle, check crates of the port.
+# check-code.sh code|dev|proofs|run|program CRATE...: has Rattle's compiler, at $RATTLE/rattle/build/rattle, check crates of the port.
 #
 #   code     type checks and compiles them, and the library, without proofs
 #   dev      tries the proofs of their contracts and tests, in seconds; a pass is no verdict
 #   proofs   proves their contracts, and the logic's and the library's
+#   program  builds a program that skips its proofs, so it promises nothing
 #   run      runs their tests, in a program that gets a verdict of its own. The proofs of a test don't cover its
 #            asserts, and only a program's verdict refuses what the library has not proved.
 #

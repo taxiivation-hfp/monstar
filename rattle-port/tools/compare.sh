@@ -7,6 +7,7 @@ source "$(dirname "$0")/env.sh"
 root=$(cd "$PORT/.." && pwd)
 work=$WORK/compare
 mkdir -p "$work"
+trap 'rm -f "$work"/*.jsonl' EXIT # large, and the same seed gives them again
 export COMPARE_CASES=$work/cases.jsonl
 node "$PORT/compare/cases.mjs" "$COMPARE_CASES" "${1:-1}" | tee "$WORK/results/compare.txt"
 
