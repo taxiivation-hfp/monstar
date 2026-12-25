@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import {
   ICreateReview,
+  IMyReview,
   IReview,
   IReviewFullyPopulated,
   IUpdateReview,
@@ -22,6 +23,13 @@ export class ReviewService {
 
   getMostLiked(): Observable<Array<IReviewFullyPopulated>> {
     return this.http.get<Array<IReviewFullyPopulated>>(`${this.url}/popular`);
+  }
+
+  /** Your own reviews, the only ones that come with a grade. */
+  getMyReviews(): Observable<Array<IMyReview>> {
+    return this.http.get<Array<IMyReview>>(`${this.url}/me`, {
+      withCredentials: true,
+    });
   }
 
   getReviewsByUser(userId: string): Observable<Array<IReviewFullyPopulated>> {
@@ -79,7 +87,7 @@ export class ReviewService {
     return {
       title: review.title,
       semester: review.semester,
-      ...(review.grade ? { grade: review.grade } : {}),
+      ...(review.grade === undefined ? {} : { grade: review.grade }),
       year: review.year,
       overallRating: review.overallRating,
       relevancyRating: review.relevancyRating,
