@@ -24,8 +24,8 @@ env:
   WORK: /home/runner/work-port
   RUSTUP_HOME: /home/runner/rust/rustup
   CARGO_HOME: /home/runner/rust/cargo
-  RESUME: "51784672002" # the run whose state-bootstrap has the compiler
-  BAZEL_FROM: "51784672002" # the run whose bazel-cache has what Bazel built and proved
+  RESUME: "51791836339" # the run whose state-bootstrap has the compiler
+  BAZEL_FROM: "51791836339" # the run whose bazel-cache has what Bazel built and proved
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
@@ -106,8 +106,11 @@ jobs:
           # Only a build gives a verdict, so make one of each library whose trial passed. The first also proves Rattle's library, for half an hour.
           tried=$(awk '$1 == "passed" && $3 != "server_main" {print $3}' $WORK/results/dev.txt)
           proofs=0; [ -z "$tried" ] || rattle-port/tools/check-code.sh proofs $tried || proofs=1
-          cat $WORK/results/*.txt | tee -a "$GITHUB_STEP_SUMMARY" # specs, dev and proofs
-          [ $dev$proofs = 00 ]
+          # A proof of a test doesn't cover its asserts, so run them too.
+          proved=$(awk '$1 == "passed" {print $3}' $WORK/results/proofs.txt)
+          run=0; [ -z "$proved" ] || rattle-port/tools/check-code.sh run $proved || run=1
+          cat $WORK/results/*.txt | tee -a "$GITHUB_STEP_SUMMARY" # specs, dev, proofs and run
+          [ $dev$proofs$run = 000 ]
       - name: Keep what Bazel built
         if: always()
         run: |

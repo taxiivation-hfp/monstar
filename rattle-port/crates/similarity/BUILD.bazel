@@ -1,6 +1,11 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "similarity",
     deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "similarity_test",
+    crate = ":similarity",
 )
