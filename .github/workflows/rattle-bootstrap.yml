@@ -24,8 +24,8 @@ env:
   WORK: /home/runner/work-port
   RUSTUP_HOME: /home/runner/rust/rustup
   CARGO_HOME: /home/runner/rust/cargo
-  RESUME: "51794203052" # the run whose state-bootstrap has the compiler
-  BAZEL_FROM: "51794203052" # the run whose bazel-cache has what Bazel built and proved
+  RESUME: "51801970329" # the run whose state-bootstrap has the compiler
+  BAZEL_FROM: "51801970329" # the run whose bazel-cache has what Bazel built and proved
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
@@ -138,6 +138,12 @@ jobs:
           ls -l $RATTLE/rattle/bazel-bin/crates/server_main/
           cat $RATTLE/rattle/bazel-bin/crates/server_main/*.axioms || echo 'no list of axioms'
           rattle-port/tools/check-server.sh $RATTLE/rattle/bazel-bin/crates/server_main/server_main
+      - name: Compare the servers
+        id: servers
+        if: steps.server.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: rattle-port/tools/compare-server.sh $RATTLE/rattle/bazel-bin/crates/server_main/server_main
       - name: Keep what Bazel built
         if: always()
         run: |
@@ -149,5 +155,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: results, path: /home/runner/work-port, retention-days: 14 }
-      - if: steps.laws.outcome == 'failure' || steps.crates.outcome == 'failure' || steps.compare.outcome == 'failure' || steps.server.outcome == 'failure'
+      - if: steps.laws.outcome == 'failure' || steps.crates.outcome == 'failure' || steps.compare.outcome == 'failure' || steps.server.outcome == 'failure' || steps.servers.outcome == 'failure'
         run: exit 1
