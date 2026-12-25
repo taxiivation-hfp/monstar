@@ -35,10 +35,12 @@ pub fn content_url(build_id: &str, category: &str, item: &str) -> String {
     )
 }
 
-/// `getContent`. As in Go the status isn't looked at, since a refusal has a `message`.
+/// `getContent`
 fn get_content<F: Fetch>(net: &F, item: &str, category: &str, build_id: &str) -> Outcome {
     let request = Request::get(&content_url(build_id, category, item));
     let answer = match net.send(&request) {
+        // An error page can be JSON too.
+        Ok(response) if response.status != 200 => return Outcome::Failed(item.to_string()),
         Ok(response) => go::parse(&response.body),
         Err(error) => Err(error),
     };
@@ -48,11 +50,30 @@ fn get_content<F: Fetch>(net: &F, item: &str, category: &str, build_id: &str) ->
             let data = Value::Object(fields);
             if data.get("message").is_some() {
                 Outcome::RateLimited(item.to_string())
+            } else if is_error_page(&data) {
+                Outcome::Failed(item.to_string())
             } else {
                 Outcome::Page(data)
             }
         }
         _ => Outcome::Failed(item.to_string()),
+    }
+}
+
+/// The handbook answers 200 for its own error pages and puts the status in the body. A 404 there means that the item has no
+/// page, so it isn't retried.
+fn is_error_page(data: &Value) -> bool {
+    let props = go::field(data, "pageProps");
+    if go::field(&props, "pageContent") != Value::Null {
+        return false;
+    }
+    match go::any_items(&props, "pageErrors").first() {
+        Some(error) => match go::field(error, "status") {
+            Value::Number(status) => status != 404.0,
+            Value::String(status) => status.as_str() != "404",
+            _ => true,
+        },
+        None => false,
     }
 }
 

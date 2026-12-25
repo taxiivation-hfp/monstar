@@ -66,7 +66,8 @@ fn container_from(value: &Value) -> Result<Container, String> {
     for relationship in go::any_items(value, "relationships") {
         go::need_object(relationship, "a relationship")?;
         if let Some(code) = relationship.get("academic_item_code").and_then(|it| it.as_str()) {
-            items.push(code.as_bytes().to_vec());
+            // Some arrive with spaces or tabs at their ends.
+            items.push(code.trim().as_bytes().to_vec());
         }
     }
     let mut inner = Vec::new();
