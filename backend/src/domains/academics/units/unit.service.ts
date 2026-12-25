@@ -91,7 +91,7 @@ class UnitService {
       );
     const unit = await UnitRepository.updateOneByUnitcode(unitCode, updateData);
     if (!unit) throw new Error404NotFound('Unit not found');
-    await clearUnitLists();
+    await clearUnitLists(unit._id);
     return unit;
   };
 

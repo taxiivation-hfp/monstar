@@ -16,21 +16,24 @@ const context = globalThis as unknown as Record<symbol, unknown>;
  * and drops a tag when the API asks for it.
  */
 const cdn = {
-  stored: new Map<string, { tag: string; body: any }>(),
-  purge: vi.fn(async (tag: string) => {
+  stored: new Map<string, { tags: string[]; body: any }>(),
+  purge: vi.fn(async (tags: string[]) => {
     for (const [url, entry] of cdn.stored)
-      if (entry.tag === tag) cdn.stored.delete(url);
+      if (entry.tags.some((tag) => tags.includes(tag))) cdn.stored.delete(url);
   }),
   async get(url: string) {
     const hit = cdn.stored.get(url);
     if (hit) return { cache: 'HIT', body: hit.body };
-    const { headers, body } = await request(global.app).get(url);
+    const { headers, body, text } = await request(global.app).get(url);
     if (
       headers['cache-control']?.includes('s-maxage') &&
       !headers['set-cookie']
     )
-      cdn.stored.set(url, { tag: headers['vercel-cache-tag'], body });
-    return { cache: 'MISS', body };
+      cdn.stored.set(url, {
+        tags: headers['vercel-cache-tag'].split(','),
+        body: url.startsWith('/unit/') ? text : body,
+      });
+    return { cache: 'MISS', body: url.startsWith('/unit/') ? text : body };
   },
 };
 
@@ -122,6 +125,55 @@ describe('unit lists on the CDN', () => {
     await send(userId, 'delete', `/api/v2/users/delete/${userId}`);
 
     expect((await cdn.get(list)).cache).toBe('MISS');
+  });
+
+  describe('unit pages', () => {
+    const page = '/unit/fit2095';
+    const other = '/unit/fit1049';
+
+    beforeEach(() => {
+      // Stands in for the renderer the frontend build produces
+      global.app.set('unitPages', {
+        indexHtml: '',
+        renderUnitPage: (unit: object) => JSON.stringify(unit),
+        renderNotFoundPage: () => '',
+      });
+    });
+    afterEach(() => {
+      global.app.set('unitPages', undefined);
+    });
+
+    it('takes a deleted review off its page and leaves other pages', async () => {
+      const { userId } = await seedUserWithReview();
+      const { body } = await send(
+        userId,
+        'post',
+        '/api/v2/reviews/fit2095/create',
+        review
+      );
+      expect((await cdn.get(page)).body).toContain(review.description);
+      await cdn.get(other);
+      expect((await cdn.get(page)).cache).toBe('HIT');
+
+      await send(userId, 'delete', `/api/v2/reviews/delete/${body._id}`);
+
+      const after = await cdn.get(page);
+      expect(after.cache).toBe('MISS');
+      expect(after.body).not.toContain(review.description);
+      expect((await cdn.get(other)).cache).toBe('HIT');
+    });
+
+    it('takes the reviews of a deleted account off every page', async () => {
+      const { userId } = await seedUserWithReview();
+      await send(userId, 'post', '/api/v2/reviews/fit2095/create', review);
+      await cdn.get(page);
+
+      await send(userId, 'delete', `/api/v2/users/delete/${userId}`);
+
+      const after = await cdn.get(page);
+      expect(after.cache).toBe('MISS');
+      expect(after.body).not.toContain(review.description);
+    });
   });
 
   it('keeps the lists when someone reacts to a review', async () => {

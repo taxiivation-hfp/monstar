@@ -78,7 +78,7 @@ class ReviewService {
     await ReviewRepository.addReviewToUnit(unit._id, review._id);
     await ReviewRepository.addReviewToUser(reviewData.author, review._id);
     await this._recalculateUnitAverages(unit._id);
-    await clearUnitLists();
+    await clearUnitLists(unit._id);
 
     return review;
   };
@@ -132,7 +132,7 @@ class ReviewService {
 
     // Recalculate unit averages
     await this._recalculateUnitAverages(review.unit);
-    await clearUnitLists();
+    await clearUnitLists(review.unit);
 
     return updatedReview;
   };
@@ -163,7 +163,7 @@ class ReviewService {
     await ReviewRepository.removeReviewFromUser(review.author, reviewId);
     await ReviewRepository.removeReviewFromUnit(unitId, reviewId);
     await this._recalculateUnitAverages(unitId);
-    await clearUnitLists();
+    await clearUnitLists(unitId);
   };
 
   /**

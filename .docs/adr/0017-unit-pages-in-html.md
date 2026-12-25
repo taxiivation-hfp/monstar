@@ -29,5 +29,5 @@ The Express function answers `/unit/:code` with the built `index.html`, filled w
 - Anything that reads HTML gets the unit's title, description, ratings and reviews, and unknown codes answer 404.
 - The renderer repeats the markup of the unit page's components. A change to their templates needs the same change in `render.ts`, or the page moves when Angular starts.
 - Every value goes through the `markup` template tag, which escapes it. Nothing else may build HTML there.
-- A deleted or edited review can stay in the HTML for up to five minutes. A search engine's own copy lasts until it visits again.
+- Adding, editing or deleting a review removes the unit's page from the CDN by tag. If that fails, or a request was rendering at that moment, the old page lasts up to five minutes. A search engine's own copy lasts until it visits again.
 - `ng serve` still serves the empty page, because only `backend/index.js` loads the renderer.
