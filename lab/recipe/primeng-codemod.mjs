@@ -62,6 +62,8 @@ const run = (file) => {
     next = swap(old, ts);
     if (/from 'primeng\/(tag|toast|api)'/.test(old)) next = next.replace(/(?<=severity: )'warning'|(?<=return )'warning'/g, "'warn'");
   } else if (kind === '.scss') next = swap(old, scss);
+  if (file.endsWith('.spec.ts'))
+    next = next.replace(/\.p-confirm-popup\b/g, '.p-confirmpopup').replace(/\.p-menuitem-link\b/g, '.p-menu-item-link');
   if (next !== old) {
     writeFileSync(file, next);
     console.log(file);
