@@ -103,7 +103,32 @@ pub fn with_reviews(db: &Db, unit: &Unit, with_authors: bool) -> UnitWithReviews
 
 /// `$options: 'i'` for one character: MongoDB takes characters as equal whose lower case is the same single one, and also
 /// both forms of sigma and the long s.
-fn fold(text: &str) -> Vec<u8> {
+///
+/// Nothing says what Unicode's cases are, so the clause is only about ASCII, which all unit codes are.
+fn fold(text: &str) -> Vec<u8>
+    ensures ascii { specs.all_below 128 text.now ≡ true → result ≡ map specs.lower text.now }
+{
+    match lowered(text.as_bytes()) {
+        Some(folded) => folded,
+        None => fold_unicode(text),
+    }
+}
+
+/// None if it isn't ASCII.
+fn lowered(text: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ cond (specs.all_below 128 text.now) (Some (map specs.lower text.now)) None }
+{
+    let mut all = Vec::new();
+    for byte in text {
+        if *byte >= 128 {
+            return None;
+        }
+        all.push(if 65 <= *byte && *byte <= 90 { *byte + 32 } else { *byte });
+    }
+    Some(all)
+}
+
+fn fold_unicode(text: &str) -> Vec<u8> {
     let mut folded = String::new();
     for c in text.chars() {
         let mut lower = c.to_lowercase();
@@ -130,29 +155,45 @@ fn all_bytes(texts: &[String]) -> Vec<Vec<u8>>
     all
 }
 
+/// The number that equals the same levels as this one of JavaScript.
+fn level_of(level: f64) -> u64
+    ensures { (n : ℕ) → n < 2 ^ 32 → eqb result n ≡ specs.is_level level n }
+{
+    // This cuts off what is behind the point, so only a whole number equals it.
+    let whole = level as u64;
+    if whole <= u32::MAX as u64 && level == f64::from(whole as u32) {
+        whole
+    } else {
+        // No unit has it.
+        u64::MAX
+    }
+}
+
+fn levels_of(levels: &[f64]) -> Vec<u64>
+    ensures { (n : ℕ) → n < 2 ^ 32 → specs.allows_number result n ≡ specs.allows_level levels.now n }
+{
+    let mut all = Vec::new();
+    for level in levels {
+        all.push(level_of(*level));
+    }
+    all
+}
+
 /// `buildFilterQuery`, for `catalogue::matches`.
-///
-/// The clauses leave out the search, whose case is folded as in Unicode. An empty list of levels has to stay empty, since
-/// that doesn't filter.
 fn wanted(filter: &UnitFilter) -> catalogue::Filter
     ensures faculties { result.faculties ≡ filter.now.faculties }
-    ensures levels { length result.levels ≡ length filter.now.levels }
+    ensures search { specs.all_below 128 filter.now.search ≡ true → result.search ≡ map specs.lower filter.now.search }
+    ensures levels { (n : ℕ) → n < 2 ^ 32 → specs.allows_number result.levels n ≡ specs.allows_level filter.now.levels n }
     ensures semesters { result.semesters ≡ filter.now.semesters }
     ensures campuses { result.campuses ≡ filter.now.campuses }
     ensures reviewed { result.show_reviewed ≡ filter.now.show_reviewed }
     ensures unreviewed { result.show_unreviewed ≡ filter.now.show_unreviewed }
     ensures offered { result.hide_no_offerings ≡ filter.now.hide_no_offerings }
 {
-    let mut levels = Vec::new();
-    for level in &filter.levels {
-        // No unit has the last one, so it stands for all that aren't a level.
-        let is_level = *level >= 0.0 && *level < 1000000.0 && level.floor() == *level;
-        levels.push(if is_level { *level as u64 } else { u64::MAX });
-    }
     catalogue::Filter {
         search: fold(&filter.search),
         faculties: all_bytes(&filter.faculties),
-        levels,
+        levels: levels_of(filter.levels.as_slice()),
         semesters: all_bytes(&filter.semesters),
         campuses: all_bytes(&filter.campuses),
         show_reviewed: filter.show_reviewed,
@@ -166,9 +207,11 @@ fn wanted(filter: &UnitFilter) -> catalogue::Filter
 /// A unit with no offerings stands for the original's null. There an empty list, which the sync
 /// writes only if the scrape has one, isn't null and so isn't hidden.
 ///
-/// The clauses leave out the code and the name, whose case is folded, and the rating, which is a double.
+/// Of the code and the name, the clauses are only about ASCII. They leave out the rating, which is a double.
 fn entry(unit: &Unit) -> catalogue::Entry
     ensures id { result.id ≡ unit.now.id }
+    ensures code { specs.all_below 128 unit.now.unit_code ≡ true → result.code ≡ map specs.lower unit.now.unit_code }
+    ensures name { specs.all_below 128 unit.now.name ≡ true → result.name ≡ map specs.lower unit.now.name }
     ensures school { result.school ≡ unit.now.school }
     ensures level { result.level ≡ unit.now.level }
     ensures offerings {

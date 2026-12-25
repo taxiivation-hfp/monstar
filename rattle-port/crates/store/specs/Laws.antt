@@ -1,0 +1,103 @@
+-- The claims behind the clauses.
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.catalogue.specs use among_numbers, contains, lower, starts
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.store.specs use allows_level, allows_number, among_levels, is_level
+from RattleIeee.Compare use eq
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64, down, fin, inf, nan, up
+from RattleIntegers.Integer use neg_ℤ, pos, positive_part
+from RattleSep.Proofs.Ieee.Exact use HasValue, round_whole
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from native.Bool use eqb, leb
+from native.List use length
+from native.Nat use eq_of_mul-eq-mul_right, mul-div_cancel
+from std.Bool use Bool, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Levels
+
+has-value : (n : ℕ) → n < 2 ^ 32 → HasValue (of_int binary64 (pos n)) false n 1
+has-value n small = round_whole binary64 false n (omega small)
+
+-- A double that equals a whole number below 2 ^ 32 is that number after `as u64`.
+whole-of : (x r : Float) (n : ℕ) → n < 2 ^ 32 → HasValue r false n 1 → eq x r ≡ true → float_as_unsigned 64 x ≡ n
+whole-of _ (nan _ _ _) _ _ has _ = absurd has
+whole-of _ (inf _) _ _ has _ = absurd has
+whole-of (nan _ _ _) (fin _ _ _) _ _ _ never = absurd (false≢true never)
+whole-of (inf _) (fin _ _ _) _ _ _ never = absurd (false≢true never)
+whole-of (fin false m e) (fin t a d) n small has same =
+    let level : m * up e * down d ≡ a * up d * down e = grind_qf only same in
+    let times : a * up d * down e ≡ n * down d * down e = ap (◌* down e) (omega only has.1) in
+    let cancelled : m * up e ≡ n * down e =
+      eq_of_mul-eq-mul_right (down_pos d) (omega only (level, times)) in
+    let part : m * up e / down e ≡ n = ap (◌/ down e) cancelled ∙ mul-div_cancel n (down_pos e) in
+    grind_qf (part, small)
+whole-of (fin true m e) (fin false a d) n small has same =
+    let level : m * up e * down d ≡ a * up d * down e = grind_qf only same in
+    let empty : m * up e * down d ≡ 0 * down d = grind_qf only same in
+    let times : a * up d * down e ≡ n * down d * down e = ap (◌* down e) (omega only has.1) in
+    let cancelled : m * up e ≡ n * down e =
+      eq_of_mul-eq-mul_right (down_pos d) (omega only (level, times)) in
+    let part : m * up e / down e ≡ n = ap (◌/ down e) cancelled ∙ mul-div_cancel n (down_pos e) in
+    let none : m * up e ≡ 0 = eq_of_mul-eq-mul_right (down_pos d) empty in
+    let nothing : n ≡ 0 =
+      eq_of_mul-eq-mul_right (down_pos e) (sym cancelled ∙ none ∙ omega) in
+    ap (λ it. positive_part (neg_ℤ (pos (min it (2 ^ 64))))) (part ∙ nothing) ∙ sym nothing
+whole-of (fin true _ _) (fin true _ _) _ _ has _ = absurd (false≢true (sym has.0))
+
+pub cut : (x : Float) (n : ℕ) → n < 2 ^ 32 → is_level x n ≡ true → float_as_unsigned 64 x ≡ n
+cut x n small same = whole-of x (of_int binary64 (pos n)) n small (has-value n small) same
+
+by-truth : {a b : Bool} → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+by-truth {a = false} {b = false} _ _ = refl
+by-truth {a = false} {b = true} _ back = back refl
+by-truth {a = true} {b = false} to _ = sym (to refl)
+by-truth {a = true} {b = true} _ _ = refl
+
+-- If the double is a whole number, then that stands for it.
+pub kept : (x : Float) → is_level x (float_as_unsigned 64 x) ≡ true
+    → (n : ℕ) → n < 2 ^ 32 → eqb (float_as_unsigned 64 x) n ≡ is_level x n
+kept x is n small =
+    by-truth
+      (λ same. ap (is_level x) (sym (grind_qf only same)) ∙ is)
+      (λ level. grind_qf only (cut x n small level))
+
+-- And if not, then no level equals it.
+pub lost : (x : Float) → (float_as_unsigned 64 x < 2 ^ 32 → is_level x (float_as_unsigned 64 x) ≡ false)
+    → (n : ℕ) → n < 2 ^ 32 → is_level x n ≡ false
+lost x not_whole n small =
+    by-truth
+      (λ level.
+        let is = cut x n small level in
+        sym (not_whole (omega (is, small))) ∙ ap (is_level x) is ∙ level)
+      (λ never. absurd (false≢true never))
+
+pub among-added : (xs : List ℕ) (y n : ℕ) → among_numbers (xs ++ (y ∷ [])) n ≡ (among_numbers xs n || eqb y n)
+among-added [] y n = grind
+among-added (x ∷ xs) y n = grind (among-added xs y n)
+
+pub allows-same : (numbers : List ℕ) (levels : List Float) (n : ℕ)
+    → length numbers ≡ length levels
+    → among_numbers numbers n ≡ among_levels levels n
+    → allows_number numbers n ≡ allows_level levels n
+allows-same [] [] n _ _ = refl
+allows-same [] (_ ∷ _) n long _ = absurd (omega long)
+allows-same (_ ∷ _) [] n long _ = absurd (omega long)
+allows-same (_ ∷ _) (_ ∷ _) n _ same = same
+
+-- ---- The search
+
+lower-again : (b : ℕ) → lower (lower b) ≡ lower b
+lower-again b = grind
+
+starts-lowered : (text wanted : List ℕ) → starts (map lower text) (map lower wanted) ≡ starts text wanted
+starts-lowered text [] = refl
+starts-lowered [] (_ ∷ _) = refl
+starts-lowered (x ∷ xs) (y ∷ ys) = grind (lower-again x, lower-again y, starts-lowered xs ys)
+
+-- A text without other letters than those of ASCII is found just as if its case was not folded before.
+pub finds-lowered : (text wanted : List ℕ) → contains (map lower text) (map lower wanted) ≡ contains text wanted
+finds-lowered [] wanted = starts-lowered [] wanted
+finds-lowered (x ∷ xs) wanted = grind (starts-lowered (x ∷ xs) wanted, finds-lowered xs wanted)

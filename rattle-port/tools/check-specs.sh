@@ -10,7 +10,7 @@ project() {
   local crate=$1 dir=$WORK/specs/$1 other others=
   rm -rf "$dir"; mkdir -p "$dir"
   cp -r "$PORT/crates/$crate/specs" "$dir/src"
-  for other in $(grep -rhoE '^from Rattle\.[a-z_]+\.specs' "$dir/src" | cut -d. -f2 | sort -u); do
+  for other in $(grep -rhoE '^(pub )?from Rattle\.[a-z_]+\.specs' "$dir/src" | cut -d. -f2 | sort -u); do
     [ "$other" != "$crate" ] || continue
     project "$other"
     others+=", \"Rattle.$other.specs\": \"$WORK/specs/$other\""
@@ -23,6 +23,11 @@ J
 }
 for crate; do
   [ -d "$PORT/crates/$crate/specs" ] || continue
+  # Only the compiler has the specs of its library, so it checks these when it checks the crate's code.
+  if grep -rqE '^(pub )?from Rattle(Ieee|Sep|\.core|\.std)' "$PORT/crates/$crate/specs"; then
+    echo "left to the compiler: $crate" | tee -a "$WORK/results/specs.txt"
+    continue
+  fi
   dir=$WORK/specs/$crate
   project "$crate"
   if timeout 600 "$ANTT" check "$dir/src" > "$dir/log" 2>&1; then verdict=proved; else verdict=failed; status=1; fi

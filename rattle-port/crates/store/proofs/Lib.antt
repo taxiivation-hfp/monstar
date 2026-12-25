@@ -22,9 +22,9 @@ pub ruleset default_tactic = (auto, append-nil, append_assoc, map-append)
 -- Shifting 1 by less than 64 leaves something.
 power-stays : (n : ℕ) → n < 64 → 0 < (1 * 2 ^ n) % (2 ^ 64)
 power-stays n small =
-    let below = pow-le-pow_right {2} omega {n} {63} (omega small) in
+    let below = pow-le-pow_right {n = 2} omega {i = n} {j = 63} (omega small) in
     let above = one-le-pow n 2 omega in
-    let same = mod-eq_of_lt {1 * 2 ^ n} {2 ^ 64} (omega below) in
+    let same = mod-eq_of_lt {n = 1 * 2 ^ n} {m = 2 ^ 64} (omega below) in
     omega (same, above)
 
 pub script-to_fixed-nearest-requires {𝓁} : script-to_fixed-nearest-requires-goal {𝓁}

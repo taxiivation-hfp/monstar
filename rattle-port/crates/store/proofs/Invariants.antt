@@ -1,8 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.store.crate.given use units-all_bytes-given, units-entry-given, units-find_page-given, units-wanted-given
-from RattleGenerated.Prelude use List, length, ℕ, ◌++◌, ◌+◌, ◌≡◌, ◌≤◌
+from Rattle.store.crate.given use units-all_bytes-given, units-entry-given, units-find_page-given, units-levels_of-given, units-lowered-given
+from Rattle.catalogue.specs use among_numbers
+from Rattle.store.specs use all_below, among_levels, lower
+from RattleGenerated.Prelude use List, length, ℕ, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌||◌, ◌≡◌, ◌≤◌
 from std.List use map
 
 abbrev pub units-all_bytes {𝓁} : units-all_bytes-given {𝓁, _}
@@ -10,9 +12,19 @@ units-all_bytes = record {
   loop-text = λ now. now.all ++ now.text-iterator ≡ now.texts.now;
 }
 
-abbrev pub units-wanted {𝓁} : units-wanted-given {𝓁, _}
-units-wanted = record {
-  loop-level = λ now. length now.levels + length now.level-iterator ≡ length now.args.filter.now.levels;
+abbrev pub units-lowered {𝓁} : units-lowered-given {𝓁, _}
+units-lowered = record {
+  loop-byte = λ now.
+      (now.all ++ map lower now.byte-iterator ≡ map lower now.args.text.now)
+      × (all_below 128 now.args.text.now ≡ all_below 128 now.byte-iterator);
+}
+
+abbrev pub units-levels_of {𝓁} : units-levels_of-given {𝓁, _}
+units-levels_of = record {
+  loop-level = λ now.
+      (length now.all + length now.level-iterator ≡ length now.args.levels.now)
+      × ((n : ℕ) → n < 2 ^ 32
+        → (among_numbers now.all n || among_levels now.level-iterator n) ≡ among_levels now.args.levels.now n);
 }
 
 abbrev pub units-entry {𝓁} : units-entry-given {𝓁, _}

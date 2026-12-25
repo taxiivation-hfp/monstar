@@ -5,8 +5,8 @@
 //! surrogate in a `\u` escape becomes U+FFFD, and nesting stops at `MAX_DEPTH`.
 
 use documents::Tree;
-use std::collections::HashMap;
-use std::collections::hash_map::RandomState;
+use core::marker::Model;
+use std::collections::BTreeMap;
 
 /// How many arrays and objects may be inside each other in a text. `crates/documents` has the same limit.
 pub const MAX_DEPTH: usize = 128;
@@ -21,6 +21,17 @@ pub enum Value {
     /// The parser gives each key once. As in JavaScript, a repeated key keeps its first place and
     /// its last value.
     Object(Vec<(String, Value)>),
+}
+
+impl Model for Value {
+    ghost Value = { specs.Value };
+    ghost Null = { specs.null };
+    ghost Bool = { specs.boolean };
+    ghost Number = { specs.number };
+    ghost String = { specs.text };
+    ghost Array = { λ all. specs.array (specs.values all) };
+    ghost Object = { λ fields. specs.object (specs.fields fields) };
+    ghost any = { specs.null };
 }
 
 /// What is wrong with a text, and the byte where it is.
@@ -95,7 +106,9 @@ pub fn stringify(value: &Value) -> String {
 }
 
 /// The value as `crates/documents` has it, which writes and reads by contract.
-fn tree(value: &Value) -> Tree {
+fn tree(value: &Value) -> Tree
+    ensures { specs.Shows value.now result }
+{
     match value {
         Value::Null => Tree::Word(b"null".to_vec()),
         Value::Bool(true) => Tree::Word(b"true".to_vec()),
@@ -112,9 +125,9 @@ fn tree(value: &Value) -> Tree {
         Value::Object(fields) => {
             let mut keys = Vec::new();
             let mut items = Vec::new();
-            for (key, item) in fields {
-                keys.push(key.as_bytes().to_vec());
-                items.push(tree(item));
+            for field in fields {
+                keys.push(field.0.as_bytes().to_vec());
+                items.push(tree(&field.1));
             }
             Tree::Branch { is_object: true, keys, items }
         }
@@ -149,7 +162,9 @@ pub fn parse(text: &str) -> Result<Value, Error> {
 }
 
 /// None only for bytes that aren't UTF-8, which no part of a `str` gives.
-fn value(tree: Tree) -> Option<Value> {
+fn value(tree: Tree) -> Option<Value>
+    ensures { (it : specs.Value) → result ≡ Some it → specs.value_in tree ≡ Some it }
+{
     match tree {
         Tree::Word(word) => match word.as_slice() {
             b"null" => Some(Value::Null),
@@ -166,25 +181,40 @@ fn value(tree: Tree) -> Option<Value> {
             Some(Value::Array(all))
         }
         Tree::Branch { is_object: true, keys, items } => {
-            let mut fields: Vec<(String, Value)> = Vec::new();
-            // Where each key is, so that a long object doesn't take quadratic time.
-            // The keys can come from a request, and `HashMap::new` has a fixed seed in Rattle.
-            let mut places: HashMap<String, usize, RandomState> = HashMap::with_hasher(RandomState::new());
-            for (key, item) in keys.into_iter().zip(items) {
-                let key = String::from_utf8(key).ok()?;
-                let item = value(item)?;
-                let place = places.get(&key).copied();
-                match place {
-                    Some(place) => fields[place].1 = item,
-                    None => {
-                        places.insert(key.clone(), fields.len());
-                        fields.push((key, item));
-                    }
+            let mut fields = Vec::new();
+            let mut i = 0;
+            for part in items {
+                if i >= keys.len() {
+                    break;
                 }
+                fields.push((String::from_utf8(keys[i].clone()).ok()?, value(part)?));
+                i += 1;
             }
-            Some(Value::Object(fields))
+            Some(Value::Object(keep_last(fields)))
         }
     }
+}
+
+/// Leaves each key once, at its first place and with its last value. `keeps-last` and `comes-once` in `specs/Laws.antt` say
+/// that of `merged`.
+fn keep_last<T>(given: Vec<(String, T)>) -> Vec<(String, T)>
+    ensures { result ≡ specs.merged [] given }
+{
+    let mut fields: Vec<(String, T)> = Vec::new();
+    // Where each key is, so that a long object doesn't take quadratic time. The keys can come from a request, which can't
+    // slow a tree down as it could a hash map with a known seed.
+    let mut places: BTreeMap<String, usize> = BTreeMap::new();
+    for field in given {
+        let (key, item) = field;
+        match places.get(&key).copied() {
+            Some(place) => fields[place].1 = item,
+            None => {
+                places.insert(key.clone(), fields.len());
+                fields.push((key, item));
+            }
+        }
+    }
+    fields
 }
 
 #[cfg(test)]

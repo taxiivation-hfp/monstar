@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.documents.specs use same as same_text
+from RattleGenerated.Prelude use List, [], refl, ℕ, ◌∷◌, ◌≡◌
+from native.List use drop_of_length-le
+from std.List use append-nil, append_assoc
+
+pub eq-is-same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same_text xs ys
+eq-is-same [] [] = refl
+eq-is-same [] (y ∷ ys) = refl
+eq-is-same (x ∷ xs) [] = refl
+eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
+
+pub ruleset default_tactic = (with_lists, append-nil, append_assoc, drop_next, drop_of_length-le, eq-is-same)

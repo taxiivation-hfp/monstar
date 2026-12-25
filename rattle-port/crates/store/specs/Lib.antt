@@ -1,0 +1,23 @@
+-- What `store` promises. A text is the list of its bytes, and a number of JavaScript is a double.
+from Prim.Native.Nat use suc, zero, ℕ
+pub from Rattle.catalogue.specs use all_below, allows_level as allows_number, lower
+from RattleIeee.Compare use eq
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+
+pub mod Laws
+
+-- MongoDB compares a level with one of the filter as numbers, whatever type each has.
+abbrev pub is_level : Float → ℕ → Bool
+is_level level n = eq level (of_int binary64 (pos n))
+
+abbrev pub among_levels : List Float → ℕ → Bool
+among_levels [] n = false
+among_levels (x ∷ xs) n = is_level x n || among_levels xs n
+
+abbrev pub allows_level : List Float → ℕ → Bool
+allows_level [] n = true
+allows_level (x ∷ xs) n = among_levels (x ∷ xs) n

@@ -1,0 +1,144 @@
+-- What `json` promises. Text is a list of bytes, and the fields of an object are pairs of a key and a value.
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Numbers.FloatText use binary64, float_of
+from Rattle.core.specs.Traits.Cmp use is_eq, list_cmp, nat_cmp
+from Rattle.documents.specs use Tree, Trees, branch, more, nil, quote, same as same_text, word
+from RattleIeee.Float use Float
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+pub mod Laws
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same x y = is_eq (list_cmp nat_cmp x y)
+
+abbrev pub later : Option ℕ → Option ℕ
+later none = none
+later (some place) = some (suc place)
+
+mod _ {V : Type 0} where
+  -- A key that is there keeps its place and gets the new value. Another goes to the end.
+  abbrev pub put : (field : List ℕ × V) → List (List ℕ × V) → List (List ℕ × V)
+  put field [] = field ∷ []
+  put field (first ∷ rest) = cond (same field.0 first.0) ((first.0, field.1) ∷ rest) (first ∷ put field rest)
+
+  abbrev pub merged : (so_far given : List (List ℕ × V)) → List (List ℕ × V)
+  merged so_far [] = so_far
+  merged so_far (field ∷ rest) = merged (put field so_far) rest
+
+  abbrev pub place : (key : List ℕ) → List (List ℕ × V) → Option ℕ
+  place key [] = none
+  place key (first ∷ rest) = cond (same key first.0) (some 0) (later (place key rest))
+
+  -- The value of the first field with the key
+  abbrev pub value_of : (key : List ℕ) → List (List ℕ × V) → Option V
+  value_of key [] = none
+  value_of key (first ∷ rest) = cond (same key first.0) (some first.1) (value_of key rest)
+
+  -- The value of the last field with the key, or else `so_far`
+  abbrev pub latest : (key : List ℕ) → (so_far : Option V) → List (List ℕ × V) → Option V
+  latest key so_far [] = so_far
+  latest key so_far (first ∷ rest) = latest key (cond (same key first.0) (some first.1) so_far) rest
+
+  -- No key comes again after its field.
+  abbrev pub Once : List (List ℕ × V) → Type 0
+  Once [] = Unit
+  Once (first ∷ rest) = (value_of first.0 rest ≡ none) × Once rest
+
+-- ---- Values. AnTT has no nested data types, so the values in a value are lists of their own kind.
+
+mutual
+  pub data Value : Type 0 where
+    null : Value
+    boolean : Bool → Value
+    number : Float → Value
+    text : List ℕ → Value
+    array : Values → Value
+    object : Fields → Value
+
+  pub data Values : Type 0 where
+    no_values : Values
+    value : Value → Values → Values
+
+  pub data Fields : Type 0 where
+    no_fields : Fields
+    field : List ℕ → Value → Fields → Fields
+
+abbrev pub values : List Value → Values
+values [] = no_values
+values (it ∷ rest) = value it (values rest)
+
+abbrev pub fields : List (List ℕ × Value) → Fields
+fields [] = no_fields
+fields (it ∷ rest) = field it.0 it.1 (fields rest)
+
+abbrev pub keys : Fields → List (List ℕ)
+keys no_fields = []
+keys (field key _ rest) = key ∷ keys rest
+
+-- The tree that `stringify` writes. How a number is spelled is left out.
+abbrev mutual
+  pub Shows : Value → Tree → Type 0
+  Shows null tree = tree ≡ word (bytes "null")
+  Shows (boolean it) tree = tree ≡ word (cond it (bytes "true") (bytes "false"))
+  Shows (number _) tree = (spelled : List ℕ) × (tree ≡ word spelled)
+  Shows (text it) tree = tree ≡ quote it
+  Shows (array all) tree = (inner : Trees) × (tree ≡ branch false [] inner) × ShowValues all inner
+  Shows (object all) tree = (inner : Trees) × (tree ≡ branch true (keys all) inner) × ShowFields all inner
+
+  pub ShowValues : Values → Trees → Type 0
+  ShowValues no_values inner = inner ≡ nil
+  ShowValues (value _ _) nil = ⊥
+  ShowValues (value it rest) (more tree others) = Shows it tree × ShowValues rest others
+
+  pub ShowFields : Fields → Trees → Type 0
+  ShowFields no_fields inner = inner ≡ nil
+  ShowFields (field _ _ _) nil = ⊥
+  ShowFields (field _ it rest) (more tree others) = Shows it tree × ShowFields rest others
+
+abbrev pub before : {A : Type 0} → List A → Option (List A) → Option (List A)
+before front none = none
+before front (some rest) = some (front ++ rest)
+
+abbrev pub as_array : Option (List Value) → Option Value
+as_array none = none
+as_array (some all) = some (array (values all))
+
+abbrev pub as_object : Option (List (List ℕ × Value)) → Option Value
+as_object none = none
+as_object (some all) = some (object (fields (merged [] all)))
+
+abbrev pub as_number : Option Float → Option Value
+as_number none = none
+as_number (some it) = some (number it)
+
+abbrev pub put_value : Option Value → Option (List Value) → Option (List Value)
+put_value none _ = none
+put_value (some it) rest = before (it ∷ []) rest
+
+abbrev pub put_field : List ℕ → Option Value → Option (List (List ℕ × Value)) → Option (List (List ℕ × Value))
+put_field _ none _ = none
+put_field key (some it) rest = before ((key, it) ∷ []) rest
+
+-- The value that `parse` makes of a tree. A word other than null, true and false is a number, the nearest double.
+abbrev mutual
+  pub value_in : Tree → Option Value
+  value_in (word it) =
+      cond (same_text it (bytes "null")) (some null)
+        (cond (same_text it (bytes "true")) (some (boolean true))
+          (cond (same_text it (bytes "false")) (some (boolean false)) (as_number (float_of binary64 it))))
+  value_in (quote it) = some (text it)
+  value_in (branch false _ inner) = as_array (values_in inner)
+  value_in (branch true names inner) = as_object (fields_in names inner)
+
+  pub values_in : Trees → Option (List Value)
+  values_in nil = some []
+  values_in (more tree rest) = put_value (value_in tree) (values_in rest)
+
+  pub fields_in : List (List ℕ) → Trees → Option (List (List ℕ × Value))
+  fields_in [] _ = some []
+  fields_in (_ ∷ _) nil = some []
+  fields_in (key ∷ names) (more tree rest) = put_field key (value_in tree) (fields_in names rest)
