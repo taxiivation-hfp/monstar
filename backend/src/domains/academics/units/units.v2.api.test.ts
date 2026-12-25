@@ -44,6 +44,14 @@ describe('GET /api/v2/units (list all, admin only)', () => {
 });
 
 describe('GET /api/v2/units/popular', () => {
+  // As on Vercel: lists are only stored where they can be purged
+  beforeEach(() => {
+    vi.stubGlobal(Symbol.for('@vercel/request-context') as any, {
+      get: () => ({ purge: { dangerouslyDeleteByTag: vi.fn() } }),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
   it('returns up to 10 most-reviewed units', async () => {
     const res = await request(global.app).get('/api/v2/units/popular');
 
@@ -83,7 +91,7 @@ describe('GET /api/v2/units/popular', () => {
       for (const res of responses) {
         expect(res.status).toBe(200);
         expect(res.headers['cache-control']).toBe(
-          'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400'
+          'public, max-age=0, s-maxage=3600'
         );
         expect(res.headers['vercel-cache-tag']).toBe('unit-lists');
         expect(res.headers.vary ?? '').not.toMatch(/cookie|authorization|\*/i);

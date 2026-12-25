@@ -104,6 +104,7 @@ describe('unit lists on the CDN', () => {
     const { userId, reviewId } = await seedUserWithReview();
 
     await cdn.get(list);
+    expect((await cdn.get(list)).cache).toBe('HIT');
     await send(userId, 'put', `/api/v2/reviews/update/${reviewId}`, {
       overallRating: 1,
     });
@@ -116,6 +117,7 @@ describe('unit lists on the CDN', () => {
   it('forgets the lists when an account and its reviews are deleted', async () => {
     const { userId } = await seedUserWithReview();
     await cdn.get(list);
+    expect((await cdn.get(list)).cache).toBe('HIT');
 
     await send(userId, 'delete', `/api/v2/users/delete/${userId}`);
 
@@ -149,5 +151,16 @@ describe('unit lists on the CDN', () => {
     );
 
     expect(res.status).toBe(201);
+    expect(cdn.purge).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores nothing where Vercel offers no purge', async () => {
+    delete context[CONTEXT];
+
+    for (const url of [list, popular]) {
+      const { headers } = await request(global.app).get(url);
+      expect(headers['cache-control']).toBeUndefined();
+      expect(headers['vercel-cache-tag']).toBeUndefined();
+    }
   });
 });
