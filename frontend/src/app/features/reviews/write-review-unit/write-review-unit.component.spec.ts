@@ -1,17 +1,44 @@
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import {
+  ComponentFixture,
+  fakeAsync,
+  flush,
+  TestBed,
+  tick,
+} from '@angular/core/testing';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { IUnit } from '@features/units/unit.schema';
 import { MessageService } from 'primeng/api';
 import { WriteReviewUnitComponent } from './write-review-unit.component';
 
-describe('WriteReviewUnitComponent keyboard shortcuts', () => {
+describe('WriteReviewUnitComponent page-wide listeners', () => {
   let fixture: ComponentFixture<WriteReviewUnitComponent>;
   let component: WriteReviewUnitComponent;
+  let submitted: jasmine.Spy;
 
   const press = (key: string) => {
     const event = new KeyboardEvent('keydown', { key, cancelable: true });
     document.dispatchEvent(event);
     return event;
+  };
+
+  const paste = (text: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text', text);
+    const event = new ClipboardEvent('paste', {
+      clipboardData,
+      cancelable: true,
+    });
+    document.dispatchEvent(event);
+    return event;
+  };
+
+  // One press for each step, then one to submit
+  const pressEnterThroughEveryStep = () => {
+    for (let i = 0; i < component.stateList.length; i++) {
+      press('Enter');
+      tick(400); // The slide between two steps
+    }
+    flush();
   };
 
   beforeEach(() => {
@@ -22,24 +49,45 @@ describe('WriteReviewUnitComponent keyboard shortcuts', () => {
     fixture = TestBed.createComponent(WriteReviewUnitComponent);
     component = fixture.componentInstance;
     component.unit = { unitCode: 'fit1045' } as IUnit;
-    component.editMode = true;
+    submitted = spyOn(component.reviewSubmit, 'emit');
   });
 
-  it('leaves the page its keys while the dialog is closed', () => {
-    const submitted = spyOn(component.reviewUpdate, 'emit');
-    component.stateIndex = component.stateList.indexOf('submit');
+  it('never submits a review while closed', fakeAsync(() => {
+    pressEnterThroughEveryStep();
 
+    expect(submitted).not.toHaveBeenCalled();
+  }));
+
+  it('leaves keys and pastes to the page while closed', fakeAsync(() => {
     expect(press('Enter').defaultPrevented).toBeFalse();
     expect(press('/').defaultPrevented).toBeFalse();
-    expect(submitted).not.toHaveBeenCalled();
-  });
+    expect(paste('a/b').defaultPrevented).toBeFalse();
+    flush();
+  }));
 
-  it('submits on Enter from the last step while the dialog is open', () => {
-    const submitted = spyOn(component.reviewUpdate, 'emit');
-    component.visible = true;
-    component.stateIndex = component.stateList.indexOf('submit');
+  it('walks to the end and submits once while open', fakeAsync(() => {
+    component.openDialog();
+    pressEnterThroughEveryStep();
 
-    expect(press('Enter').defaultPrevented).toBeTrue();
     expect(submitted).toHaveBeenCalledTimes(1);
-  });
+  }));
+
+  it('still blocks special characters while open', fakeAsync(() => {
+    component.openDialog();
+
+    expect(press('/').defaultPrevented).toBeTrue();
+    expect(paste('a/b').defaultPrevented).toBeTrue();
+    flush();
+  }));
+
+  it('opens on the first step after closing in the middle of a slide', fakeAsync(() => {
+    component.openDialog();
+    press('Enter');
+    component.onDialogHide();
+    flush();
+
+    component.openDialog();
+    expect(component.stateIndex).toBe(0);
+    flush();
+  }));
 });
