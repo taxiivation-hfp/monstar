@@ -1,0 +1,175 @@
+// Not checked by any tool yet.
+//! `review.repository.ts`, and the `save` hook of `review.model.ts`.
+
+use crate::Db;
+use crate::model::{Averages, Id, Review, Unit};
+use crate::users::{self, Profile};
+
+/// A review after `populate('author', 'username profileImg')` or `populate('unit')`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PopulatedReview {
+    pub review: Review,
+    /// `None` if it wasn't asked for, or the account is gone.
+    pub author: Option<Profile>,
+    pub unit: Option<Unit>,
+}
+
+pub fn populate(db: &Db, review: &Review, with_author: bool, with_unit: bool) -> PopulatedReview {
+    let author = if with_author {
+        users::find_by_id(db, review.author).map(|user| users::profile(user))
+    } else {
+        None
+    };
+    let unit = if with_unit { crate::units::find_by_id(db, review.unit).cloned() } else { None };
+    PopulatedReview { review: review.clone(), author, unit }
+}
+
+// ---- Retrieval
+
+/// TODO: the filter, which is any MongoDB query that an admin sends.
+pub fn find_all(db: &Db) -> Vec<PopulatedReview> {
+    let mut all = Vec::new();
+    for review in &db.reviews {
+        all.push(populate(db, review, true, false));
+    }
+    all
+}
+
+/// Among reviews with as many likes the older comes first, where the original says nothing.
+pub fn find_most_liked(db: &Db, n: usize) -> Vec<PopulatedReview> {
+    let mut sorted: Vec<&Review> = Vec::new();
+    for review in &db.reviews {
+        sorted.push(review);
+    }
+    sorted.sort_by(|a, b| b.likes.cmp(&a.likes));
+    sorted.truncate(n);
+    let mut found = Vec::new();
+    for review in sorted {
+        found.push(populate(db, review, true, true));
+    }
+    found
+}
+
+pub fn find_by_unit(db: &Db, unit: Id) -> Vec<Review> {
+    let mut found = Vec::new();
+    for review in &db.reviews {
+        if review.unit == unit {
+            found.push(review.clone());
+        }
+    }
+    found
+}
+
+/// The user's reviews, with their units.
+pub fn find_by_user(db: &Db, user: Id) -> Vec<PopulatedReview> {
+    let mut found = Vec::new();
+    for review in &db.reviews {
+        if review.author == user {
+            found.push(populate(db, review, false, true));
+        }
+    }
+    found
+}
+
+pub fn find_by_author_and_unit(db: &Db, author: Id, unit: Id) -> Option<&Review> {
+    for review in &db.reviews {
+        if review.author == author && review.unit == unit {
+            return Some(review);
+        }
+    }
+    None
+}
+
+pub fn find_by_id(db: &Db, id: Id) -> Option<&Review> {
+    for review in &db.reviews {
+        if review.id == id {
+            return Some(review);
+        }
+    }
+    None
+}
+
+/// The averages of a unit's reviews, in stars. They are 0 if it has none.
+pub fn averages(db: &Db, unit: Id) -> Averages {
+    let (mut overall, mut relevancy, mut faculty, mut content, mut count) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    for review in &db.reviews {
+        if review.unit == unit {
+            overall += review.ratings.overall as u32;
+            relevancy += review.ratings.relevancy as u32;
+            faculty += review.ratings.faculty as u32;
+            content += review.ratings.content as u32;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Averages::default();
+    }
+    let average = |half_stars: u32| half_stars as f64 / 2.0 / count as f64;
+    Averages {
+        overall: average(overall),
+        relevancy: average(relevancy),
+        faculty: average(faculty),
+        content: average(content),
+    }
+}
+
+// ---- Creation
+
+/// Replaces 3 or more newlines in a row with 2.
+fn collapse_newlines(text: &str) -> String {
+    let mut out = String::new();
+    let mut newlines = 0;
+    for c in text.chars() {
+        newlines = if c == '\n' { newlines + 1 } else { 0 };
+        if newlines <= 2 {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Gives the review an id and its times, and saves it.
+pub fn create(db: &mut Db, review: Review) -> Review {
+    let saved = Review {
+        id: db.new_id(),
+        description: collapse_newlines(&review.description),
+        created_at: db.now,
+        updated_at: db.now,
+        ..review
+    };
+    db.reviews.push(saved.clone());
+    saved
+}
+
+// ---- Modification
+
+/// The review to change. An update sets `updated_at`, but doesn't run the `save` hook, so it keeps
+/// its newlines.
+pub fn find_by_id_mut(db: &mut Db, id: Id) -> Option<&mut Review> {
+    db.reviews.iter_mut().find(|review| review.id == id)
+}
+
+/// Adds to the counts. They stop at 0 here, where the original's `$inc` can go below.
+pub fn add_reactions(db: &mut Db, id: Id, likes: i32, dislikes: i32) {
+    let now = db.now;
+    if let Some(review) = find_by_id_mut(db, id) {
+        review.likes = add(review.likes, likes);
+        review.dislikes = add(review.dislikes, dislikes);
+        review.updated_at = now;
+    }
+}
+
+fn add(count: u32, delta: i32) -> u32 {
+    let sum = count as i64 + delta as i64;
+    if sum < 0 { 0 } else { sum as u32 }
+}
+
+// ---- Removal
+
+pub fn delete(db: &mut Db, id: Id) {
+    db.reviews.retain(|review| review.id != id);
+}
+
+pub fn delete_by_author(db: &mut Db, author: Id) {
+    db.reviews.retain(|review| review.author != author);
+}

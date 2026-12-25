@@ -1,0 +1,220 @@
+// Not checked by any tool yet.
+//! `seedDevDatabase.ts`: made-up users and reviews for the units of a scrape.
+//!
+//! TODO: `--reset` (a caller makes a new `Db`), and the check that the database is a local one,
+//! which this always is.
+
+use store::Db;
+use store::model::{Grade, Id, Offering, Ratings, RequisiteGroup, Requisites, Review, UnitTag, User};
+
+use crate::error::ServiceError;
+use crate::unit_sync::{self, Scrape, ScrapedUnit};
+
+/// Students who don't exist. The first one is an admin.
+const AUTHCATES: [&str; 12] = [
+    "abcd0001", "efgh0002", "ijkl0003", "mnop0004", "qrst0005", "uvwx0006", "yzab0007", "cdef0008", "ghij0009",
+    "klmn0010", "opqr0011", "stuv0012",
+];
+
+/// The units that get reviews, if the scrape has them.
+const REVIEWED_UNIT_CODES: [&str; 20] = [
+    "fit1008", "fit1045", "fit1047", "fit1049", "fit2001", "fit2004", "fit2099", "fit2102", "fit3155", "fit3171",
+    "mat1830", "mat1841", "mth1030", "eng1005", "acb1020", "psy1011", "bio1011", "chm1051", "ecc1000", "law1111",
+];
+
+const REVIEW_TITLES: [&str; 12] = [
+    "Solid unit, would recommend",
+    "Challenging but rewarding",
+    "Great content, rough assessments",
+    "Carried by the tutors",
+    "Lectures were hit and miss",
+    "Surprisingly enjoyable",
+    "Heavy workload, plan ahead",
+    "Good intro to the topic",
+    "Exam was fair",
+    "Group work was painful",
+    "Best unit I have taken so far",
+    "Average unit, does the job",
+];
+
+/// TODO: the other six of the original's ten.
+const REVIEW_BODIES: [&str; 4] = [
+    "Lectures felt disorganised at times, but the tutorial materials were excellent. The exam focused heavily on the second half of the semester.",
+    "Assessments were spread out well so there was never a crunch week. Marking was consistent and the feedback was actually actionable.",
+    "Content is interesting but the pace is quick. Recorded lectures made it manageable. The group project depends a lot on who you get matched with.",
+    "Hard unit, generous marking. The concepts take a while to click, but once they do the assignments are satisfying to complete.",
+];
+
+const GRADES: [Grade; 7] = [
+    Grade::HighDistinction,
+    Grade::HighDistinction,
+    Grade::Distinction,
+    Grade::Distinction,
+    Grade::Credit,
+    Grade::Pass,
+    Grade::Fail,
+];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SeedReport {
+    pub units: usize,
+    pub users: usize,
+    pub reviews: usize,
+}
+
+/// In place of `Math.random`: Knuth's 64-bit linear congruential generator, so a seed always gives
+/// the same data.
+struct Random(u64);
+
+impl Random {
+    /// From 0 to `count - 1`.
+    fn below(&mut self, count: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 33) % count as u64) as usize
+    }
+
+    /// `randomInt`: both ends count.
+    fn between(&mut self, least: i32, most: i32) -> i32 {
+        least + self.below((most - least + 1) as usize) as i32
+    }
+}
+
+/// From 1 to 5 whole stars, in half stars.
+fn half_stars(stars: i32) -> u8 {
+    let stars = if stars < 1 { 1 } else if stars > 5 { 5 } else { stars };
+    (stars * 2) as u8
+}
+
+/// Fills an empty database. `None` if it has units already.
+pub fn seed(db: &mut Db, scrape: &Scrape, random_seed: u64) -> Result<Option<SeedReport>, ServiceError> {
+    if !db.units.is_empty() {
+        return Ok(None);
+    }
+    let mut random = Random(random_seed);
+    let units = unit_sync::sync(db, scrape, true)?.added;
+
+    let mut users: Vec<Id> = Vec::new();
+    for (i, authcate) in AUTHCATES.iter().enumerate() {
+        let user = store::users::create(
+            db,
+            User {
+                email: format!("{}@student.monash.edu", authcate),
+                username: authcate.to_string(),
+                is_google_user: true,
+                google_id: Some(format!("seed-{}", authcate)),
+                verified: true,
+                admin: i == 0,
+                ..User::default()
+            },
+        );
+        users.push(user.id);
+    }
+
+    let mut reviewed: Vec<Id> = Vec::new();
+    for unit in &db.units {
+        if REVIEWED_UNIT_CODES.contains(&unit.unit_code.as_str()) {
+            reviewed.push(unit.id);
+        }
+    }
+    let mut reviews = 0;
+    let mut top: Option<(Id, usize)> = None;
+    for unit in reviewed {
+        let count = random.between(2, 8) as usize;
+        let mut authors = users.clone();
+        for _ in 0..count {
+            let author = authors.remove(random.below(authors.len()));
+            let review = make_review(&mut random, unit, author);
+            crate::reviews::add_review(db, review);
+        }
+        reviews += count;
+        let is_top = match top {
+            Some((_, most)) => count > most,
+            None => true,
+        };
+        if is_top {
+            top = Some((unit, count));
+        }
+    }
+    if let Some((unit, _)) = top {
+        store::units::add_tag(db, unit, UnitTag::MostReviews);
+    }
+    Ok(Some(SeedReport { units, users: users.len(), reviews }))
+}
+
+fn make_review(random: &mut Random, unit: Id, author: Id) -> Review {
+    let overall = random.between(1, 5);
+    let semester = if random.below(2) == 0 { "First semester" } else { "Second semester" };
+    Review {
+        title: REVIEW_TITLES[random.below(12)].to_string(),
+        description: REVIEW_BODIES[random.below(4)].to_string(),
+        semester: semester.to_string(),
+        year: random.between(2022, 2025) as u32,
+        grade: Some(GRADES[random.below(7)]),
+        // The other ratings are within one star of the overall one, so the averages look plausible.
+        ratings: Ratings {
+            overall: half_stars(overall),
+            relevancy: half_stars(overall + random.between(-1, 1)),
+            faculty: half_stars(overall + random.between(-1, 1)),
+            content: half_stars(overall + random.between(-1, 1)),
+        },
+        likes: random.between(0, 15) as u32,
+        dislikes: random.between(0, 4) as u32,
+        unit,
+        author,
+        ..Review::default()
+    }
+}
+
+/// A few units to run without `processed_units.json`. Their codes are real, and their details are
+/// simplified.
+pub fn sample_scrape() -> Scrape {
+    let it = "Faculty of Information Technology";
+    let science = "Faculty of Science";
+    let business = "Faculty of Business and Economics";
+    let mut scrape = Vec::new();
+    for (code, title, school, first, second, needs) in [
+        ("FIT1045", "Introduction to programming", it, true, true, ""),
+        ("FIT1008", "Fundamentals of algorithms", it, true, true, "FIT1045"),
+        ("FIT1047", "Introduction to computer systems, networks and security", it, true, true, ""),
+        ("FIT2004", "Algorithms and data structures", it, true, true, "FIT1008"),
+        ("FIT2099", "Object oriented design and implementation", it, true, true, "FIT1008"),
+        ("FIT3155", "Advanced data structures and algorithms", it, true, false, "FIT2004"),
+        ("MAT1830", "Discrete mathematics for computer science", science, true, true, ""),
+        ("ACB1020", "Accounting in business", business, true, false, ""),
+        ("FIT1099", "A unit without offerings", it, false, false, ""),
+    ] {
+        let mut offerings = Vec::new();
+        for (is_offered, period, name) in
+            [(first, "First semester", "S1-01-CLAYTON-ON-CAMPUS"), (second, "Second semester", "S2-01-CLAYTON-ON-CAMPUS")]
+        {
+            if is_offered {
+                offerings.push(Offering {
+                    location: "Clayton".to_string(),
+                    mode: "Teaching activities are on-campus (ON-CAMPUS)".to_string(),
+                    name: name.to_string(),
+                    period: period.to_string(),
+                });
+            }
+        }
+        let mut requisites = Requisites::default();
+        if needs != "" {
+            requisites.prerequisites.push(RequisiteGroup { num_req: 1, units: vec![needs.to_string()] });
+        }
+        let level = (code.as_bytes()[3] - b'0') as u32;
+        scrape.push((
+            code.to_string(),
+            ScrapedUnit {
+                title: title.to_string(),
+                level,
+                credit_points: "6".to_string(),
+                school: school.to_string(),
+                academic_org: school.to_string(),
+                sca_band: "2".to_string(),
+                handbook_year: Some(2027),
+                offerings: if offerings.is_empty() { None } else { Some(offerings) },
+                requisites: Some(requisites),
+            },
+        ));
+    }
+    scrape
+}

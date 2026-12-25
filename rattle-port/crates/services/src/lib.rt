@@ -1,0 +1,558 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! The business rules, from `backend/src/domains/**/*.service.ts` and `backend/src/scripts`, over
+//! `store::Db`. What the original reaches over the network is a trait in `external`.
+//!
+//! The rules that need no database have contracts in `crates/{reactions,identity,cache}`. They are
+//! called where that needs no proof of the caller, and else written again here.
+
+pub mod ai_overview;
+pub mod dates;
+pub mod error;
+pub mod external;
+pub mod input;
+pub mod jobs;
+pub mod notifications;
+pub mod org_logos;
+pub mod reviews;
+pub mod seed;
+pub mod sitemap;
+pub mod tags;
+pub mod tokens;
+pub mod unit_sync;
+pub mod units;
+pub mod users;
+
+pub use error::ServiceError;
+
+#[cfg(test)]
+mod tests {
+    use json::Value;
+    use store::Db;
+    use store::model::{Id, Job, Millis, Notification, Offering, Review, Unit, UnitTag, User};
+
+    use crate::ai_overview::{self, Outcome};
+    use crate::dates;
+    use crate::external::{
+        Cache, FakeGemini, FakeImageStore, FakeNotion, GooglePayload, InsecureFakeGoogle, MemoryCache, NoCache,
+        public_id,
+    };
+    use crate::jobs::{self, JobService};
+    use crate::reviews::{self, Reaction};
+    use crate::unit_sync::{self, Scrape, ScrapedUnit};
+    use crate::{notifications, org_logos, seed, sitemap, tags, tokens, units, users};
+
+    const SECRET: &str = "test";
+
+    fn at(year: i64, month: i64, day: i64, seconds: i64) -> Millis {
+        (dates::day_number(year, month, day) * 86400 + seconds) * 1000
+    }
+
+    fn new_db() -> Db {
+        Db::new(at(2026, 1, 10, 0))
+    }
+
+    fn add_user(db: &mut Db, name: &str) -> Id {
+        let email = format!("{}@student.monash.edu", name);
+        store::users::create(db, User { email, username: name.to_string(), ..User::default() }).id
+    }
+
+    fn add_unit(db: &mut Db, code: &str) -> Id {
+        store::units::create(db, Unit { unit_code: code.to_string(), level: 1, ..Unit::default() })
+    }
+
+    fn body(rating: f64) -> Value {
+        Value::object(vec![
+            ("title", Value::text("Testing title")),
+            ("semester", Value::text("Semester 2")),
+            ("grade", Value::text("HD")),
+            ("year", Value::Number(2025.0)),
+            ("overallRating", Value::Number(rating)),
+            ("relevancyRating", Value::Number(rating)),
+            ("facultyRating", Value::Number(rating)),
+            ("contentRating", Value::Number(rating)),
+            ("description", Value::text("The quick brown fox jumps over the lazy dog")),
+        ])
+    }
+
+    fn unit(db: &Db, code: &str) -> Unit {
+        store::units::find_by_code(db, code).unwrap().clone()
+    }
+
+    fn user(db: &Db, id: Id) -> User {
+        store::users::find_by_id(db, id).unwrap().clone()
+    }
+
+    // ---- Reviews
+
+    #[test]
+    fn creates_a_review() {
+        let mut db = new_db();
+        let author = add_user(&mut db, "abcd0001");
+        add_unit(&mut db, "fit5145");
+        assert_eq!(reviews::create_review(&mut db, "fit9999", author, &body(5.0)).unwrap_err().status(), 404);
+
+        let review = reviews::create_review(&mut db, "FIT5145", author, &body(4.5)).unwrap();
+        assert_eq!(review.ratings.overall, 9);
+        assert_eq!(unit(&db, "fit5145").reviews, vec![review.id]);
+        assert_eq!(unit(&db, "fit5145").averages.overall, 4.5);
+        assert_eq!(user(&db, author).reviews, vec![review.id]);
+
+        let again = reviews::create_review(&mut db, "fit5145", author, &body(5.0)).unwrap_err();
+        assert_eq!((again.status(), again.message()), (409, "You have already reviewed this unit"));
+        let other = add_user(&mut db, "efgh0002");
+        assert_eq!(reviews::create_review(&mut db, "fit5145", other, &body(6.0)).unwrap_err().status(), 500);
+        let empty = Value::object(Vec::new());
+        assert_eq!(reviews::create_review(&mut db, "fit5145", other, &empty).unwrap_err().status(), 500);
+        assert_eq!(db.reviews.len(), 1);
+    }
+
+    #[test]
+    fn only_the_author_or_an_admin_changes_a_review() {
+        let mut db = new_db();
+        let author = add_user(&mut db, "abcd0001");
+        let other = add_user(&mut db, "efgh0002");
+        add_unit(&mut db, "fit5145");
+        let id = reviews::create_review(&mut db, "fit5145", author, &body(5.0)).unwrap().id;
+
+        let change = Value::object(vec![("overallRating", Value::Number(2.0)), ("grade", Value::Null)]);
+        assert_eq!(reviews::update_review(&mut db, id, other, &change).unwrap_err().status(), 401);
+        let sneaky = Value::object(vec![("likes", Value::Number(99.0))]);
+        assert_eq!(reviews::update_review(&mut db, id, author, &sneaky).unwrap_err().status(), 422);
+
+        let updated = reviews::update_review(&mut db, id, author, &change).unwrap();
+        assert_eq!((updated.ratings.overall, updated.ratings.content, updated.grade), (4, 10, None));
+        assert_eq!(updated.title, "Testing title");
+        assert_eq!(unit(&db, "fit5145").averages.overall, 2.0);
+
+        assert_eq!(reviews::delete_review(&mut db, id, other).unwrap_err().status(), 401);
+        store::users::find_by_id_mut(&mut db, other).unwrap().admin = true;
+        reviews::delete_review(&mut db, id, other).unwrap();
+        assert!(unit(&db, "fit5145").reviews.is_empty());
+        assert_eq!(unit(&db, "fit5145").averages.overall, 0.0);
+        assert!(user(&db, author).reviews.is_empty());
+        assert_eq!(reviews::delete_review(&mut db, id, author).unwrap_err().status(), 404);
+    }
+
+    #[test]
+    fn a_dislike_takes_the_place_of_a_like() {
+        let mut db = new_db();
+        let author = add_user(&mut db, "abcd0001");
+        let liker = add_user(&mut db, "efgh0002");
+        add_unit(&mut db, "fit5145");
+        let id = reviews::create_review(&mut db, "fit5145", author, &body(5.0)).unwrap().id;
+
+        let liked = reviews::toggle_reaction(&mut db, id, liker, Reaction::Like).unwrap();
+        assert_eq!((liked.review.likes, liked.liked, liked.disliked), (1, true, false));
+        let told = notifications::get_for_user(&db, author);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].notification.message, "efgh0002 liked your review on FIT5145");
+        assert_eq!(told[0].notification.navigate_to, "/unit/fit5145");
+        assert_eq!(user(&db, author).notifications, vec![told[0].notification.id]);
+
+        let disliked = reviews::toggle_reaction(&mut db, id, liker, Reaction::Dislike).unwrap();
+        assert_eq!((disliked.review.likes, disliked.review.dislikes), (0, 1));
+        assert_eq!((disliked.liked, disliked.disliked), (false, true));
+        assert!(db.notifications.is_empty());
+        assert!(user(&db, author).notifications.is_empty());
+
+        let undone = reviews::toggle_reaction(&mut db, id, liker, Reaction::Dislike).unwrap();
+        assert_eq!((undone.review.likes, undone.review.dislikes), (0, 0));
+
+        // Nobody is told of their own like, and taking it back finds no notification.
+        reviews::toggle_reaction(&mut db, id, author, Reaction::Like).unwrap();
+        assert!(db.notifications.is_empty());
+        assert_eq!(reviews::toggle_reaction(&mut db, id, author, Reaction::Like).unwrap().review.likes, 0);
+        assert!(reviews::parse_reaction("love").is_err());
+    }
+
+    #[test]
+    fn caps_the_most_liked() {
+        let mut db = new_db();
+        for likes in 0..60 {
+            store::reviews::create(&mut db, Review { likes, ..Review::default() });
+        }
+        assert_eq!(reviews::fetch_most_liked(&db, Some(1000.0)).len(), 50);
+        for junk in [Some(0.0), Some(-3.0), Some(f64::NAN), None] {
+            assert_eq!(reviews::fetch_most_liked(&db, junk).len(), 10);
+        }
+        assert_eq!(reviews::fetch_most_liked(&db, Some(2.9)).len(), 2);
+        assert_eq!(reviews::fetch_most_liked(&db, None)[0].review.likes, 59);
+    }
+
+    // ---- Units
+
+    fn pair(key: &str, value: &str) -> (String, String) {
+        (key.to_string(), value.to_string())
+    }
+
+    #[test]
+    fn reads_the_query_of_the_unit_list() {
+        let query =
+            units::read_query(&[pair("level", "2"), pair("level", "x"), pair("limit", "5"), pair("faculty", "")])
+                .unwrap();
+        assert_eq!(query.filter.levels.len(), 2);
+        assert!(query.filter.faculties.is_empty());
+        assert_eq!((query.offset, query.limit), (0, 5));
+        assert_eq!(units::read_query(&[pair("sort", "Bogus")]).unwrap_err().status(), 400);
+        assert_eq!(units::read_query(&[pair("limit", "0")]).unwrap_err().status(), 500);
+        assert_eq!(units::read_query(&[pair("offset", "-1")]).unwrap_err().status(), 500);
+    }
+
+    #[test]
+    fn modifies_only_some_fields_of_a_unit() {
+        let mut db = new_db();
+        add_unit(&mut db, "fit1049");
+        let change = Value::object(vec![("name", Value::text("A new name")), ("avgContentRating", Value::Number(5.0))]);
+        let updated = units::modify_by_code(&mut db, "fit1049", &change).unwrap();
+        assert_eq!((updated.name.as_str(), updated.averages.content), ("A new name", 5.0));
+        assert_eq!(unit(&db, "fit1049"), updated);
+        let sneaky = Value::object(vec![("unitCode", Value::text("fit6969"))]);
+        let refused = units::modify_by_code(&mut db, "fit1049", &sneaky).unwrap_err();
+        assert_eq!((refused.status(), refused.message()), (422, "Disallowed fields present in update data"));
+        assert_eq!(units::modify_by_code(&mut db, "fit9999", &change).unwrap_err().status(), 404);
+    }
+
+    #[test]
+    fn caches_the_most_reviewed_units() {
+        let mut db = new_db();
+        let mut cache = MemoryCache::new();
+        add_unit(&mut db, "fit1049");
+        assert_eq!(units::fetch_most_reviewed(&db, &mut cache, 10).len(), 1);
+        add_unit(&mut db, "fit1045");
+        assert_eq!(units::fetch_most_reviewed(&db, &mut cache, 10).len(), 1);
+        assert_eq!(units::fetch_most_reviewed(&db, &mut NoCache, 10).len(), 2);
+        db.now += 604800 * 1000;
+        assert_eq!(units::fetch_most_reviewed(&db, &mut cache, 10).len(), 2);
+        add_unit(&mut db, "fit1008");
+        cache.invalidate("*");
+        assert_eq!(units::fetch_most_reviewed(&db, &mut cache, 10).len(), 3);
+    }
+
+    #[test]
+    fn moves_the_most_reviews_tag() {
+        let mut db = new_db();
+        let stale = add_unit(&mut db, "fit1045");
+        let top = add_unit(&mut db, "fit1049");
+        store::units::add_tag(&mut db, stale, UnitTag::MostReviews);
+        store::reviews::create(&mut db, Review { unit: top, ..Review::default() });
+        tags::update_most_reviews_tag(&mut db, 1);
+        assert!(unit(&db, "fit1045").tags.is_empty());
+        assert_eq!(unit(&db, "fit1049").tags, vec![UnitTag::MostReviews]);
+        tags::update_most_reviews_tag(&mut db, 10_000);
+        assert!(unit(&db, "fit1049").tags.is_empty());
+    }
+
+    // ---- Sync
+
+    fn scraped(title: &str) -> ScrapedUnit {
+        let offering = Offering { location: "Clayton".to_string(), ..Offering::default() };
+        ScrapedUnit {
+            title: title.to_string(),
+            level: 2,
+            credit_points: "6".to_string(),
+            handbook_year: Some(2027),
+            offerings: Some(vec![offering]),
+            ..ScrapedUnit::default()
+        }
+    }
+
+    fn scrape_of(codes: &[&str]) -> Scrape {
+        let mut scrape = Vec::new();
+        for code in codes {
+            scrape.push((code.to_string(), scraped(" Data structures and algorithms 1 ")));
+        }
+        scrape
+    }
+
+    #[test]
+    fn syncs_units() {
+        let mut db = new_db();
+        for code in ["fit1045", "fit1047", "fit1049", "fit2004", "fit2099"] {
+            add_unit(&mut db, code);
+        }
+        db.units[0].tags.push(UnitTag::Controversial);
+        db.units[0].averages.overall = 3.5;
+        db.units[2].name = "IT professional practice".to_string();
+        let scrape = scrape_of(&["FIT1045", "FIT1047", "FIT2004", "FIT2099", "FIT2115"]);
+
+        let dry = unit_sync::sync(&mut db, &scrape, false).unwrap();
+        assert_eq!((dry.written, dry.added, dry.updated), (false, 1, 4));
+        assert_eq!((dry.discontinued, dry.newly_discontinued), (1, 1));
+        assert_eq!(db.units.len(), 5);
+
+        unit_sync::sync(&mut db, &scrape, true).unwrap();
+        let updated = unit(&db, "fit1045");
+        assert_eq!(updated.name, "Data structures and algorithms 1");
+        assert_eq!((updated.credit_points, updated.handbook_year), (6, Some(2027)));
+        assert_eq!((updated.tags, updated.averages.overall), (vec![UnitTag::Controversial], 3.5));
+        assert_eq!(unit(&db, "fit2115").offerings.len(), 1);
+        let gone = unit(&db, "fit1049");
+        assert!(gone.discontinued && gone.offerings.is_empty());
+        assert_eq!((gone.name.as_str(), gone.handbook_year), ("IT professional practice", Some(2024)));
+
+        let again = unit_sync::sync(&mut db, &scrape, true).unwrap();
+        assert_eq!((again.discontinued, again.newly_discontinued), (1, 0));
+        let refused = unit_sync::sync(&mut db, &scrape_of(&["FIT2115"]), true).unwrap_err();
+        assert!(refused.message().contains("Refusing to sync"));
+    }
+
+    #[test]
+    fn describes_what_a_scrape_changes() {
+        let old = |title: &str| ScrapedUnit { handbook_year: None, ..scraped(title) };
+        let before = vec![
+            ("FIT1008".to_string(), old("Fundamentals of algorithms")),
+            ("FIT2081".to_string(), old("Mobile application development")),
+            ("FIT3175".to_string(), old("Usability")),
+        ];
+        let after = vec![
+            ("FIT2115".to_string(), scraped(" Data structures and algorithms 1 ")),
+            ("FIT3175".to_string(), scraped("Usability and design")),
+        ];
+        let text = unit_sync::describe_changes(&before, &after);
+        for line in [
+            "Unit data from the 2027 handbook. It replaces data from the 2024 handbook.",
+            "| Added | 1 |",
+            "| Gone from the handbook | 2 |",
+            "| Renamed | 1 |",
+            "- FIT1008 Fundamentals of algorithms",
+            "- FIT2115 Data structures and algorithms 1",
+            "- FIT3175: \"Usability\" is now \"Usability and design\"",
+        ] {
+            assert!(text.contains(line));
+        }
+    }
+
+    #[test]
+    fn reads_a_scrape() {
+        let text = "{\"ACB1020\":{\"title\":\"Accounting\",\"level\":1,\"credit_points\":\"6\",\"school\":\"S\",\
+            \"academic_org\":\"D\",\"sca_band\":4,\"offerings\":null,\"requisites\":{\"permission\":true,\
+            \"prerequisites\":[{\"NumReq\":1,\"units\":[\"FIT1045\"]}],\"cp_required\":12}}}";
+        let scrape = unit_sync::read_scrape(&json::parse(text).unwrap()).unwrap();
+        let unit = &scrape[0].1;
+        assert_eq!((unit.sca_band.as_str(), unit.handbook_year), ("4", None));
+        let requisites = unit.requisites.clone().unwrap();
+        assert!(requisites.permission && unit.offerings.is_none());
+        assert_eq!((requisites.cp_required, requisites.prerequisites[0].num_req), (12, 1));
+        assert!(unit_sync::read_scrape(&json::parse("{\"A\":{}}").unwrap()).is_err());
+    }
+
+    // ---- Users
+
+    fn payload(email: &str, sub: &str) -> GooglePayload {
+        GooglePayload { email: Some(email.to_string()), picture: None, sub: sub.to_string() }
+    }
+
+    #[test]
+    fn logs_in_with_google() {
+        let mut db = new_db();
+        let student = payload("jdoe1234@student.monash.edu", "1");
+        let first = users::google_authenticate(&mut db, &student, SECRET).unwrap();
+        assert_eq!(first.user.username, "jdoe1234");
+        let staff = users::google_authenticate(&mut db, &payload("john.doe@monash.edu", "2"), SECRET).unwrap();
+        assert_eq!(staff.user.username, "john");
+
+        // Google's id finds the account though the email differs.
+        let moved = users::google_authenticate(&mut db, &payload("jane.doe@monash.edu", "1"), SECRET).unwrap();
+        assert_eq!(moved.user.id, first.user.id);
+        assert_eq!(db.users.len(), 2);
+
+        let outsider = payload("nonmonashuser@gmail.com", "3");
+        assert_eq!(users::google_authenticate(&mut db, &outsider, SECRET).unwrap_err().status(), 403);
+        add_user(&mut db, "jdoe6767");
+        let taken = payload("jdoe6767@student.monash.edu", "4");
+        assert_eq!(users::google_authenticate(&mut db, &taken, SECRET).unwrap_err().status(), 409);
+        assert!(users::google_login(&mut db, &InsecureFakeGoogle, "nonsense", SECRET).is_err());
+    }
+
+    #[test]
+    fn rotates_refresh_tokens() {
+        let mut db = new_db();
+        let login = users::google_login(&mut db, &InsecureFakeGoogle, "fake:jdoe1234@student.monash.edu", SECRET);
+        let first = login.unwrap();
+        assert_eq!(users::validate(&db, &first.access_token, SECRET).unwrap().id, first.user.id);
+        assert!(users::validate(&db, &first.access_token, "other").is_err());
+
+        let second = users::refresh_user_token(&mut db, &first.refresh_token, SECRET).unwrap();
+        assert!(second.refresh_token != first.refresh_token);
+        assert_eq!(users::refresh_user_token(&mut db, &first.refresh_token, SECRET).unwrap_err().status(), 403);
+
+        db.now += 15 * 60 * 1000;
+        assert_eq!(users::validate(&db, &second.access_token, SECRET).unwrap_err().message(), "jwt expired");
+        db.now += tokens::REFRESH_TOKEN_EXPIRY;
+        assert_eq!(users::refresh_user_token(&mut db, &second.refresh_token, SECRET).unwrap_err().status(), 403);
+    }
+
+    #[test]
+    fn changes_a_username() {
+        let mut db = new_db();
+        let user = add_user(&mut db, "abcd0001");
+        let other = add_user(&mut db, "efgh0002");
+        assert_eq!(users::update_user(&mut db, user, user, Some("  new name ")).unwrap().username, "new name");
+        assert_eq!(users::get_by_username(&db, "new name").unwrap().id, user);
+        assert_eq!(users::update_user(&mut db, user, user, Some("new name")).unwrap().username, "new name");
+        for (requesting, name, status) in [
+            (user, None, 400),
+            (user, Some("ab"), 400),
+            (user, Some("abcdefghijklmnopqrstu"), 400),
+            (user, Some("efgh0002"), 409),
+            (other, Some("mine"), 403),
+            (999, Some("mine"), 404),
+        ] {
+            assert_eq!(users::update_user(&mut db, requesting, user, name).unwrap_err().status(), status);
+        }
+    }
+
+    #[test]
+    fn deletes_an_account_with_all_it_did() {
+        let mut db = new_db();
+        let mut images = FakeImageStore::default();
+        let author = add_user(&mut db, "auth1234");
+        let other = add_user(&mut db, "othr1234");
+        add_unit(&mut db, "tst1001");
+        add_unit(&mut db, "tst1002");
+        reviews::create_review(&mut db, "tst1001", author, &body(1.0)).unwrap();
+        reviews::create_review(&mut db, "tst1002", author, &body(1.0)).unwrap();
+        let liked = reviews::create_review(&mut db, "tst1001", other, &body(4.0)).unwrap().id;
+        let disliked = reviews::create_review(&mut db, "tst1002", other, &body(3.0)).unwrap().id;
+        reviews::toggle_reaction(&mut db, liked, author, Reaction::Like).unwrap();
+        reviews::toggle_reaction(&mut db, disliked, author, Reaction::Dislike).unwrap();
+        store::notifications::create(&mut db, Notification { user: author, ..Notification::default() });
+        users::upload_avatar(&mut db, &mut images, author, "https://example.com/a/pic.v2.jpg").unwrap();
+
+        assert_eq!(users::delete_user(&mut db, &mut images, other, author).unwrap_err().status(), 403);
+        assert_eq!(users::delete_user(&mut db, &mut images, author, 999).unwrap_err().status(), 404);
+        users::delete_user(&mut db, &mut images, author, author).unwrap();
+
+        assert_eq!((db.users.len(), db.reviews.len()), (1, 2));
+        assert!(notifications::get_for_user(&db, author).is_empty());
+        assert_eq!(unit(&db, "tst1001").reviews, vec![liked]);
+        assert_eq!(unit(&db, "tst1001").averages.overall, 4.0);
+        assert_eq!(unit(&db, "tst1002").averages.content, 3.0);
+        assert_eq!((db.reviews[0].likes, db.reviews[1].dislikes), (0, 0));
+        assert_eq!(images.destroyed, vec!["user_avatars/pic".to_string()]);
+    }
+
+    #[test]
+    fn only_its_owner_deletes_a_notification() {
+        let mut db = new_db();
+        let owner = add_user(&mut db, "abcd0001");
+        let id = store::notifications::create(&mut db, Notification { user: owner, ..Notification::default() }).id;
+        assert_eq!(notifications::delete_by_id(&mut db, id, owner + 1).unwrap_err().status(), 403);
+        notifications::delete_by_id(&mut db, id, owner).unwrap();
+        assert_eq!(notifications::delete_by_id(&mut db, id, owner).unwrap_err().status(), 404);
+    }
+
+    // ---- Jobs
+
+    #[test]
+    fn gives_the_date_in_melbourne() {
+        assert_eq!(dates::melbourne_date(at(2026, 1, 1, 12 * 3600 + 3599)), "2026-01-01");
+        assert_eq!(dates::melbourne_date(at(2026, 1, 1, 13 * 3600)), "2026-01-02");
+        assert_eq!(dates::melbourne_date(at(2026, 6, 30, 13 * 3600 + 3599)), "2026-06-30");
+        assert_eq!(dates::melbourne_date(at(2026, 6, 30, 14 * 3600)), "2026-07-01");
+        assert_eq!(dates::civil_date(dates::day_number(2024, 2, 29)), (2024, 2, 29));
+        assert_eq!(dates::day_number(1970, 1, 1), 0);
+        assert_eq!(dates::utc_date(0), "1970-01-01");
+    }
+
+    #[test]
+    fn closes_jobs_by_date() {
+        let open = |date: Option<&str>| Job {
+            status: Some("open".to_string()),
+            close_date: date.map(|it| it.to_string()),
+            ..Job::default()
+        };
+        let now = at(2026, 1, 10, 0);
+        assert!(jobs::sanitize_job(open(Some("2026-01-10")), now).is_open);
+        assert!(!jobs::sanitize_job(open(Some("2026-01-09")), now).is_open);
+        assert!(jobs::sanitize_job(open(Some("not a date")), now).is_open);
+        assert_eq!(jobs::sanitize_job(open(None), now).status, Some("CLOSED".to_string()));
+        assert_eq!(jobs::build_cache_key(&["status", "OPEN"], now), "jobs:status:OPEN:2026-01-10");
+    }
+
+    #[test]
+    fn reads_jobs_from_notion() {
+        let mut cache = MemoryCache::new();
+        let mut service = JobService::new(Box::new(FakeNotion::sample()), Some("page".to_string()));
+        let now = at(2026, 1, 10, 0);
+        let all = service.fetch_all(&mut cache, now).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].opportunity_title, "Events officer");
+        assert_eq!(all[0].role_types, vec!["Events".to_string(), "IT".to_string()]);
+        assert_eq!(all[0].close_date, Some("2026-03-01".to_string()));
+        assert_eq!((all[1].notion_id.as_str(), all[1].is_open), ("j2", false));
+
+        assert_eq!(service.fetch_open(&mut cache, now).unwrap().len(), 1);
+        assert_eq!(service.fetch_open(&mut cache, at(2026, 3, 1, 13 * 3600)).unwrap().len(), 0);
+        assert_eq!(service.fetch_by_role_type(&mut cache, "it", now).unwrap().len(), 1);
+        assert_eq!(service.fetch_by_notion_id(&mut cache, "j3", now).unwrap().organisation, "Example Film Group");
+        assert_eq!(service.fetch_by_notion_id(&mut cache, "j9", now).unwrap_err().status(), 404);
+        assert!(JobService::new(Box::new(FakeNotion::sample()), None).fetch_all(&mut cache, 0).unwrap().is_empty());
+        assert_eq!(jobs::normalize_job_status("opening soon"), Some("Opening Soon"));
+        assert_eq!(jobs::to_uuid("0123456789abcdef0123456789abcdef"), "01234567-89ab-cdef-0123-456789abcdef");
+    }
+
+    // ---- The rest
+
+    #[test]
+    fn replaces_and_deletes_a_logo() {
+        let mut db = new_db();
+        let mut images = FakeImageStore::default();
+        org_logos::upload_logo(&mut db, &mut images, "Acme", "https://example.com/orgs/one.png");
+        org_logos::upload_logo(&mut db, &mut images, " ACME ", "https://example.com/orgs/two.png");
+        assert_eq!(org_logos::get_all(&db).len(), 1);
+        images.is_down = true;
+        assert!(org_logos::delete_logo(&mut db, &mut images, "acme").is_some());
+        assert!(org_logos::delete_logo(&mut db, &mut images, "acme").is_none());
+        assert_eq!(images.destroyed, vec!["orgs/one".to_string()]);
+        assert_eq!(public_id("two.png", "orgs"), "orgs/two");
+    }
+
+    #[test]
+    fn regenerates_an_overview_when_it_is_stale() {
+        let mut db = new_db();
+        let author = add_user(&mut db, "abcd0001");
+        let id = add_unit(&mut db, "fit5145");
+        let mut gemini = FakeGemini::answering(" Students report <things>. ");
+        let mut run = |db: &mut Db, force: bool| {
+            ai_overview::generate_for_unit(db, &mut gemini, ai_overview::DEFAULT_MODEL, id, force).unwrap()
+        };
+        assert_eq!(run(&mut db, true), Outcome::Skipped("no-reviews"));
+        reviews::create_review(&mut db, "fit5145", author, &body(4.5)).unwrap();
+        assert_eq!(run(&mut db, false), Outcome::Updated("Students report <things>.".to_string()));
+        assert_eq!(run(&mut db, false), Outcome::Skipped("fresh"));
+        db.now += 120 * 86_400_000;
+        assert!(matches!(run(&mut db, false), Outcome::Updated(_)));
+        assert!(matches!(run(&mut db, true), Outcome::Updated(_)));
+
+        assert_eq!(gemini.prompts.len(), 3);
+        assert!(gemini.prompts[0].contains("<code>fit5145</code>"));
+        assert!(gemini.prompts[0].contains("<avg-overall>4.50</avg-overall>"));
+        assert!(gemini.prompts[0].contains("<overall>4.5</overall>"));
+        gemini.has_key = false;
+        assert_eq!(ai_overview::generate_for_all(&mut db, &mut gemini, "m", true), (1, 0));
+    }
+
+    #[test]
+    fn seeds_once_and_lists_the_units_in_sitemaps() {
+        let mut db = new_db();
+        let report = seed::seed(&mut db, &seed::sample_scrape(), 1).unwrap().unwrap();
+        assert_eq!((report.units, report.users), (9, 12));
+        assert_eq!(report.reviews, db.reviews.len());
+        let mut tagged = 0;
+        for unit in &db.units {
+            tagged += unit.tags.len();
+            assert_eq!(store::reviews::averages(&db, unit.id), unit.averages);
+        }
+        assert_eq!(tagged, 1);
+        assert_eq!(seed::seed(&mut db, &seed::sample_scrape(), 1), Ok(None));
+
+        let files = sitemap::generate_sitemaps(&db);
+        assert_eq!(files.len(), 5);
+        assert_eq!(files[1].0, "sitemap-units-a-f.xml");
+        assert!(files[1].1.contains("<loc>https://monstar.wired.org.au/unit/fit2004</loc>"));
+        assert!(files[2].1.contains("mat1830") && !files[1].1.contains("mat1830"));
+        assert!(files[4].1.contains("<lastmod>2026-01-10</lastmod>"));
+    }
+}

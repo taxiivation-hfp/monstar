@@ -1,0 +1,170 @@
+// Not checked by any tool yet.
+//! The Mongo models (`*.model.ts`) as structs. Ids are numbers from a counter, and times are milliseconds since 1970.
+
+pub type Id = u64;
+pub type Millis = i64;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Averages {
+    pub overall: f64,
+    pub relevancy: f64,
+    pub faculty: f64,
+    pub content: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RequisiteGroup {
+    /// How many of `units` are needed.
+    pub num_req: u32,
+    pub units: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Requisites {
+    pub permission: bool,
+    pub prohibitions: Vec<String>,
+    pub corequisites: Vec<RequisiteGroup>,
+    pub prerequisites: Vec<RequisiteGroup>,
+    pub cp_required: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Offering {
+    pub location: String,
+    pub mode: String,
+    pub name: String,
+    pub period: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UnitTag {
+    MostReviews,
+    Controversial,
+    WamBooster,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AiOverview {
+    pub summary: String,
+    pub generated_at: Millis,
+    pub model: String,
+    pub total_reviews_considered: u32,
+    pub review_sample_size: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Unit {
+    pub id: Id,
+    /// Lowercase and unique.
+    pub unit_code: String,
+    pub name: String,
+    pub description: String,
+    pub reviews: Vec<Id>,
+    pub averages: Averages,
+    pub level: u32,
+    pub credit_points: u32,
+    pub school: String,
+    pub academic_org: String,
+    pub sca_band: String,
+    pub requisites: Requisites,
+    pub offerings: Vec<Offering>,
+    pub handbook_year: Option<u32>,
+    pub discontinued: bool,
+    /// At most two.
+    pub tags: Vec<UnitTag>,
+    pub ai_overview: Option<AiOverview>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grade {
+    HighDistinction,
+    Distinction,
+    Credit,
+    Pass,
+    Fail,
+}
+
+/// Each rating counts half stars, 0 to 10.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ratings {
+    pub overall: u8,
+    pub relevancy: u8,
+    pub faculty: u8,
+    pub content: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Review {
+    pub id: Id,
+    pub title: String,
+    pub semester: String,
+    pub year: u32,
+    pub grade: Option<Grade>,
+    pub ratings: Ratings,
+    pub description: String,
+    pub likes: u32,
+    pub dislikes: u32,
+    pub unit: Id,
+    pub author: Id,
+    pub created_at: Millis,
+    pub updated_at: Millis,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct User {
+    pub id: Id,
+    pub email: String,
+    pub username: String,
+    pub is_google_user: bool,
+    pub google_id: Option<String>,
+    pub reviews: Vec<Id>,
+    pub profile_img: Option<String>,
+    pub admin: bool,
+    pub verified: bool,
+    pub refresh_token_hash: Option<String>,
+    pub refresh_token_expires: Option<Millis>,
+    pub liked_reviews: Vec<Id>,
+    pub disliked_reviews: Vec<Id>,
+    pub notifications: Vec<Id>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notification {
+    pub id: Id,
+    pub message: String,
+    pub liker_name: String,
+    pub liker_img: Option<String>,
+    pub navigate_to: String,
+    pub timestamp: Millis,
+    pub is_read: bool,
+    pub review: Option<Id>,
+    pub user: Id,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OrgLogo {
+    /// Lowercase, trimmed and unique.
+    pub organisation: String,
+    pub logo_url: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Job {
+    pub notion_id: String,
+    pub opportunity_title: String,
+    pub organisation: String,
+    /// `OPEN`, `CLOSED`, `Opening Soon`, or what else Notion says.
+    pub status: Option<String>,
+    /// Whether `status` is `OPEN`.
+    pub is_open: bool,
+    pub role_types: Vec<String>,
+    pub application_link: String,
+    /// `YYYY-MM-DD`.
+    pub close_date: Option<String>,
+    pub last_verified: Option<String>,
+    pub source_link: Option<String>,
+    pub scope: Option<String>,
+    pub eligibility: Option<String>,
+    pub interview_window: Option<String>,
+    pub time_commitments: Vec<String>,
+}

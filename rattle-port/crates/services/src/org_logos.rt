@@ -1,0 +1,29 @@
+// Not checked by any tool yet.
+//! `orgLogo.service.ts`. Storing the uploaded file is the server's part.
+//!
+//! TODO: the original logs an old picture that it fails to delete. Here nobody hears of it.
+
+use store::Db;
+use store::model::OrgLogo;
+
+use crate::external::{ImageStore, destroy_by_url};
+
+pub fn get_all(db: &Db) -> Vec<OrgLogo> {
+    store::org_logos::find_all(db)
+}
+
+/// Saves an organisation's logo and deletes the picture of the last one.
+pub fn upload_logo(db: &mut Db, images: &mut dyn ImageStore, organisation: &str, logo_url: &str) -> OrgLogo {
+    if let Some(old) = store::org_logos::find(db, organisation) {
+        let _ = destroy_by_url(images, old.logo_url.as_str(), "orgs");
+    }
+    store::org_logos::upsert(db, organisation, logo_url)
+}
+
+/// `None` if there is no such logo, which the controller answers with 404 and `Logo not found`.
+pub fn delete_logo(db: &mut Db, images: &mut dyn ImageStore, organisation: &str) -> Option<OrgLogo> {
+    if let Some(logo) = store::org_logos::find(db, organisation) {
+        let _ = destroy_by_url(images, logo.logo_url.as_str(), "orgs");
+    }
+    store::org_logos::delete(db, organisation)
+}

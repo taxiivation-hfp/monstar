@@ -1,0 +1,64 @@
+// Not checked by any tool yet.
+//! `notification.service.ts`
+
+use store::Db;
+use store::model::{Id, Notification, Review, User};
+use store::notifications::PopulatedNotification;
+
+use crate::error::{ServiceError, forbidden, not_found};
+
+/// A user's notifications with their reviews, oldest first (see `store::notifications`).
+pub fn get_for_user(db: &Db, user: Id) -> Vec<PopulatedNotification> {
+    store::notifications::find_by_user(db, user)
+}
+
+/// Deletes a notification of the user who asks.
+pub fn delete_by_id(db: &mut Db, notification: Id, requesting_user: Id) -> Result<(), ServiceError> {
+    let owner = match store::notifications::find_by_id(db, notification) {
+        Some(it) => it.user,
+        None => return Err(not_found("Notification not found")),
+    };
+    if owner != requesting_user {
+        return Err(forbidden("You are not authorized to delete this notification"));
+    }
+    store::notifications::delete(db, notification);
+    store::users::remove_notification(db, owner, notification);
+    Ok(())
+}
+
+/// Deletes the first notification of a review's author about that review. If two users liked it,
+/// that may be the other one's, as in the original.
+pub fn delete_for_review(db: &mut Db, author: Id, review: Id) -> Result<(), ServiceError> {
+    let id = match store::notifications::find_by_user_and_review(db, author, review) {
+        Some(it) => it.id,
+        None => return Err(not_found("Notification not found")),
+    };
+    store::notifications::delete(db, id);
+    store::users::remove_notification(db, author, id);
+    Ok(())
+}
+
+/// Tells a review's author of a like. `None` if the author liked it.
+pub fn create_like(db: &mut Db, liker: &User, review: &Review) -> Result<Option<Notification>, ServiceError> {
+    if liker.id == review.author {
+        return Ok(None);
+    }
+    let unit_code = match store::units::find_by_id(db, review.unit) {
+        Some(unit) => unit.unit_code.clone(),
+        None => return Err(not_found("The unit that this review was written for does not exist")),
+    };
+    let created = store::notifications::create(
+        db,
+        Notification {
+            message: format!("{} liked your review on {}", liker.username, unit_code.to_uppercase()),
+            liker_name: liker.username.clone(),
+            liker_img: liker.profile_img.clone(),
+            navigate_to: format!("/unit/{}", unit_code),
+            review: Some(review.id),
+            user: review.author,
+            ..Notification::default()
+        },
+    );
+    store::users::add_notification(db, review.author, created.id);
+    Ok(Some(created))
+}

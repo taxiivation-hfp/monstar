@@ -1,0 +1,239 @@
+// Not checked by any tool yet.
+//! `user.service.ts`, and the hook of `user.model.ts` that cleans up after a deleted user.
+
+use store::Db;
+use store::model::{Id, User};
+use store::users::Profile;
+
+use crate::error::{ServiceError, bad_request, conflict, forbidden, internal, not_found};
+use crate::external::{GooglePayload, GoogleVerifier, ImageStore, destroy_by_url};
+use crate::tokens;
+
+/// A login. `user` has its Google id and maybe an old token's hash, which must not reach a client.
+#[derive(Clone, Debug)]
+pub struct Session {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub user: User,
+}
+
+// ---- Authentication
+
+/// Verifies an id token and logs its user in. A token that fails is a 500, as in the original.
+pub fn google_login(
+    db: &mut Db,
+    google: &dyn GoogleVerifier,
+    id_token: &str,
+    secret: &str,
+) -> Result<Session, ServiceError> {
+    match google.verify(id_token) {
+        Ok(payload) => google_authenticate(db, &payload, secret),
+        Err(message) => Err(internal(message.as_str())),
+    }
+}
+
+/// Logs in the user of a verified id token, and creates the account at the first login.
+///
+/// A staff member's username is their first name. As in the original nobody checks that it is free,
+/// so two accounts can have one username.
+pub fn google_authenticate(db: &mut Db, payload: &GooglePayload, secret: &str) -> Result<Session, ServiceError> {
+    let refusal = "Only students with a valid Monash email can log in.";
+    let email = match &payload.email {
+        Some(email) => email.clone(),
+        None => return Err(forbidden(refusal)),
+    };
+    if !identity::is_student_email(email.as_bytes()) && !identity::is_staff_email(email.as_bytes()) {
+        return Err(forbidden(refusal));
+    }
+
+    let existing = store::users::find_by_email_or_google_id(db, email.as_str(), payload.sub.as_str()).cloned();
+    let user = match existing {
+        Some(user) => user,
+        None => {
+            // The email is ASCII, so this is text.
+            let mut username = String::new();
+            for byte in identity::default_username(email.as_bytes()) {
+                username.push(*byte as char);
+            }
+            store::users::create(
+                db,
+                User {
+                    email,
+                    username,
+                    profile_img: payload.picture.clone(),
+                    is_google_user: true,
+                    google_id: Some(payload.sub.clone()),
+                    verified: true,
+                    ..User::default()
+                },
+            )
+        }
+    };
+    if !user.is_google_user {
+        return Err(conflict("Account already exists as non-Google account."));
+    }
+    Ok(start_session(db, user, secret))
+}
+
+/// Makes both tokens, and stores the hash of the refresh token in place of the last one.
+fn start_session(db: &mut Db, user: User, secret: &str) -> Session {
+    let access_token = tokens::insecure_fake_access_token(user.id, user.admin, secret, db.now);
+    let refresh_token = tokens::insecure_fake_refresh_token(db);
+    let hash = tokens::insecure_fake_hash(refresh_token.as_str());
+    let expires = db.now + tokens::REFRESH_TOKEN_EXPIRY;
+    store::users::update_refresh_token(db, user.id, hash, expires);
+    Session { access_token, refresh_token, user }
+}
+
+/// Trades a live refresh token for new tokens. The old one stops working.
+pub fn refresh_user_token(db: &mut Db, refresh_token: &str, secret: &str) -> Result<Session, ServiceError> {
+    let hash = tokens::insecure_fake_hash(refresh_token);
+    match store::users::find_by_refresh_token_hash(db, hash.as_str()).cloned() {
+        Some(user) => Ok(start_session(db, user, secret)),
+        None => Err(forbidden("Invalid or expired refresh token")),
+    }
+}
+
+/// Logs a user out.
+pub fn invalidate_refresh_token(db: &mut Db, user: Id) {
+    store::users::invalidate_refresh_token(db, user);
+}
+
+/// The user of an access token.
+pub fn validate(db: &Db, access_token: &str, secret: &str) -> Result<User, ServiceError> {
+    let claims = tokens::insecure_fake_verify(access_token, secret, db.now)?;
+    find(db, claims.id, "User not found")
+}
+
+// ---- Retrieval
+
+fn find(db: &Db, id: Id, missing: &str) -> Result<User, ServiceError> {
+    match store::users::find_by_id(db, id) {
+        Some(user) => Ok(user.clone()),
+        None => Err(not_found(missing)),
+    }
+}
+
+pub fn get_by_username(db: &Db, username: &str) -> Result<Profile, ServiceError> {
+    store::users::find_by_username(db, username).ok_or_else(|| not_found("User not found"))
+}
+
+/// Every user. Only an admin may ask.
+pub fn get_all_users(db: &Db) -> Vec<User> {
+    store::users::find_all(db)
+}
+
+// ---- Modification
+
+/// The user to change, if the one who asks is that user or an admin.
+fn find_target(db: &Db, requesting: Id, target: Id, refusal: &str) -> Result<User, ServiceError> {
+    let requesting = find(db, requesting, "Requesting user not found")?;
+    let target = find(db, target, "Target user not found")?;
+    if requesting.id != target.id && !requesting.admin {
+        return Err(forbidden(refusal));
+    }
+    Ok(target)
+}
+
+/// Changes a username.
+pub fn update_user(
+    db: &mut Db,
+    requesting: Id,
+    target: Id,
+    username: Option<&str>,
+) -> Result<User, ServiceError> {
+    let mut user = find_target(db, requesting, target, "You are not authorised to update user details")?;
+    let trimmed = username.unwrap_or("");
+    if trimmed.is_empty() {
+        return Err(bad_request("Username is required to update"));
+    }
+    let trimmed = trimmed.trim();
+    // JavaScript's length.
+    let mut length = 0;
+    for c in trimmed.chars() {
+        length += c.len_utf16();
+    }
+    if length < 3 || length > 20 {
+        return Err(bad_request("Username must be between 3 and 20 characters"));
+    }
+    if let Some(existing) = store::users::find_by_username(db, trimmed) {
+        if existing.id != user.id {
+            return Err(conflict(format!("Username '{}' is already taken", trimmed).as_str()));
+        }
+    }
+    user.username = trimmed.to_string();
+    if let Some(stored) = store::users::find_by_id_mut(db, user.id) {
+        stored.username = user.username.clone();
+    }
+    Ok(user)
+}
+
+/// Sets a user's picture and deletes the old one. The server has stored the new one already.
+///
+/// TODO: the original logs an old picture that it fails to delete. Here nobody hears of it.
+pub fn upload_avatar(
+    db: &mut Db,
+    images: &mut dyn ImageStore,
+    user: Id,
+    avatar_url: &str,
+) -> Result<User, ServiceError> {
+    let mut found = find(db, user, "User not found")?;
+    if let Some(old) = &found.profile_img {
+        let _ = destroy_by_url(images, old.as_str(), "user_avatars");
+    }
+    found.profile_img = Some(avatar_url.to_string());
+    if let Some(stored) = store::users::find_by_id_mut(db, user) {
+        stored.profile_img = found.profile_img.clone();
+    }
+    Ok(found)
+}
+
+// ---- Removal
+
+/// Deletes an account with its reviews, notifications, votes and picture.
+pub fn delete_user(
+    db: &mut Db,
+    images: &mut dyn ImageStore,
+    requesting: Id,
+    target: Id,
+) -> Result<(), ServiceError> {
+    let user = find_target(db, requesting, target, "You are not authorised to delete this account")?;
+    clean_up(db, images, &user);
+    store::users::delete(db, user.id);
+    Ok(())
+}
+
+/// `handleUserDeletion`. As in the original, the ids of the deleted reviews stay in other users'
+/// liked and disliked lists.
+fn clean_up(db: &mut Db, images: &mut dyn ImageStore, user: &User) {
+    let mut reviews: Vec<Id> = Vec::new();
+    let mut units: Vec<Id> = Vec::new();
+    for review in &db.reviews {
+        if review.author == user.id {
+            reviews.push(review.id);
+            if !units.contains(&review.unit) {
+                units.push(review.unit);
+            }
+        }
+    }
+
+    store::reviews::delete_by_author(db, user.id);
+    store::notifications::delete_by_user(db, user.id);
+    for unit in &units {
+        for review in &reviews {
+            store::units::remove_review(db, *unit, *review);
+        }
+        crate::reviews::recalculate_unit_averages(db, *unit);
+    }
+    for review in &user.liked_reviews {
+        store::reviews::add_reactions(db, *review, -1, 0);
+    }
+    for review in &user.disliked_reviews {
+        store::reviews::add_reactions(db, *review, 0, -1);
+    }
+
+    // The account goes even if its picture can't be deleted.
+    if let Some(url) = &user.profile_img {
+        let _ = destroy_by_url(images, url.as_str(), "user_avatars");
+    }
+}

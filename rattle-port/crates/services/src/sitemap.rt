@@ -1,0 +1,79 @@
+// Not checked by any tool yet.
+//! `generateSitemap.ts`
+//!
+//! TODO: writing the files into the frontend's public folder. A caller gets their names and texts.
+
+use store::Db;
+
+use crate::dates::utc_date;
+
+const BASE_URL: &str = "https://monstar.wired.org.au";
+
+/// The path, how often it changes, and its priority.
+const STATIC_URLS: [(&str, &str, &str); 6] = [
+    ("/", "weekly", "1"),
+    ("/list", "daily", "0.8"),
+    ("/jobs", "daily", "0.8"),
+    ("/about", "monthly", "0.6"),
+    ("/terms-and-conditions", "monthly", "0.5"),
+    ("/map", "weekly", "0.7"),
+];
+
+fn push_url(out: &mut String, path: &str, changes: &str, priority: &str, today: &str) {
+    out.push_str("  <url>\n");
+    out.push_str(format!("    <loc>{}{}</loc>\n", BASE_URL, path).as_str());
+    out.push_str(format!("    <changefreq>{}</changefreq>\n", changes).as_str());
+    out.push_str(format!("    <priority>{}</priority>\n", priority).as_str());
+    out.push_str(format!("    <lastmod>{}</lastmod>\n", today).as_str());
+    out.push_str("  </url>\n");
+}
+
+fn open(element: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<{} xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+        element
+    )
+}
+
+/// The name and text of each file: the static pages, the units by the first letter of their code,
+/// and the index of these.
+pub fn generate_sitemaps(db: &Db) -> Vec<(String, String)> {
+    let today = utc_date(db.now);
+    let mut files: Vec<(String, String)> = Vec::new();
+
+    let mut pages = open("urlset");
+    for (path, changes, priority) in STATIC_URLS {
+        push_url(&mut pages, path, changes, priority, today.as_str());
+    }
+    pages.push_str("</urlset>");
+    files.push(("sitemap-static.xml".to_string(), pages));
+
+    let mut codes: Vec<String> = Vec::new();
+    for unit in &db.units {
+        codes.push(unit.unit_code.to_lowercase());
+    }
+    codes.sort();
+    for (name, first, last) in [("a-f", b'a', b'f'), ("g-m", b'g', b'm'), ("n-z", b'n', b'z')] {
+        let mut units = open("urlset");
+        for code in &codes {
+            let bytes = code.as_bytes();
+            if !bytes.is_empty() && first <= bytes[0] && bytes[0] <= last {
+                let path = format!("/unit/{}", code);
+                push_url(&mut units, path.as_str(), "weekly", "0.7", today.as_str());
+            }
+        }
+        units.push_str("</urlset>");
+        files.push((format!("sitemap-units-{}.xml", name), units));
+    }
+
+    let mut index = open("sitemapindex");
+    for (name, _) in &files {
+        index.push_str("  <sitemap>\n");
+        index.push_str(format!("    <loc>{}/{}</loc>\n", BASE_URL, name).as_str());
+        index.push_str(format!("    <lastmod>{}</lastmod>\n", today).as_str());
+        index.push_str("  </sitemap>\n");
+    }
+    index.push_str("</sitemapindex>");
+    files.push(("sitemap-index.xml".to_string(), index));
+    files
+}

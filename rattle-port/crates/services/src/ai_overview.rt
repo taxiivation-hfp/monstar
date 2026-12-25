@@ -1,0 +1,196 @@
+// Not checked by any tool yet.
+//! `aiOverview.service.ts`
+//!
+//! TODO: the logs, the pause between two units (`delayMs`), and the settings of the call
+//! (temperature 0.3, at most 512 tokens), which `external::Gemini` has no parameters for.
+
+use store::Db;
+use store::model::{AiOverview, Id, Millis, Review, Unit};
+
+use crate::error::{ServiceError, not_found};
+use crate::external::Gemini;
+use crate::reviews::grade_text;
+
+/// What the original uses if `GEMINI_MODEL` isn't set.
+pub const DEFAULT_MODEL: &str = "gemini-1.5-flash";
+const MAX_REVIEW_SAMPLES: usize = 15;
+const MAX_REVIEW_TEXT_LENGTH: usize = 800;
+/// Roughly every semester.
+const MIN_REGENERATION_DAYS: i64 = 120;
+const MS_PER_DAY: i64 = 86_400_000;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// `no-reviews`, `fresh` or `no-client`.
+    Skipped(&'static str),
+    /// The new summary.
+    Updated(String),
+    /// `empty-response` or `gemini-error`.
+    Failed(&'static str),
+}
+
+/// Whether a unit has no overview, one from another number of reviews, or an old one.
+pub fn should_generate(unit: &Unit, force: bool, now: Millis) -> bool {
+    let overview = match &unit.ai_overview {
+        Some(overview) if !force => overview,
+        _ => return true,
+    };
+    overview.summary.is_empty()
+        || overview.total_reviews_considered as usize != unit.reviews.len()
+        || now - overview.generated_at >= MIN_REGENERATION_DAYS * MS_PER_DAY
+}
+
+/// Generates the overview of one unit.
+pub fn generate_for_unit(
+    db: &mut Db,
+    gemini: &mut dyn Gemini,
+    model: &str,
+    unit: Id,
+    force: bool,
+) -> Result<Outcome, ServiceError> {
+    let unit: Unit = match store::units::find_by_id(db, unit) {
+        Some(unit) => unit.clone(),
+        None => return Err(not_found("Unit not found")),
+    };
+    if unit.reviews.is_empty() {
+        return Ok(Outcome::Skipped("no-reviews"));
+    }
+    if !should_generate(&unit, force, db.now) {
+        return Ok(Outcome::Skipped("fresh"));
+    }
+    if !gemini.is_configured() {
+        return Ok(Outcome::Skipped("no-client"));
+    }
+
+    let mut reviews = store::reviews::find_by_unit(db, unit.id);
+    if reviews.is_empty() {
+        return Ok(Outcome::Skipped("no-reviews"));
+    }
+    let total = reviews.len();
+    reviews.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    reviews.truncate(MAX_REVIEW_SAMPLES);
+
+    let prompt = build_prompt(&unit, reviews.as_slice(), total);
+    let summary = match gemini.generate(model, prompt.as_str()) {
+        Ok(Some(text)) if !text.is_empty() => text.trim().to_string(),
+        Ok(_) => return Ok(Outcome::Failed("empty-response")),
+        Err(_) => return Ok(Outcome::Failed("gemini-error")),
+    };
+    let overview = AiOverview {
+        summary: summary.clone(),
+        generated_at: db.now,
+        model: model.to_string(),
+        total_reviews_considered: total as u32,
+        review_sample_size: reviews.len() as u32,
+    };
+    if let Some(stored) = store::units::find_by_id_mut(db, unit.id) {
+        stored.ai_overview = Some(overview);
+    }
+    Ok(Outcome::Updated(summary))
+}
+
+/// Generates the overview of each unit with a review. Gives how many units those are, and how many
+/// of them got a new one.
+pub fn generate_for_all(db: &mut Db, gemini: &mut dyn Gemini, model: &str, force: bool) -> (usize, usize) {
+    let mut units: Vec<Id> = Vec::new();
+    for unit in &db.units {
+        if !unit.reviews.is_empty() {
+            units.push(unit.id);
+        }
+    }
+    let mut updated = 0;
+    for unit in &units {
+        if let Ok(Outcome::Updated(_)) = generate_for_unit(db, gemini, model, *unit, force) {
+            updated += 1;
+        }
+    }
+    (units.len(), updated)
+}
+
+// ---- The prompt
+
+pub fn build_prompt(unit: &Unit, reviews: &[Review], total: usize) -> String {
+    let mut out = String::new();
+    out.push_str("You summarise Monash University student feedback. Speak as a summariser (e.g. \"Students report...\"). Highlight consensus, note disagreements, and avoid speculation.");
+    out.push_str("\n\nUse the XML below as your only source. Produce a concise (3-4 sentences) overview.\n\n");
+    out.push_str("<unit>\n");
+    out.push_str(format!("  <code>{}</code>\n", escape_xml(&unit.unit_code)).as_str());
+    out.push_str(format!("  <name>{}</name>\n", escape_xml(&unit.name)).as_str());
+    out.push_str(format!("  <avg-overall>{:.2}</avg-overall>\n", unit.averages.overall).as_str());
+    out.push_str(format!("  <avg-enjoyment>{:.2}</avg-enjoyment>\n", unit.averages.content).as_str());
+    out.push_str(format!("  <avg-simplicity>{:.2}</avg-simplicity>\n", unit.averages.faculty).as_str());
+    out.push_str(format!("  <avg-usefulness>{:.2}</avg-usefulness>\n", unit.averages.relevancy).as_str());
+    out.push_str(format!("  <total-reviews>{}</total-reviews>\n", total).as_str());
+    if reviews.is_empty() {
+        out.push_str("  <reviews />\n");
+    } else {
+        out.push_str("  <reviews>\n");
+        for review in reviews {
+            push_review(&mut out, review);
+        }
+        out.push_str("  </reviews>\n");
+    }
+    out.push_str("</unit>");
+    out
+}
+
+fn push_review(out: &mut String, review: &Review) {
+    let grade = match review.grade {
+        Some(grade) => grade_text(grade),
+        None => "",
+    };
+    // JavaScript leaves out a year of 0.
+    let year = if review.year == 0 { String::new() } else { review.year.to_string() };
+    let ratings = &review.ratings;
+    out.push_str("    <review>\n");
+    out.push_str(format!("      <title>{}</title>\n", escape_xml(&review.title)).as_str());
+    out.push_str(format!("      <semester>{}</semester>\n", escape_xml(&review.semester)).as_str());
+    out.push_str(format!("      <year>{}</year>\n", year).as_str());
+    out.push_str(format!("      <grade>{}</grade>\n", grade).as_str());
+    out.push_str(format!("      <overall>{}</overall>\n", stars_text(ratings.overall)).as_str());
+    out.push_str(format!("      <enjoyment>{}</enjoyment>\n", stars_text(ratings.content)).as_str());
+    out.push_str(format!("      <simplicity>{}</simplicity>\n", stars_text(ratings.faculty)).as_str());
+    out.push_str(format!("      <usefulness>{}</usefulness>\n", stars_text(ratings.relevancy)).as_str());
+    out.push_str(format!("      <description>{}</description>\n", review_body(&review.description)).as_str());
+    out.push_str("    </review>\n");
+}
+
+/// A number of half stars as stars: `4` or `4.5`.
+pub fn stars_text(half_stars: u8) -> String {
+    if half_stars % 2 == 0 { (half_stars / 2).to_string() } else { format!("{}.5", half_stars / 2) }
+}
+
+/// `sanitiseReviewBody`, which saves tokens. The limit counts characters here and UTF-16 units there.
+fn review_body(body: &str) -> String {
+    let mut cut = String::new();
+    for (i, c) in body.chars().enumerate() {
+        if i == MAX_REVIEW_TEXT_LENGTH {
+            cut.push_str("...");
+            break;
+        }
+        cut.push(c);
+    }
+    let mut words = String::new();
+    for word in cut.split_whitespace() {
+        if !words.is_empty() {
+            words.push(' ');
+        }
+        words.push_str(word);
+    }
+    escape_xml(words.as_str())
+}
+
+fn escape_xml(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}

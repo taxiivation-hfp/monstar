@@ -1,0 +1,77 @@
+// Not checked by any tool yet.
+//! `errors.ts`
+
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ServiceError {
+    BadRequest(String),
+    NotAuthorized(String),
+    Forbidden(String),
+    NotFound(String),
+    Conflict(String),
+    Unprocessable(String),
+    /// Any other error, such as one of Mongoose's validation, which has no status of its own. The
+    /// original's error middleware answers it with 500 and its message.
+    Internal(String),
+}
+
+impl ServiceError {
+    pub fn status(&self) -> u16 {
+        match self {
+            ServiceError::BadRequest(_) => 400,
+            ServiceError::NotAuthorized(_) => 401,
+            ServiceError::Forbidden(_) => 403,
+            ServiceError::NotFound(_) => 404,
+            ServiceError::Conflict(_) => 409,
+            ServiceError::Unprocessable(_) => 422,
+            ServiceError::Internal(_) => 500,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            ServiceError::BadRequest(text) => text.as_str(),
+            ServiceError::NotAuthorized(text) => text.as_str(),
+            ServiceError::Forbidden(text) => text.as_str(),
+            ServiceError::NotFound(text) => text.as_str(),
+            ServiceError::Conflict(text) => text.as_str(),
+            ServiceError::Unprocessable(text) => text.as_str(),
+            ServiceError::Internal(text) => text.as_str(),
+        }
+    }
+}
+
+impl fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.message())
+    }
+}
+
+pub fn bad_request(message: &str) -> ServiceError {
+    ServiceError::BadRequest(message.to_string())
+}
+
+pub fn not_authorized(message: &str) -> ServiceError {
+    ServiceError::NotAuthorized(message.to_string())
+}
+
+pub fn forbidden(message: &str) -> ServiceError {
+    ServiceError::Forbidden(message.to_string())
+}
+
+pub fn not_found(message: &str) -> ServiceError {
+    ServiceError::NotFound(message.to_string())
+}
+
+pub fn conflict(message: &str) -> ServiceError {
+    ServiceError::Conflict(message.to_string())
+}
+
+pub fn unprocessable(message: &str) -> ServiceError {
+    ServiceError::Unprocessable(message.to_string())
+}
+
+pub fn internal(message: &str) -> ServiceError {
+    ServiceError::Internal(message.to_string())
+}

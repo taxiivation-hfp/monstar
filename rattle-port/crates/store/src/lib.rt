@@ -1,0 +1,184 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! The database, from `mongodb.ts`, the hooks of `*.model.ts` and `*.repository.ts`: vectors in
+//! memory in place of MongoDB, with one module for each collection.
+//!
+//! A transaction of the original is a plain sequence of calls here. `&mut Db` already keeps others
+//! out, and no step can fail halfway, so there is nothing to roll back.
+//!
+//! TODO: persistence, and indexes. Each look-up walks its vector.
+
+pub mod model;
+pub mod notifications;
+pub mod org_logos;
+pub mod reviews;
+pub mod units;
+pub mod users;
+
+use model::{Id, Millis, Notification, OrgLogo, Review, Unit, User};
+
+#[derive(Clone, Debug, Default)]
+pub struct Db {
+    pub units: Vec<Unit>,
+    pub reviews: Vec<Review>,
+    pub users: Vec<User>,
+    pub notifications: Vec<Notification>,
+    pub org_logos: Vec<OrgLogo>,
+    /// `Date.now()`. The caller sets it, so tests can choose the time.
+    pub now: Millis,
+    last_id: Id,
+}
+
+impl Db {
+    pub fn new(now: Millis) -> Db {
+        Db { now, ..Db::default() }
+    }
+
+    /// The next id, counting from 1. One counter serves all collections, as ids of MongoDB differ
+    /// between them too.
+    pub fn new_id(&mut self) -> Id {
+        self.last_id += 1;
+        self.last_id
+    }
+}
+
+/// `$pull` of one value.
+fn pull(ids: &mut Vec<Id>, id: Id) {
+    ids.retain(|it| *it != id);
+}
+
+/// `$addToSet`
+fn add_to_set(ids: &mut Vec<Id>, id: Id) {
+    if !ids.contains(&id) {
+        ids.push(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model::{Averages, Offering, Ratings, RequisiteGroup};
+    use super::units::{UnitFilter, UnitSort};
+    use super::*;
+
+    fn offering(period: &str, location: &str) -> Offering {
+        Offering { period: period.to_string(), location: location.to_string(), ..Offering::default() }
+    }
+
+    fn add_unit(db: &mut Db, code: &str, level: u32, reviews: usize, overall: f64, offerings: Vec<Offering>) -> Id {
+        let id = units::create(
+            db,
+            Unit {
+                unit_code: code.to_string(),
+                name: "Introduction to Testing".to_string(),
+                school: "Faculty of Information Technology".to_string(),
+                level,
+                averages: Averages { overall, ..Averages::default() },
+                offerings,
+                ..Unit::default()
+            },
+        );
+        for _ in 0..reviews {
+            let review = reviews::create(db, Review { unit: id, ..Review::default() });
+            units::add_review(db, id, review.id);
+        }
+        id
+    }
+
+    /// The units of the tests in `crates/catalogue`.
+    fn sample() -> Db {
+        let mut db = Db::new(1000);
+        let both = vec![offering("First semester", "Clayton"), offering("Second semester", "Malaysia")];
+        add_unit(&mut db, "FIT2004", 2, 3, 4.0, both);
+        add_unit(&mut db, "fit1045", 1, 0, 0.0, Vec::new());
+        add_unit(&mut db, "acb1120", 1, 5, 2.5, vec![offering("First semester", "Peninsula")]);
+        add_unit(&mut db, "fit3155", 3, 3, 5.0, vec![offering("Full year", "Peninsula")]);
+        db
+    }
+
+    fn found(db: &Db, filter: &UnitFilter, sort: UnitSort) -> String {
+        let page = units::find_page(db, filter, sort, 0, 10);
+        assert_eq!(page.units.len(), page.total);
+        let mut codes = Vec::new();
+        for unit in &page.units {
+            codes.push(unit.unit_code.clone());
+        }
+        codes.join(" ")
+    }
+
+    #[test]
+    fn filters_units() {
+        let db = sample();
+        let all = UnitFilter::default();
+        assert_eq!(found(&db, &all, UnitSort::Alphabetic), "acb1120 fit1045 fit2004 fit3155");
+
+        let search = UnitFilter { search: "FIT".to_string(), ..UnitFilter::default() };
+        assert_eq!(found(&db, &search, UnitSort::Alphabetic), "fit1045 fit2004 fit3155");
+        let dot = UnitFilter { search: ".".to_string(), ..UnitFilter::default() };
+        assert_eq!(found(&db, &dot, UnitSort::Alphabetic), "");
+
+        let mut filter = UnitFilter { semesters: vec!["First semester".to_string()], ..UnitFilter::default() };
+        assert_eq!(found(&db, &filter, UnitSort::Alphabetic), "acb1120 fit2004");
+        filter.campuses.push("Malaysia".to_string());
+        assert_eq!(found(&db, &filter, UnitSort::Alphabetic), "");
+
+        let level = UnitFilter { levels: vec![2.0, 3.0, f64::NAN], ..UnitFilter::default() };
+        assert_eq!(found(&db, &level, UnitSort::Alphabetic), "fit2004 fit3155");
+        let both = UnitFilter { show_reviewed: true, show_unreviewed: true, ..UnitFilter::default() };
+        assert_eq!(found(&db, &both, UnitSort::Alphabetic), "fit1045");
+        let offered = UnitFilter { hide_no_offerings: true, ..UnitFilter::default() };
+        assert_eq!(found(&db, &offered, UnitSort::Alphabetic), "acb1120 fit2004 fit3155");
+        let arts = UnitFilter { faculties: vec!["Arts".to_string()], ..UnitFilter::default() };
+        assert_eq!(found(&db, &arts, UnitSort::Alphabetic), "");
+    }
+
+    #[test]
+    fn sorts_and_pages_units() {
+        let db = sample();
+        let all = UnitFilter::default();
+        assert_eq!(found(&db, &all, UnitSort::MostReviews), "acb1120 fit2004 fit3155 fit1045");
+        assert_eq!(found(&db, &all, UnitSort::HighestOverall), "fit3155 fit2004 acb1120 fit1045");
+        assert_eq!(found(&db, &all, UnitSort::LowestOverall), "acb1120 fit2004 fit3155 fit1045");
+        let last = units::find_page(&db, &all, UnitSort::Alphabetic, 3, 3);
+        assert_eq!((last.units.len(), last.total), (1, 4));
+        assert_eq!(units::find_page(&db, &all, UnitSort::Alphabetic, 9, 3).units.len(), 0);
+    }
+
+    #[test]
+    fn finds_units_that_need_another() {
+        let mut db = sample();
+        let group = RequisiteGroup { num_req: 1, units: vec!["FIT1045".to_string()] };
+        db.units[0].requisites.prerequisites.push(group);
+        let needing = units::find_required_by(&db, "fit1045");
+        assert_eq!(needing.len(), 1);
+        assert_eq!(needing[0].unit_code, "fit2004");
+        assert!(units::is_unit_code("fit1045"));
+        assert!(!units::is_unit_code("fit104"));
+        assert!(!units::is_unit_code("12"));
+    }
+
+    #[test]
+    fn saves_a_review() {
+        let mut db = sample();
+        let unit = add_unit(&mut db, "fit1008", 1, 0, 0.0, Vec::new());
+        assert_eq!(reviews::averages(&db, unit), Averages::default());
+        for overall in [10, 5] {
+            let ratings = Ratings { overall, ..Ratings::default() };
+            let description = "a\n\n\n\nb\nc\n\nd".to_string();
+            let saved = reviews::create(&mut db, Review { unit, ratings, description, ..Review::default() });
+            assert_eq!(saved.description, "a\n\nb\nc\n\nd");
+            assert_eq!(saved.created_at, 1000);
+        }
+        assert_eq!(reviews::averages(&db, unit).overall, 3.75);
+    }
+
+    #[test]
+    fn matches_logos_by_their_normal_name() {
+        let mut db = Db::new(0);
+        org_logos::upsert(&mut db, " Acme ", "a.png");
+        org_logos::upsert(&mut db, "ACME", "b.png");
+        assert_eq!(db.org_logos.len(), 1);
+        assert_eq!(org_logos::find(&db, "acme").unwrap().logo_url, "b.png");
+        assert!(org_logos::delete(&mut db, "Acme").is_some());
+        assert!(org_logos::delete(&mut db, "Acme").is_none());
+    }
+}

@@ -1,0 +1,43 @@
+// Not checked by any tool yet.
+//! `tag.service.ts`. The other two tags, `controversial` and `wam-booster`, are in the schema, but no
+//! code of the original gives them.
+
+use std::collections::HashMap;
+
+use store::Db;
+use store::model::{Id, UnitTag};
+
+pub fn tag_text(tag: UnitTag) -> &'static str {
+    match tag {
+        UnitTag::MostReviews => "most-reviews",
+        UnitTag::Controversial => "controversial",
+        UnitTag::WamBooster => "wam-booster",
+    }
+}
+
+/// Moves the `most-reviews` tag to the unit with the most reviews, if it has at least `threshold`.
+/// Else no unit keeps the tag. The default is 10, but the server passes 1 when it starts.
+///
+/// Of units with as many reviews the lowest id wins, where the original says nothing.
+pub fn update_most_reviews_tag(db: &mut Db, threshold: u32) {
+    let mut counts: HashMap<Id, u32> = HashMap::new();
+    for review in &db.reviews {
+        *counts.entry(review.unit).or_insert(0) += 1;
+    }
+    let mut top: Option<(Id, u32)> = None;
+    for (unit, count) in &counts {
+        let (unit, count) = (*unit, *count);
+        let is_better = match top {
+            Some((best, most)) => count > most || (count == most && unit < best),
+            None => true,
+        };
+        if count >= threshold && is_better {
+            top = Some((unit, count));
+        }
+    }
+
+    store::units::remove_tag(db, UnitTag::MostReviews);
+    if let Some((unit, _)) = top {
+        store::units::add_tag(db, unit, UnitTag::MostReviews);
+    }
+}

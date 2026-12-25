@@ -1,0 +1,269 @@
+// Not checked by any tool yet.
+//! What the original reaches over the network: Redis (`cache.ts`), Cloudinary (`cloudinary.ts`),
+//! Gemini (`gemini.ts`), Google sign-in and Notion. Each is a trait with a fake in memory. There is
+//! no real one, since that needs HTTPS and secrets.
+
+use std::collections::HashMap;
+
+use json::Value;
+use store::model::{Job, Millis};
+use store::units::UnitWithReviews;
+
+// ---- Redis
+
+/// What the services cache. The original stores JSON.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cached {
+    Jobs(Vec<Job>),
+    Job(Job),
+    Units(Vec<UnitWithReviews>),
+}
+
+pub trait Cache: Send {
+    fn get(&self, key: &str, now: Millis) -> Option<Cached>;
+    fn set(&mut self, key: &str, value: Cached, ttl_seconds: i64, now: Millis);
+    /// `*` in the pattern stands for any text.
+    fn invalidate(&mut self, key_or_pattern: &str);
+}
+
+/// Stands for Redis.
+#[derive(Default)]
+pub struct MemoryCache {
+    /// Each value and when it expires.
+    entries: HashMap<String, (Cached, Millis)>,
+}
+
+impl MemoryCache {
+    pub fn new() -> MemoryCache {
+        MemoryCache { entries: HashMap::new() }
+    }
+}
+
+impl Cache for MemoryCache {
+    fn get(&self, key: &str, now: Millis) -> Option<Cached> {
+        match self.entries.get(key) {
+            Some((value, expires)) if now < *expires => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    fn set(&mut self, key: &str, value: Cached, ttl_seconds: i64, now: Millis) {
+        self.entries.insert(key.to_string(), (value, now + ttl_seconds * 1000));
+    }
+
+    fn invalidate(&mut self, key_or_pattern: &str) {
+        let mut gone = Vec::new();
+        for key in self.entries.keys() {
+            if cache::invalidates(key_or_pattern.as_bytes(), key.as_bytes()) {
+                gone.push(key.clone());
+            }
+        }
+        for key in gone {
+            self.entries.remove(key.as_str());
+        }
+    }
+}
+
+/// The original without Redis configured: it fetches each time.
+pub struct NoCache;
+
+impl Cache for NoCache {
+    fn get(&self, _key: &str, _now: Millis) -> Option<Cached> {
+        None
+    }
+
+    fn set(&mut self, _key: &str, _value: Cached, _ttl_seconds: i64, _now: Millis) {}
+
+    fn invalidate(&mut self, _key_or_pattern: &str) {}
+}
+
+// ---- Cloudinary
+
+pub trait ImageStore: Send {
+    fn destroy(&mut self, public_id: &str) -> Result<(), String>;
+}
+
+#[derive(Default)]
+pub struct FakeImageStore {
+    pub destroyed: Vec<String>,
+    /// Makes each call fail.
+    pub is_down: bool,
+}
+
+impl ImageStore for FakeImageStore {
+    fn destroy(&mut self, public_id: &str) -> Result<(), String> {
+        if self.is_down {
+            return Err("the fake image store is down".to_string());
+        }
+        self.destroyed.push(public_id.to_string());
+        Ok(())
+    }
+}
+
+/// The folder, and the URL's file name up to its first dot.
+pub fn public_id(url: &str, folder: &str) -> String {
+    let mut file = "";
+    for part in url.split('/') {
+        file = part;
+    }
+    let mut name = String::new();
+    for c in file.chars() {
+        if c == '.' {
+            break;
+        }
+        name.push(c);
+    }
+    format!("{}/{}", folder, name)
+}
+
+/// `destroyByUrl`
+pub fn destroy_by_url(images: &mut dyn ImageStore, url: &str, folder: &str) -> Result<(), String> {
+    images.destroy(public_id(url, folder).as_str())
+}
+
+// ---- Gemini
+
+pub trait Gemini: Send {
+    /// Whether there is an API key.
+    fn is_configured(&self) -> bool;
+    /// The text of the first candidate, if it has any.
+    fn generate(&mut self, model: &str, prompt: &str) -> Result<Option<String>, String>;
+}
+
+/// Answers each prompt with `answer`, and keeps the prompts.
+pub struct FakeGemini {
+    pub answer: Result<Option<String>, String>,
+    pub prompts: Vec<String>,
+    pub has_key: bool,
+}
+
+impl FakeGemini {
+    pub fn answering(text: &str) -> FakeGemini {
+        FakeGemini { answer: Ok(Some(text.to_string())), prompts: Vec::new(), has_key: true }
+    }
+}
+
+impl Gemini for FakeGemini {
+    fn is_configured(&self) -> bool {
+        self.has_key
+    }
+
+    fn generate(&mut self, _model: &str, prompt: &str) -> Result<Option<String>, String> {
+        self.prompts.push(prompt.to_string());
+        self.answer.clone()
+    }
+}
+
+// ---- Google sign-in
+
+/// The fields of a verified id token that the login reads.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GooglePayload {
+    pub email: Option<String>,
+    pub picture: Option<String>,
+    /// Google's id of the account.
+    pub sub: String,
+}
+
+pub trait GoogleVerifier: Send {
+    fn verify(&self, id_token: &str) -> Result<GooglePayload, String>;
+}
+
+/// INSECURE. It believes any token of the form `fake:EMAIL`, so anyone can log in as anyone.
+pub struct InsecureFakeGoogle;
+
+impl GoogleVerifier for InsecureFakeGoogle {
+    fn verify(&self, id_token: &str) -> Result<GooglePayload, String> {
+        match id_token.strip_prefix("fake:") {
+            Some(email) => Ok(GooglePayload {
+                email: Some(email.to_string()),
+                picture: None,
+                sub: format!("fake-{}", email),
+            }),
+            None => Err("The fake verifier only takes tokens of the form fake:EMAIL".to_string()),
+        }
+    }
+}
+
+// ---- Notion
+
+/// The two calls that `notion.gateway.ts` makes, with their answers as JSON.
+pub trait Notion: Send {
+    fn load_page_chunk(&mut self, page_id: &str) -> Result<Value, String>;
+    fn query_collection(&mut self, collection: &str, view: &str, space: &str) -> Result<Value, String>;
+}
+
+pub struct FakeNotion {
+    pub page: Value,
+    pub rows: Value,
+    /// How many calls were made.
+    pub page_calls: u32,
+    pub row_calls: u32,
+}
+
+impl FakeNotion {
+    pub fn new(page: Value, rows: Value) -> FakeNotion {
+        FakeNotion { page, rows, page_calls: 0, row_calls: 0 }
+    }
+
+    /// Three listings of organisations that don't exist.
+    pub fn sample() -> FakeNotion {
+        let page = json::parse(SAMPLE_PAGE).unwrap_or(Value::Null);
+        let rows = json::parse(SAMPLE_ROWS).unwrap_or(Value::Null);
+        FakeNotion::new(page, rows)
+    }
+}
+
+impl Notion for FakeNotion {
+    fn load_page_chunk(&mut self, _page_id: &str) -> Result<Value, String> {
+        self.page_calls += 1;
+        Ok(self.page.clone())
+    }
+
+    fn query_collection(&mut self, _collection: &str, _view: &str, _space: &str) -> Result<Value, String> {
+        self.row_calls += 1;
+        Ok(self.rows.clone())
+    }
+}
+
+const SAMPLE_PAGE: &str = r#"{"recordMap":{
+"block":{
+  "text":{"value":{"type":"text"}},
+  "view":{"value":{"type":"collection_view","collection_id":"c1","view_ids":["v1"],"space_id":"s1"}}
+},
+"collection":{"c1":{"value":{"schema":{
+  "title":{"type":"title","name":"Opportunity title"},
+  "org":{"type":"text","name":"Organisation"},
+  "stat":{"type":"status","name":"Status"},
+  "role":{"type":"multi_select","name":"Role Type"},
+  "link":{"type":"url","name":"Application Link"},
+  "close":{"type":"date","name":"Close Date"},
+  "seen":{"type":"date","name":"Last Verified"}
+}}}}}}"#;
+
+const SAMPLE_ROWS: &str = r#"{
+"result":{"reducerResults":{"collection_group_results":{"blockIds":["j1","j2","j3"]}}},
+"recordMap":{"block":{
+  "j1":{"value":{"value":{"id":"j1","properties":{
+    "title":[["Events "],["officer"]],
+    "org":[["Example Robotics Club"]],
+    "stat":[["OPEN"]],
+    "role":[["Events, IT"]],
+    "link":[["https://example.com/apply"]],
+    "close":[["‣",[["d",{"type":"date","start_date":"2026-03-01"}]]]],
+    "seen":[["‣",[["d",{"type":"date","start_date":"2026-01-05"}]]]]
+  }}}},
+  "j2":{"value":{"id":"j2","properties":{
+    "title":[["Treasurer"]],
+    "org":[["Example Chess Society"]],
+    "stat":[["Opening Soon"]],
+    "role":[["Finance"]]
+  }}},
+  "j3":{"value":{"id":"j3","properties":{
+    "title":[["Marketing lead"]],
+    "org":[["Example Film Group"]],
+    "stat":[["CLOSED"]],
+    "role":[["Marketing / Media"]],
+    "close":[["‣",[["d",{"type":"date","start_date":"2025-11-30"}]]]]
+  }}}
+}}}"#;

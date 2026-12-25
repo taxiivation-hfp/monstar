@@ -1,0 +1,355 @@
+// Not checked by any tool yet.
+//! `unitSync.service.ts`, and the core of `syncUnits.ts` and `describeUnitChanges.ts`.
+//!
+//! TODO: reading the scrape from a file. A caller parses it with `json::parse`.
+
+use std::collections::HashMap;
+
+use json::Value;
+use store::Db;
+use store::model::{Offering, RequisiteGroup, Requisites, Unit};
+
+use crate::error::{ServiceError, internal};
+
+/// A unit as the handbook scraper writes it. Files from before the sync have no year.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScrapedUnit {
+    pub title: String,
+    pub level: u32,
+    pub credit_points: String,
+    pub school: String,
+    pub academic_org: String,
+    /// The scrape has a text or a number.
+    pub sca_band: String,
+    pub handbook_year: Option<u32>,
+    pub offerings: Option<Vec<Offering>>,
+    pub requisites: Option<Requisites>,
+}
+
+/// Units by their code, in the order of the file.
+pub type Scrape = Vec<(String, ScrapedUnit)>;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SyncReport {
+    pub written: bool,
+    pub added: usize,
+    pub updated: usize,
+    pub discontinued: usize,
+    pub newly_discontinued: usize,
+}
+
+/// Everything loaded before the sync recorded years came from the 2024 handbook.
+const FIRST_IMPORT_YEAR: u32 = 2024;
+
+/// A scrape this much smaller than the catalogue is broken, not a real change.
+const MIN_SCRAPE_RATIO: f64 = 0.8;
+
+/// GitHub caps a pull request body at 65,536 characters.
+const MAX_LISTED: usize = 200;
+
+// ---- Reading a scrape
+
+fn bad_scrape(code: &str, field: &str) -> ServiceError {
+    internal(format!("The scrape's {} has no valid {}", code, field).as_str())
+}
+
+fn text_of(value: Option<&Value>) -> Option<String> {
+    match value {
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(Value::Number(_)) => value.map(|it| json::stringify(it)),
+        _ => None,
+    }
+}
+
+fn number_of(value: Option<&Value>) -> Option<u32> {
+    match value {
+        Some(Value::Number(number)) if *number >= 0.0 && number.floor() == *number => Some(*number as u32),
+        _ => None,
+    }
+}
+
+/// The items of an array. Null and a missing field are an empty one.
+fn items(value: Option<&Value>) -> Vec<Value> {
+    match value {
+        Some(Value::Array(items)) => items.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn texts(value: Option<&Value>) -> Vec<String> {
+    let mut found = Vec::new();
+    for item in items(value) {
+        if let Some(text) = text_of(Some(&item)) {
+            found.push(text);
+        }
+    }
+    found
+}
+
+fn groups(value: Option<&Value>) -> Vec<RequisiteGroup> {
+    let mut found = Vec::new();
+    for item in items(value) {
+        let num_req = number_of(item.get("NumReq")).unwrap_or(0);
+        found.push(RequisiteGroup { num_req, units: texts(item.get("units")) });
+    }
+    found
+}
+
+fn read_unit(code: &str, unit: &Value) -> Result<ScrapedUnit, ServiceError> {
+    let text = |field: &str| text_of(unit.get(field)).ok_or_else(|| bad_scrape(code, field));
+    let offerings = match unit.get("offerings") {
+        Some(Value::Array(rows)) => {
+            let mut offerings = Vec::new();
+            for row in rows {
+                let part = |field: &str| text_of(row.get(field)).ok_or_else(|| bad_scrape(code, field));
+                offerings.push(Offering {
+                    location: part("location")?,
+                    mode: part("mode")?,
+                    name: part("name")?,
+                    period: part("period")?,
+                });
+            }
+            Some(offerings)
+        }
+        _ => None,
+    };
+    let requisites = match unit.get("requisites") {
+        Some(all) if *all != Value::Null => Some(Requisites {
+            permission: all.get("permission").and_then(|it| it.as_bool()).unwrap_or(false),
+            prohibitions: texts(all.get("prohibitions")),
+            corequisites: groups(all.get("corequisites")),
+            prerequisites: groups(all.get("prerequisites")),
+            cp_required: number_of(all.get("cp_required")).unwrap_or(0),
+        }),
+        _ => None,
+    };
+    Ok(ScrapedUnit {
+        title: text("title")?,
+        level: number_of(unit.get("level")).ok_or_else(|| bad_scrape(code, "level"))?,
+        credit_points: text("credit_points")?,
+        school: text("school")?,
+        academic_org: text("academic_org")?,
+        sca_band: text("sca_band")?,
+        handbook_year: number_of(unit.get("handbook_year")),
+        offerings,
+        requisites,
+    })
+}
+
+/// Reads the object of units by code in `processed_units.json`. The original checks nothing here,
+/// and a field that is missing fails when it writes.
+pub fn read_scrape(value: &Value) -> Result<Scrape, ServiceError> {
+    let fields = match value {
+        Value::Object(fields) => fields,
+        _ => return Err(internal("The scrape is not an object of units")),
+    };
+    let mut scrape = Vec::new();
+    for (code, unit) in fields {
+        scrape.push((code.clone(), read_unit(code.as_str(), unit)?));
+    }
+    Ok(scrape)
+}
+
+/// JavaScript's `parseInt(text, 10)` of a number that isn't negative. `None` is its NaN.
+fn parse_int(text: &str) -> Option<u32> {
+    let mut number: Option<u32> = None;
+    for c in text.trim().chars() {
+        if !c.is_ascii_digit() {
+            break;
+        }
+        let digit = c as u32 - '0' as u32;
+        number = Some(number.unwrap_or(0).saturating_mul(10).saturating_add(digit));
+    }
+    number
+}
+
+// ---- Sync
+
+/// Writes the fields that the handbook owns (`toHandbookFields`). Reviews, ratings, tags and the AI
+/// overview aren't among them. Requisites are written even if the unit has none, so last year's go.
+fn apply(unit: &mut Unit, scraped: &ScrapedUnit, credit_points: u32) {
+    // The handbook leaves stray whitespace around some titles.
+    unit.name = scraped.title.trim().to_string();
+    unit.level = scraped.level;
+    unit.credit_points = credit_points;
+    unit.school = scraped.school.clone();
+    unit.academic_org = scraped.academic_org.clone();
+    unit.sca_band = scraped.sca_band.clone();
+    if scraped.handbook_year.is_some() {
+        unit.handbook_year = scraped.handbook_year;
+    }
+    unit.offerings = scraped.offerings.clone().unwrap_or_default();
+    unit.requisites = scraped.requisites.clone().unwrap_or_default();
+    unit.discontinued = false;
+}
+
+/// Brings the units in line with a handbook scrape, by unit code. Scraped units are updated or
+/// added. Units missing from the scrape are kept with everything on them: they lose their offerings
+/// and are marked discontinued. Nothing is ever deleted.
+///
+/// With `write` off it only reports what it would do.
+pub fn sync(db: &mut Db, scrape: &Scrape, write: bool) -> Result<SyncReport, ServiceError> {
+    let mut current = 0;
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for (i, unit) in db.units.iter().enumerate() {
+        places.insert(unit.unit_code.clone(), i);
+        if !unit.discontinued {
+            current += 1;
+        }
+    }
+    if (scrape.len() as f64) < current as f64 * MIN_SCRAPE_RATIO {
+        let message = format!(
+            "The scrape has {} units but the database has {} current ones. Refusing to sync.",
+            scrape.len(),
+            current
+        );
+        return Err(internal(message.as_str()));
+    }
+
+    let mut in_handbook: HashMap<String, bool> = HashMap::new();
+    let mut credit_points = Vec::new();
+    let mut report = SyncReport { written: write, ..SyncReport::default() };
+    for (code, unit) in scrape {
+        let code = code.to_lowercase();
+        // The original writes the valid units first and then fails (`throwOnValidationError`).
+        credit_points.push(
+            parse_int(unit.credit_points.as_str()).ok_or_else(|| bad_scrape(code.as_str(), "credit_points"))?,
+        );
+        if places.contains_key(code.as_str()) {
+            report.updated += 1;
+        } else {
+            report.added += 1;
+        }
+        in_handbook.insert(code, true);
+    }
+    for unit in &db.units {
+        if !in_handbook.contains_key(unit.unit_code.as_str()) {
+            report.discontinued += 1;
+            if !unit.discontinued {
+                report.newly_discontinued += 1;
+            }
+        }
+    }
+    if !write {
+        return Ok(report);
+    }
+
+    for unit in db.units.iter_mut() {
+        if !in_handbook.contains_key(unit.unit_code.as_str()) {
+            unit.offerings = Vec::new();
+            unit.discontinued = true;
+        }
+    }
+    for (i, (code, scraped)) in scrape.iter().enumerate() {
+        let code = code.to_lowercase();
+        let known = places.get(code.as_str()).copied();
+        let place = match known {
+            Some(place) => place,
+            None => {
+                store::units::create(db, Unit { unit_code: code.clone(), ..Unit::default() });
+                places.insert(code, db.units.len() - 1);
+                db.units.len() - 1
+            }
+        };
+        apply(&mut db.units[place], scraped, credit_points[i]);
+    }
+    for unit in db.units.iter_mut() {
+        if unit.handbook_year.is_none() {
+            unit.handbook_year = Some(FIRST_IMPORT_YEAR);
+        }
+    }
+    Ok(report)
+}
+
+// ---- The report for a pull request
+
+fn by_code(scrape: &Scrape) -> HashMap<String, &ScrapedUnit> {
+    let mut found = HashMap::new();
+    for (code, unit) in scrape {
+        found.insert(code.clone(), unit);
+    }
+    found
+}
+
+fn year_of(scrape: &Scrape) -> u32 {
+    match scrape.first() {
+        Some((_, unit)) => unit.handbook_year.unwrap_or(FIRST_IMPORT_YEAR),
+        None => FIRST_IMPORT_YEAR,
+    }
+}
+
+fn push_list(lines: &mut Vec<String>, title: &str, entries: &Vec<String>) {
+    if entries.is_empty() {
+        return;
+    }
+    lines.push(format!("<details><summary>{} ({})</summary>", title, entries.len()));
+    lines.push(String::new());
+    for (i, entry) in entries.iter().enumerate() {
+        if i < MAX_LISTED {
+            lines.push(format!("- {}", entry));
+        }
+    }
+    if entries.len() > MAX_LISTED {
+        lines.push(format!("- and {} more", entries.len() - MAX_LISTED));
+    }
+    lines.push(String::new());
+    lines.push("</details>".to_string());
+    lines.push(String::new());
+}
+
+/// Describes in Markdown what a new scrape changes relative to the last one. This is the body of the
+/// refresh pull request, written for its reviewer.
+///
+/// Offerings and requisites are compared as values. The original compares their JSON, where the
+/// order of the keys counts too.
+pub fn describe_changes(before: &Scrape, after: &Scrape) -> String {
+    let (old_units, new_units) = (by_code(before), by_code(after));
+    let (mut gone, mut added, mut renamed) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut offerings, mut requisites) = (0, 0);
+
+    for (code, unit) in before {
+        if !new_units.contains_key(code.as_str()) {
+            gone.push(format!("{} {}", code, unit.title.trim()));
+        }
+    }
+    for (code, unit) in after {
+        match old_units.get(code.as_str()) {
+            None => added.push(format!("{} {}", code, unit.title.trim())),
+            Some(old) => {
+                if old.title.trim() != unit.title.trim() {
+                    renamed.push(format!("{}: \"{}\" is now \"{}\"", code, old.title.trim(), unit.title.trim()));
+                }
+                if old.offerings != unit.offerings {
+                    offerings += 1;
+                }
+                if old.requisites != unit.requisites {
+                    requisites += 1;
+                }
+            }
+        }
+    }
+
+    let mut lines = vec![
+        format!(
+            "Unit data from the {} handbook. It replaces data from the {} handbook.",
+            year_of(after),
+            year_of(before)
+        ),
+        String::new(),
+        "Merging this runs the \"Sync unit data\" workflow, which writes the data to production. Units are updated or added by unit code. Units that are gone from the handbook are kept with their reviews and marked discontinued.".to_string(),
+        String::new(),
+        "| Change | Units |".to_string(),
+        "|---|---|".to_string(),
+        format!("| In this scrape | {} |", after.len()),
+        format!("| Added | {} |", added.len()),
+        format!("| Gone from the handbook | {} |", gone.len()),
+        format!("| Renamed | {} |", renamed.len()),
+        format!("| Offerings changed | {} |", offerings),
+        format!("| Requisites changed | {} |", requisites),
+        String::new(),
+    ];
+    push_list(&mut lines, "Units gone from the handbook", &gone);
+    push_list(&mut lines, "Added units", &added);
+    push_list(&mut lines, "Renamed units", &renamed);
+    lines.join("\n")
+}

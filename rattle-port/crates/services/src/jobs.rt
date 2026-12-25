@@ -1,0 +1,415 @@
+// Not checked by any tool yet.
+//! `job.service.ts`, `job.options.ts` and `notion.gateway.ts`.
+//!
+//! TODO: the original's cache fetches once more if a fetch fails. Here the first error is final.
+
+use json::Value;
+use store::model::{Job, Millis};
+
+use crate::dates::{is_date, melbourne_date};
+use crate::error::{ServiceError, internal, not_found};
+use crate::external::{Cache, Cached, Notion};
+
+const CACHE_PREFIX: &str = "jobs";
+/// 15 minutes.
+const CACHE_TTL: i64 = 900;
+
+pub const STATUS_OPEN: &str = "OPEN";
+pub const STATUS_CLOSED: &str = "CLOSED";
+pub const STATUS_OPENING_SOON: &str = "Opening Soon";
+
+const ROLE_TYPES: [&str; 10] = [
+    "Consulting",
+    "Education",
+    "Events",
+    "Finance",
+    "HR",
+    "IT",
+    "Marketing / Media",
+    "Other",
+    "Partnerships / Sponsorships",
+    "Subcommittee",
+];
+
+// ---- Options
+
+/// The status that a request means, in any case. For `None` the controller answers 400 with
+/// `Invalid status. Must be one of: OPEN, CLOSED, Opening Soon`.
+pub fn normalize_job_status(status: &str) -> Option<&'static str> {
+    for known in [STATUS_OPEN, STATUS_CLOSED, STATUS_OPENING_SOON] {
+        if known.to_uppercase() == status.to_uppercase() {
+            return Some(known);
+        }
+    }
+    None
+}
+
+/// The role type that a request means, in any case. For `None` the controller answers 400.
+pub fn normalize_job_role_type(role_type: &str) -> Option<&'static str> {
+    for known in ROLE_TYPES {
+        if known.to_lowercase() == role_type.to_lowercase() {
+            return Some(known);
+        }
+    }
+    None
+}
+
+// ---- Dates
+
+/// A key ends with the day in Melbourne, so what is open is worked out anew each day.
+pub fn build_cache_key(segments: &[&str], now: Millis) -> String {
+    let mut key = CACHE_PREFIX.to_string();
+    for segment in segments {
+        key.push(':');
+        key.push_str(segment);
+    }
+    key.push(':');
+    key.push_str(melbourne_date(now).as_str());
+    key
+}
+
+/// Whether the day in Melbourne is after the close date.
+///
+/// A job without a close date counts as closed. The original means to keep it open, but there Notion
+/// gives null, and `new Date(null)` is 1 January 1970. A date that can't be read hasn't passed.
+pub fn has_close_date_passed(close_date: Option<&str>, now: Millis) -> bool {
+    match close_date {
+        // Midnight UTC is later the same day in Melbourne, so the text is its own key.
+        Some(date) => is_date(date) && melbourne_date(now).as_str() > date,
+        None => true,
+    }
+}
+
+fn is_status(job: &Job, status: &str) -> bool {
+    match &job.status {
+        Some(it) => it.to_uppercase() == status.to_uppercase(),
+        None => false,
+    }
+}
+
+/// Closes an open job whose close date has passed.
+pub fn sanitize_job(job: Job, now: Millis) -> Job {
+    if !is_status(&job, STATUS_OPEN) {
+        return Job { is_open: false, ..job };
+    }
+    if !has_close_date_passed(job.close_date.as_deref(), now) {
+        return Job { is_open: true, ..job };
+    }
+    Job { status: Some(STATUS_CLOSED.to_string()), is_open: false, ..job }
+}
+
+// ---- Rows of Notion
+
+/// A column of the table: the key of its cells, its type and its name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Column {
+    pub key: String,
+    pub kind: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Meta {
+    collection: String,
+    view: String,
+    space: String,
+    columns: Vec<Column>,
+}
+
+fn at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    let mut found = value;
+    for key in path {
+        match found.get(key) {
+            Some(next) => found = next,
+            None => return None,
+        }
+    }
+    Some(found)
+}
+
+fn item(value: Option<&Value>, index: usize) -> Option<&Value> {
+    match value {
+        Some(Value::Array(items)) => items.get(index),
+        _ => None,
+    }
+}
+
+fn text_of(value: Option<&Value>) -> Option<String> {
+    match value {
+        Some(Value::String(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// `_extractText`: the first part of each segment.
+fn extract_text(cell: Option<&Value>) -> String {
+    let mut text = String::new();
+    if let Some(Value::Array(segments)) = cell {
+        for segment in segments {
+            text.push_str(text_of(item(Some(segment), 0)).unwrap_or_default().as_str());
+        }
+    }
+    text
+}
+
+fn extract_select(cell: Option<&Value>) -> Option<String> {
+    text_of(item(item(cell, 0), 0))
+}
+
+fn extract_multi_select(cell: Option<&Value>) -> Vec<String> {
+    let mut options = Vec::new();
+    let text = extract_select(cell).unwrap_or_default();
+    if !text.is_empty() {
+        for option in text.split(',') {
+            options.push(option.trim().to_string());
+        }
+    }
+    options
+}
+
+/// `cell[0][1][0][1].start_date`
+fn extract_date(cell: Option<&Value>) -> Option<String> {
+    let mark = item(item(item(item(cell, 0), 1), 0), 1);
+    match mark {
+        Some(mark) => text_of(mark.get("start_date")),
+        None => None,
+    }
+}
+
+/// `_parseRow`. The original keeps every column under its name in Notion. The model has fields for
+/// those that it lists, and a missing text is empty.
+pub fn parse_row(block: &Value, columns: &[Column]) -> Job {
+    let nested = at(block, &["value", "value", "properties"]);
+    let cells = if nested.is_some() { nested } else { at(block, &["value", "properties"]) };
+    let nested_id = at(block, &["value", "value", "id"]);
+    let id = if nested_id.is_some() { nested_id } else { at(block, &["value", "id"]) };
+
+    let mut job = Job { notion_id: text_of(id).unwrap_or_default(), ..Job::default() };
+    for column in columns {
+        let cell = match cells {
+            Some(cells) => cells.get(column.key.as_str()),
+            None => None,
+        };
+        let (mut text, mut list) = (None, Vec::new());
+        match column.kind.as_str() {
+            "status" | "select" | "url" => text = extract_select(cell),
+            "multi_select" => list = extract_multi_select(cell),
+            "date" => text = extract_date(cell),
+            _ => text = Some(extract_text(cell)),
+        }
+        match column.name.as_str() {
+            "Opportunity title" => job.opportunity_title = text.unwrap_or_default(),
+            "Organisation" => job.organisation = text.unwrap_or_default(),
+            "Status" => job.status = text,
+            "Role Type" => job.role_types = list,
+            "Application Link" => job.application_link = text.unwrap_or_default(),
+            "Close Date" => job.close_date = text,
+            "Last Verified" => job.last_verified = text,
+            "Source Link" => job.source_link = text,
+            "Scope" => job.scope = text,
+            "Eligibility" => job.eligibility = text,
+            "Interview Window" => job.interview_window = text,
+            "Time Commitment" => job.time_commitments = list,
+            _ => {}
+        }
+    }
+    job
+}
+
+/// `toUUID`
+pub fn to_uuid(id: &str) -> String {
+    let mut out = String::new();
+    if id.contains('-') {
+        return id.to_string();
+    }
+    for (i, c) in id.chars().enumerate() {
+        if i == 8 || i == 12 || i == 16 || i == 20 {
+            out.push('-');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn malformed(part: &str) -> ServiceError {
+    internal(format!("Notion's answer has no {}", part).as_str())
+}
+
+fn read_meta(page: &Value) -> Result<Meta, ServiceError> {
+    let blocks = match at(page, &["recordMap", "block"]) {
+        Some(Value::Object(blocks)) => blocks,
+        _ => return Err(malformed("blocks")),
+    };
+    for (_, block) in blocks {
+        if text_of(at(block, &["value", "type"])).unwrap_or_default().as_str() != "collection_view" {
+            continue;
+        }
+        let collection =
+            text_of(at(block, &["value", "collection_id"])).ok_or_else(|| malformed("collection id"))?;
+        let view =
+            text_of(item(at(block, &["value", "view_ids"]), 0)).ok_or_else(|| malformed("view id"))?;
+        let space = text_of(at(block, &["value", "space_id"])).ok_or_else(|| malformed("space id"))?;
+        let schema = match at(page, &["recordMap", "collection", collection.as_str(), "value", "schema"]) {
+            Some(Value::Object(schema)) => schema,
+            _ => return Err(malformed("schema")),
+        };
+        let mut columns = Vec::new();
+        for (key, column) in schema {
+            columns.push(Column {
+                key: key.clone(),
+                kind: text_of(column.get("type")).unwrap_or_default(),
+                name: text_of(column.get("name")).unwrap_or_default(),
+            });
+        }
+        return Ok(Meta { collection, view, space, columns });
+    }
+    Err(internal("No collection_view block found on this Notion page"))
+}
+
+// ---- Service
+
+/// The job listings of a Notion page. What the page's table looks like is kept between calls.
+pub struct JobService {
+    notion: Box<dyn Notion>,
+    page_id: Option<String>,
+    meta: Option<Meta>,
+}
+
+impl JobService {
+    /// With no page id (`NOTION_PAGE_ID`) there are no jobs.
+    pub fn new(notion: Box<dyn Notion>, page_id: Option<String>) -> JobService {
+        JobService { notion, page_id, meta: None }
+    }
+
+    /// `fetchDatabase`
+    fn fetch_database(&mut self) -> Result<Vec<Job>, ServiceError> {
+        let page_id = match &self.page_id {
+            Some(id) => to_uuid(id.as_str()),
+            None => return Ok(Vec::new()),
+        };
+        let known = self.meta.clone();
+        let meta = match known {
+            Some(meta) => meta,
+            None => {
+                let page = match self.notion.load_page_chunk(page_id.as_str()) {
+                    Ok(page) => page,
+                    Err(message) => return Err(internal(message.as_str())),
+                };
+                let meta = read_meta(&page)?;
+                self.meta = Some(meta.clone());
+                meta
+            }
+        };
+
+        let answer = self.notion.query_collection(meta.collection.as_str(), meta.view.as_str(), meta.space.as_str());
+        let data = match answer {
+            Ok(data) => data,
+            Err(message) => return Err(internal(message.as_str())),
+        };
+        let ids = match at(&data, &["result", "reducerResults", "collection_group_results", "blockIds"]) {
+            Some(Value::Array(ids)) => ids,
+            _ => return Err(malformed("block ids")),
+        };
+        let mut jobs = Vec::new();
+        for id in ids {
+            let id = text_of(Some(id)).unwrap_or_default();
+            match at(&data, &["recordMap", "block", id.as_str()]) {
+                Some(block) => jobs.push(parse_row(block, meta.columns.as_slice())),
+                None => return Err(malformed("block")),
+            }
+        }
+        Ok(jobs)
+    }
+
+    pub fn fetch_all(&mut self, cache: &mut dyn Cache, now: Millis) -> Result<Vec<Job>, ServiceError> {
+        let key = build_cache_key(&["all"], now);
+        if let Some(Cached::Jobs(jobs)) = cache.get(key.as_str(), now) {
+            return Ok(jobs);
+        }
+        let mut jobs = Vec::new();
+        for job in self.fetch_database()? {
+            jobs.push(sanitize_job(job, now));
+        }
+        // No jobs at all is more likely a fault of Notion's, so it isn't cached.
+        if !jobs.is_empty() {
+            cache.set(key.as_str(), Cached::Jobs(jobs.clone()), CACHE_TTL, now);
+        }
+        Ok(jobs)
+    }
+
+    /// The jobs with a status. Unlike `fetch_all` this caches an empty list, as in the original, so
+    /// a fault of Notion's lasts 15 minutes here.
+    pub fn fetch_by_status(
+        &mut self,
+        cache: &mut dyn Cache,
+        status: &str,
+        now: Millis,
+    ) -> Result<Vec<Job>, ServiceError> {
+        let key = build_cache_key(&["status", status], now);
+        if let Some(Cached::Jobs(jobs)) = cache.get(key.as_str(), now) {
+            return Ok(jobs);
+        }
+        let mut found = Vec::new();
+        for job in self.fetch_all(cache, now)? {
+            if is_status(&job, status) {
+                found.push(job);
+            }
+        }
+        cache.set(key.as_str(), Cached::Jobs(found.clone()), CACHE_TTL, now);
+        Ok(found)
+    }
+
+    pub fn fetch_open(&mut self, cache: &mut dyn Cache, now: Millis) -> Result<Vec<Job>, ServiceError> {
+        self.fetch_by_status(cache, STATUS_OPEN, now)
+    }
+
+    pub fn fetch_by_notion_id(
+        &mut self,
+        cache: &mut dyn Cache,
+        notion_id: &str,
+        now: Millis,
+    ) -> Result<Job, ServiceError> {
+        let key = build_cache_key(&["notionId", notion_id], now);
+        if let Some(Cached::Job(job)) = cache.get(key.as_str(), now) {
+            return Ok(job);
+        }
+        for job in self.fetch_all(cache, now)? {
+            if job.notion_id.as_str() == notion_id {
+                cache.set(key.as_str(), Cached::Job(job.clone()), CACHE_TTL, now);
+                return Ok(job);
+            }
+        }
+        // The original caches the null too, but reads it back as a miss.
+        Err(not_found("Job listing not found"))
+    }
+
+    pub fn fetch_by_role_type(
+        &mut self,
+        cache: &mut dyn Cache,
+        role_type: &str,
+        now: Millis,
+    ) -> Result<Vec<Job>, ServiceError> {
+        let key = build_cache_key(&["roleType", role_type], now);
+        if let Some(Cached::Jobs(jobs)) = cache.get(key.as_str(), now) {
+            return Ok(jobs);
+        }
+        let target = role_type.to_lowercase();
+        let mut found = Vec::new();
+        for job in self.fetch_all(cache, now)? {
+            let mut fits = false;
+            for role in &job.role_types {
+                fits = fits || role.to_lowercase() == target;
+            }
+            if fits {
+                found.push(job);
+            }
+        }
+        cache.set(key.as_str(), Cached::Jobs(found.clone()), CACHE_TTL, now);
+        Ok(found)
+    }
+
+    pub fn invalidate_cache(&mut self, cache: &mut dyn Cache) {
+        cache.invalidate(format!("{}:*", CACHE_PREFIX).as_str());
+        self.meta = None;
+    }
+}

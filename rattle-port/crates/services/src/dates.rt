@@ -1,0 +1,79 @@
+// Not checked by any tool yet.
+//! Calendar dates, which the original gets from `Intl.DateTimeFormat` and `Date`.
+
+use store::model::Millis;
+
+const MS_PER_MINUTE: i64 = 60_000;
+const MS_PER_DAY: i64 = 86_400_000;
+
+/// Days since 1 January 1970 of a date in the Gregorian calendar.
+pub fn day_number(year: i64, month: i64, day: i64) -> i64 {
+    // Years start in March here, so a leap day is a year's last.
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year.rem_euclid(400);
+    let from_march = (month + 9) % 12;
+    let of_year = (153 * from_march + 2) / 5 + day - 1;
+    era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468
+}
+
+/// The year, month and day of a day number.
+pub fn civil_date(day: i64) -> (i64, i64, i64) {
+    let shifted = day + 719468;
+    let era = shifted.div_euclid(146097);
+    let of_era = shifted.rem_euclid(146097);
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let from_march = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * from_march + 2) / 5 + 1;
+    let month = if from_march < 10 { from_march + 3 } else { from_march - 9 };
+    let year = year_of_era + era * 400 + if month <= 2 { 1 } else { 0 };
+    (year, month, day)
+}
+
+fn date_text(day: i64) -> String {
+    let (year, month, day) = civil_date(day);
+    format!("{:04}-{:02}-{:02}", year, month, day)
+}
+
+/// `YYYY-MM-DD` in UTC.
+pub fn utc_date(at: Millis) -> String {
+    date_text(at.div_euclid(MS_PER_DAY))
+}
+
+fn first_sunday(year: i64, month: i64) -> i64 {
+    let first = day_number(year, month, 1);
+    // Day 0 was a Thursday, so this counts from Sunday.
+    let weekday = (first + 4).rem_euclid(7);
+    first + (7 - weekday) % 7
+}
+
+/// How far Melbourne is ahead of UTC. There is no time zone database here, so this is Victoria's
+/// rule since 2008: summer time runs from the first Sunday of October to the first of April. Both
+/// changes are at 16:00 UTC on the Saturday.
+fn melbourne_offset(at: Millis) -> i64 {
+    let (year, _, _) = civil_date(at.div_euclid(MS_PER_DAY));
+    let change = |month: i64| first_sunday(year, month) * MS_PER_DAY - 8 * 60 * MS_PER_MINUTE;
+    if at < change(4) || at >= change(10) { 660 } else { 600 }
+}
+
+/// `YYYY-MM-DD` in Melbourne (`getDateKey`).
+pub fn melbourne_date(at: Millis) -> String {
+    date_text((at + melbourne_offset(at) * MS_PER_MINUTE).div_euclid(MS_PER_DAY))
+}
+
+/// Whether a text is a date of the form `YYYY-MM-DD`, the only one that Notion sends.
+pub fn is_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 {
+        return false;
+    }
+    for i in 0..10 {
+        let fits = if i == 4 || i == 7 { bytes[i] == b'-' } else { bytes[i].is_ascii_digit() };
+        if !fits {
+            return false;
+        }
+    }
+    let two = |i: usize| (bytes[i] - b'0') as u32 * 10 + (bytes[i + 1] - b'0') as u32;
+    1 <= two(5) && two(5) <= 12 && 1 <= two(8) && two(8) <= 31
+}

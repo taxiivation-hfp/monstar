@@ -1,0 +1,286 @@
+// Not checked by any tool yet.
+//! `review.service.ts`
+
+use json::Value;
+use store::Db;
+use store::model::{Grade, Id, Ratings, Review, User};
+use store::reviews::PopulatedReview;
+
+use crate::error::{ServiceError, bad_request, conflict, internal, not_authorized, not_found, unprocessable};
+use crate::input;
+use crate::notifications;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reaction {
+    Like,
+    Dislike,
+}
+
+/// What `toggleReaction` answers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toggled {
+    pub review: Review,
+    pub liked: bool,
+    pub disliked: bool,
+}
+
+/// The fields that a request may give a review. `grade` can also be set to null.
+#[derive(Default)]
+struct Changes {
+    title: Option<String>,
+    semester: Option<String>,
+    year: Option<u32>,
+    grade: Option<Option<Grade>>,
+    overall: Option<u8>,
+    relevancy: Option<u8>,
+    faculty: Option<u8>,
+    content: Option<u8>,
+    description: Option<String>,
+}
+
+pub fn grade_text(grade: Grade) -> &'static str {
+    match grade {
+        Grade::HighDistinction => "HD",
+        Grade::Distinction => "D",
+        Grade::Credit => "C",
+        Grade::Pass => "P",
+        Grade::Fail => "N",
+    }
+}
+
+fn read_grade(value: &Value) -> Result<Option<Grade>, ServiceError> {
+    match value {
+        Value::Null => return Ok(None),
+        Value::String(text) => {
+            let all = [Grade::HighDistinction, Grade::Distinction, Grade::Credit, Grade::Pass, Grade::Fail];
+            for grade in all {
+                if grade_text(grade) == text.as_str() {
+                    return Ok(Some(grade));
+                }
+            }
+        }
+        _ => {}
+    }
+    Err(internal("The value is not a valid enum value for path `grade`."))
+}
+
+/// Reads the fields of a review and passes over any others.
+fn read_changes(data: &Value) -> Result<Changes, ServiceError> {
+    let mut changes = Changes::default();
+    if let Value::Object(fields) = data {
+        for (key, value) in fields {
+            match key.as_str() {
+                "title" => changes.title = Some(input::text("title", value)?),
+                "semester" => changes.semester = Some(input::text("semester", value)?),
+                "year" => changes.year = Some(input::whole("year", value)?),
+                "grade" => changes.grade = Some(read_grade(value)?),
+                "overallRating" => changes.overall = Some(input::half_stars("overallRating", value)?),
+                "relevancyRating" => changes.relevancy = Some(input::half_stars("relevancyRating", value)?),
+                "facultyRating" => changes.faculty = Some(input::half_stars("facultyRating", value)?),
+                "contentRating" => changes.content = Some(input::half_stars("contentRating", value)?),
+                "description" => changes.description = Some(input::text("description", value)?),
+                _ => {}
+            }
+        }
+    }
+    Ok(changes)
+}
+
+// ---- Retrieval
+
+/// Every review with its author. Only an admin may ask.
+pub fn fetch_all(db: &Db) -> Vec<PopulatedReview> {
+    store::reviews::find_all(db)
+}
+
+/// The most liked reviews with their authors and units: 10 unless asked otherwise, and at most 50.
+/// Junk and 0 give the default too.
+pub fn fetch_most_liked(db: &Db, n: Option<f64>) -> Vec<PopulatedReview> {
+    // The cast gives 0 for a NaN and a negative number.
+    let requested = n.unwrap_or(10.0) as u64;
+    store::reviews::find_most_liked(db, reactions::most_liked_limit(requested) as usize)
+}
+
+/// A unit's reviews. Their authors are ids, as in the original.
+pub fn fetch_by_unit(db: &Db, unit_code: &str) -> Result<Vec<Review>, ServiceError> {
+    match store::units::find_by_code(db, unit_code) {
+        Some(unit) => Ok(store::reviews::find_by_unit(db, unit.id)),
+        None => Err(not_found("Unit not found")),
+    }
+}
+
+/// A user's reviews with their units. An unknown user has none.
+pub fn fetch_by_user(db: &Db, user: Id) -> Vec<PopulatedReview> {
+    store::reviews::find_by_user(db, user)
+}
+
+// ---- Creation
+
+/// Creates a review from a request's body. The author comes from the access token.
+pub fn create_review(db: &mut Db, unit_code: &str, author: Id, data: &Value) -> Result<Review, ServiceError> {
+    let unit = match store::units::find_by_code(db, unit_code) {
+        Some(unit) => unit.id,
+        None => return Err(not_found(format!("Unit with code {} not found in DB", unit_code).as_str())),
+    };
+    if store::reviews::find_by_author_and_unit(db, author, unit).is_some() {
+        return Err(conflict("You have already reviewed this unit"));
+    }
+
+    let changes = read_changes(data)?;
+    let review = Review {
+        title: changes.title.ok_or_else(|| input::missing("title"))?,
+        semester: changes.semester.ok_or_else(|| input::missing("semester"))?,
+        year: changes.year.ok_or_else(|| input::missing("year"))?,
+        grade: changes.grade.unwrap_or(None),
+        ratings: Ratings {
+            overall: changes.overall.ok_or_else(|| input::missing("overallRating"))?,
+            relevancy: changes.relevancy.ok_or_else(|| input::missing("relevancyRating"))?,
+            faculty: changes.faculty.ok_or_else(|| input::missing("facultyRating"))?,
+            content: changes.content.ok_or_else(|| input::missing("contentRating"))?,
+        },
+        description: changes.description.ok_or_else(|| input::missing("description"))?,
+        unit,
+        author,
+        ..Review::default()
+    };
+    Ok(add_review(db, review))
+}
+
+/// Saves a review and links it to its unit and author.
+pub(crate) fn add_review(db: &mut Db, review: Review) -> Review {
+    let saved = store::reviews::create(db, review);
+    store::units::add_review(db, saved.unit, saved.id);
+    store::users::add_review(db, saved.author, saved.id);
+    recalculate_unit_averages(db, saved.unit);
+    saved
+}
+
+// ---- Modification
+
+/// The review and the user, if that user may change it: its author, or an admin.
+fn find_editable(db: &Db, review: Id, user: Id, refusal: &str) -> Result<Review, ServiceError> {
+    let review = match store::reviews::find_by_id(db, review) {
+        Some(review) => review.clone(),
+        None => return Err(not_found("Review not found")),
+    };
+    let user = match store::users::find_by_id(db, user) {
+        Some(user) => user,
+        None => return Err(not_found("Requesting user not found")),
+    };
+    if review.author != user.id && !user.admin {
+        return Err(not_authorized(refusal));
+    }
+    Ok(review)
+}
+
+/// Updates a review from a request's body.
+pub fn update_review(db: &mut Db, review: Id, user: Id, data: &Value) -> Result<Review, ServiceError> {
+    let mut fields = Vec::new();
+    for key in input::keys(data) {
+        fields.push(key.as_bytes().to_vec());
+    }
+    if !reactions::only_allowed(fields.as_slice()) {
+        return Err(unprocessable("Disallowed fields present in update data"));
+    }
+    let old = find_editable(db, review, user, "Unauthorized to update review")?;
+
+    let changes = read_changes(data)?;
+    let updated = Review {
+        title: changes.title.unwrap_or(old.title),
+        semester: changes.semester.unwrap_or(old.semester),
+        year: changes.year.unwrap_or(old.year),
+        grade: changes.grade.unwrap_or(old.grade),
+        ratings: Ratings {
+            overall: changes.overall.unwrap_or(old.ratings.overall),
+            relevancy: changes.relevancy.unwrap_or(old.ratings.relevancy),
+            faculty: changes.faculty.unwrap_or(old.ratings.faculty),
+            content: changes.content.unwrap_or(old.ratings.content),
+        },
+        description: changes.description.unwrap_or(old.description),
+        id: old.id,
+        likes: old.likes,
+        dislikes: old.dislikes,
+        unit: old.unit,
+        author: old.author,
+        created_at: old.created_at,
+        updated_at: db.now,
+    };
+    if let Some(stored) = store::reviews::find_by_id_mut(db, review) {
+        *stored = updated.clone();
+    }
+    recalculate_unit_averages(db, updated.unit);
+    Ok(updated)
+}
+
+/// Deletes a review. As in the original, its notification and its place in other users' liked and
+/// disliked lists stay.
+pub fn delete_review(db: &mut Db, review: Id, user: Id) -> Result<(), ServiceError> {
+    let old = find_editable(db, review, user, "You are not authorized to delete this review")?;
+    store::reviews::delete(db, review);
+    store::users::remove_review(db, old.author, review);
+    store::units::remove_review(db, old.unit, review);
+    recalculate_unit_averages(db, old.unit);
+    Ok(())
+}
+
+// ---- Reactions
+
+pub fn parse_reaction(text: &str) -> Result<Reaction, ServiceError> {
+    match text {
+        "like" => Ok(Reaction::Like),
+        "dislike" => Ok(Reaction::Dislike),
+        _ => Err(bad_request("Invalid reaction type. Must be \"like\" or \"dislike\"")),
+    }
+}
+
+/// Toggles a like or a dislike. `crates/reactions` has the same state machine with a contract, but its
+/// functions need a proof that the counts are in range, which the dialect can't give.
+///
+/// A notification that can't be made or deleted changes nothing. The original doesn't wait for it,
+/// and doesn't catch its error either.
+pub fn toggle_reaction(db: &mut Db, review: Id, user: Id, reaction: Reaction) -> Result<Toggled, ServiceError> {
+    let review: Review = match store::reviews::find_by_id(db, review) {
+        Some(review) => review.clone(),
+        None => return Err(not_found("Review not found")),
+    };
+    let user: User = match store::users::find_by_id(db, user) {
+        Some(user) => user.clone(),
+        None => return Err(not_found("User not found")),
+    };
+    let had_liked = user.liked_reviews.contains(&review.id);
+    let had_disliked = user.disliked_reviews.contains(&review.id);
+
+    let (liked, disliked) = match reaction {
+        Reaction::Like if had_liked => (false, had_disliked),
+        Reaction::Like => (true, false),
+        Reaction::Dislike if had_disliked => (had_liked, false),
+        Reaction::Dislike => (false, true),
+    };
+    store::users::set_liked(db, user.id, review.id, liked);
+    store::users::set_disliked(db, user.id, review.id, disliked);
+    store::reviews::add_reactions(db, review.id, change(had_liked, liked), change(had_disliked, disliked));
+
+    if liked && !had_liked {
+        let _ = notifications::create_like(db, &user, &review);
+    }
+    if had_liked && !liked {
+        let _ = notifications::delete_for_review(db, review.author, review.id);
+    }
+
+    // The original answers with the review as it was, but for the counts.
+    let (likes, dislikes) = match store::reviews::find_by_id(db, review.id) {
+        Some(stored) => (stored.likes, stored.dislikes),
+        None => (review.likes, review.dislikes),
+    };
+    Ok(Toggled { review: Review { likes, dislikes, ..review }, liked, disliked })
+}
+
+fn change(before: bool, after: bool) -> i32 {
+    after as i32 - before as i32
+}
+
+/// `_recalculateUnitAverages`
+pub fn recalculate_unit_averages(db: &mut Db, unit: Id) {
+    let averages = store::reviews::averages(db, unit);
+    store::units::set_averages(db, unit, averages);
+}

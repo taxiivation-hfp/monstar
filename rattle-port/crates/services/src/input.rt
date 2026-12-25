@@ -1,0 +1,104 @@
+// Not checked by any tool yet.
+//! What Mongoose does with the values of a request's body: it casts each to its field's type and
+//! checks it. A value that fails is an error with no status, and so a 500, as in the original.
+
+use json::Value;
+
+use crate::error::{ServiceError, internal};
+
+/// The names of a body's fields (`Object.keys`).
+pub fn keys(body: &Value) -> Vec<String> {
+    let mut keys = Vec::new();
+    match body {
+        Value::Object(fields) => {
+            for (key, _) in fields {
+                keys.push(key.clone());
+            }
+        }
+        Value::Array(items) => {
+            for i in 0..items.len() {
+                keys.push(i.to_string());
+            }
+        }
+        _ => {}
+    }
+    keys
+}
+
+fn cast_error(field: &str, kind: &str) -> ServiceError {
+    internal(format!("Cast to {} failed at path \"{}\"", kind, field).as_str())
+}
+
+pub fn missing(field: &str) -> ServiceError {
+    internal(format!("Path `{}` is required.", field).as_str())
+}
+
+/// A `String` that may be null or empty, which gives an empty text.
+pub fn optional_text(field: &str, value: &Value) -> Result<String, ServiceError> {
+    match value {
+        Value::Null => Ok(String::new()),
+        Value::String(text) => Ok(text.clone()),
+        Value::Number(_) | Value::Bool(_) => Ok(json::stringify(value)),
+        _ => Err(cast_error(field, "string")),
+    }
+}
+
+/// A required `String`, which an empty one isn't.
+pub fn text(field: &str, value: &Value) -> Result<String, ServiceError> {
+    let text = optional_text(field, value)?;
+    if text.is_empty() { Err(missing(field)) } else { Ok(text) }
+}
+
+/// JavaScript's `Number(text)`, but for hexadecimal and the like.
+pub fn to_number(text: &str) -> f64 {
+    let text = text.trim();
+    if text.is_empty() {
+        return 0.0;
+    }
+    text.parse::<f64>().unwrap_or(f64::NAN)
+}
+
+/// A required `Number`.
+pub fn number(field: &str, value: &Value) -> Result<f64, ServiceError> {
+    match value {
+        Value::Null => Err(missing(field)),
+        Value::Number(number) => Ok(*number),
+        Value::Bool(it) => Ok(if *it { 1.0 } else { 0.0 }),
+        Value::String(text) => {
+            if text.is_empty() {
+                return Err(missing(field));
+            }
+            let number = to_number(text.as_str());
+            if number.is_nan() { Err(cast_error(field, "Number")) } else { Ok(number) }
+        }
+        _ => Err(cast_error(field, "Number")),
+    }
+}
+
+/// `min: 0, max: 5`
+pub fn stars(field: &str, value: &Value) -> Result<f64, ServiceError> {
+    let stars = number(field, value)?;
+    if stars < 0.0 || stars > 5.0 {
+        return Err(internal(format!("Path `{}` has to be from 0 to 5.", field).as_str()));
+    }
+    Ok(stars)
+}
+
+/// Stars as a number of half stars. The original also stores ratings between two halves, such as
+/// 3.7, which its form can't send. The model has no place for them, so they are refused.
+pub fn half_stars(field: &str, value: &Value) -> Result<u8, ServiceError> {
+    let doubled = stars(field, value)? * 2.0;
+    if doubled.floor() != doubled {
+        return Err(internal(format!("Path `{}` has to be in half stars.", field).as_str()));
+    }
+    Ok(doubled as u8)
+}
+
+/// A whole number from 0. The original also stores others, for which the model has no place.
+pub fn whole(field: &str, value: &Value) -> Result<u32, ServiceError> {
+    let number = number(field, value)?;
+    if number < 0.0 || number > 4294967295.0 || number.floor() != number {
+        return Err(cast_error(field, "whole number"));
+    }
+    Ok(number as u32)
+}

@@ -1,0 +1,63 @@
+// Not checked by any tool yet.
+//! `notification.repository.ts`
+
+use crate::Db;
+use crate::model::{Id, Notification, Review};
+
+/// A notification after `populate('review')`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PopulatedNotification {
+    pub notification: Notification,
+    pub review: Option<Review>,
+}
+
+pub fn find_by_user_and_review(db: &Db, user: Id, review: Id) -> Option<&Notification> {
+    for it in &db.notifications {
+        if it.user == user && it.review == Some(review) {
+            return Some(it);
+        }
+    }
+    None
+}
+
+pub fn find_by_id(db: &Db, id: Id) -> Option<&Notification> {
+    for it in &db.notifications {
+        if it.id == id {
+            return Some(it);
+        }
+    }
+    None
+}
+
+/// The user's notifications, oldest first.
+///
+/// The original means to give the newest first. But it sorts by `createdAt`, which its schema lacks
+/// (the field is `timestamp`), so MongoDB gives them as they were stored.
+pub fn find_by_user(db: &Db, user: Id) -> Vec<PopulatedNotification> {
+    let mut found = Vec::new();
+    for it in &db.notifications {
+        if it.user == user {
+            let review = match it.review {
+                Some(id) => crate::reviews::find_by_id(db, id).cloned(),
+                None => None,
+            };
+            found.push(PopulatedNotification { notification: it.clone(), review });
+        }
+    }
+    found
+}
+
+/// Gives the notification an id and the time, and saves it.
+pub fn create(db: &mut Db, notification: Notification) -> Notification {
+    let saved = Notification { id: db.new_id(), timestamp: db.now, ..notification };
+    db.notifications.push(saved.clone());
+    saved
+}
+
+pub fn delete(db: &mut Db, id: Id) {
+    db.notifications.retain(|it| it.id != id);
+}
+
+pub fn delete_by_user(db: &mut Db, user: Id) {
+    db.notifications.retain(|it| it.user != user);
+}

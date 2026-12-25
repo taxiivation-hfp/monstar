@@ -1,0 +1,276 @@
+// Not checked by any tool yet.
+//! `unit.repository.ts`, `unit.filterHelpers.ts` and `unit.sortOptions.ts`.
+//!
+//! The filter and the order are those of `crates/catalogue`, which has them with a contract.
+
+use std::cmp::Ordering;
+
+use crate::Db;
+use crate::model::{Averages, Id, Unit, UnitTag};
+use crate::reviews::{self, PopulatedReview};
+
+/// What `buildFilterQuery` reads. An empty text or list doesn't filter.
+#[derive(Clone, Debug, Default)]
+pub struct UnitFilter {
+    pub search: String,
+    /// Without `Faculty of `.
+    pub faculties: Vec<String>,
+    /// JavaScript's numbers: a level that isn't one is NaN, and matches no unit.
+    pub levels: Vec<f64>,
+    pub semesters: Vec<String>,
+    pub campuses: Vec<String>,
+    pub show_reviewed: bool,
+    pub show_unreviewed: bool,
+    pub hide_no_offerings: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UnitSort {
+    Alphabetic,
+    MostReviews,
+    HighestOverall,
+    LowestOverall,
+}
+
+#[derive(Clone, Debug)]
+pub struct UnitPage {
+    pub units: Vec<Unit>,
+    /// How many units match, on all pages.
+    pub total: usize,
+}
+
+/// A unit after `populate('reviews')`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnitWithReviews {
+    pub unit: Unit,
+    /// Empty if the reviews weren't asked for. `unit.reviews` has their ids either way.
+    pub reviews: Vec<PopulatedReview>,
+}
+
+/// `UNIT_CODE_PATTERN`: `/^[a-zA-Z]{3}\d{4}$/`
+pub fn is_unit_code(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != 7 {
+        return false;
+    }
+    for i in 0..7 {
+        let fits = if i < 3 { bytes[i].is_ascii_alphabetic() } else { bytes[i].is_ascii_digit() };
+        if !fits {
+            return false;
+        }
+    }
+    true
+}
+
+// ---- Retrieval
+
+pub fn find_all(db: &Db) -> Vec<UnitWithReviews> {
+    let mut all = Vec::new();
+    for unit in &db.units {
+        all.push(with_reviews(db, unit, false));
+    }
+    all
+}
+
+pub fn find_by_code<'a>(db: &'a Db, code: &str) -> Option<&'a Unit> {
+    let code = code.to_lowercase();
+    for unit in &db.units {
+        if unit.unit_code == code {
+            return Some(unit);
+        }
+    }
+    None
+}
+
+pub fn find_by_id(db: &Db, id: Id) -> Option<&Unit> {
+    for unit in &db.units {
+        if unit.id == id {
+            return Some(unit);
+        }
+    }
+    None
+}
+
+/// `populate('reviews')`, which leaves out ids whose review is gone.
+pub fn with_reviews(db: &Db, unit: &Unit, with_authors: bool) -> UnitWithReviews {
+    let mut found = Vec::new();
+    for id in &unit.reviews {
+        if let Some(review) = reviews::find_by_id(db, *id) {
+            found.push(reviews::populate(db, review, with_authors, false));
+        }
+    }
+    UnitWithReviews { unit: unit.clone(), reviews: found }
+}
+
+/// `buildFilterQuery`, as a predicate.
+///
+/// A unit with no offerings stands for the original's null. There an empty list, which the sync
+/// writes only if the scrape has one, isn't null and so isn't hidden.
+pub fn matches(filter: &UnitFilter, unit: &Unit) -> bool {
+    let search = filter.search.to_ascii_lowercase();
+    let is_found = unit.unit_code.to_ascii_lowercase().contains(search.as_str())
+        || unit.name.to_ascii_lowercase().contains(search.as_str());
+
+    // With both flags set, `showUnreviewed` overwrites `showReviewed` in the original's query.
+    let fits_reviews = if filter.show_unreviewed {
+        unit.reviews.is_empty()
+    } else {
+        !filter.show_reviewed || !unit.reviews.is_empty()
+    };
+
+    is_found
+        && fits_reviews
+        && allows_school(&filter.faculties, &unit.school)
+        && (filter.levels.is_empty() || filter.levels.contains(&(unit.level as f64)))
+        && allows_offerings(filter, unit)
+}
+
+/// `anyOf`: nothing given allows everything.
+fn allows(wanted: &Vec<String>, value: &String) -> bool {
+    wanted.is_empty() || wanted.contains(value)
+}
+
+fn allows_school(faculties: &Vec<String>, school: &String) -> bool {
+    if faculties.is_empty() {
+        return true;
+    }
+    for faculty in faculties {
+        if format!("Faculty of {}", faculty) == *school {
+            return true;
+        }
+    }
+    false
+}
+
+/// Semester and campus have to hold for the same offering (`$elemMatch`).
+fn allows_offerings(filter: &UnitFilter, unit: &Unit) -> bool {
+    if filter.semesters.is_empty() && filter.campuses.is_empty() {
+        return !filter.hide_no_offerings || !unit.offerings.is_empty();
+    }
+    for offering in &unit.offerings {
+        if allows(&filter.semesters, &offering.period) && allows(&filter.campuses, &offering.location) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `getSortCriteria`, with the id as the last key.
+fn compare(sort: UnitSort, a: &Unit, b: &Unit) -> Ordering {
+    let by_id = a.id.cmp(&b.id);
+    // `false` is the lesser, so units without reviews come last either way.
+    let reviewed_first = a.reviews.is_empty().cmp(&b.reviews.is_empty());
+    let by_rating = a.averages.overall.partial_cmp(&b.averages.overall).unwrap_or(Ordering::Equal);
+    match sort {
+        UnitSort::Alphabetic => a.unit_code.cmp(&b.unit_code).then(by_id),
+        UnitSort::MostReviews => b.reviews.len().cmp(&a.reviews.len()).then(by_id),
+        UnitSort::HighestOverall => reviewed_first.then(by_rating.reverse()).then(by_id),
+        UnitSort::LowestOverall => reviewed_first.then(by_rating).then(by_id),
+    }
+}
+
+/// `findWithPagination`
+pub fn find_page(db: &Db, filter: &UnitFilter, sort: UnitSort, offset: usize, limit: usize) -> UnitPage {
+    let mut found: Vec<&Unit> = Vec::new();
+    for unit in &db.units {
+        if matches(filter, unit) {
+            found.push(unit);
+        }
+    }
+    found.sort_by(|a, b| compare(sort, a, b));
+
+    let total = found.len();
+    let mut units = Vec::new();
+    for unit in found {
+        units.push(unit.clone());
+    }
+    UnitPage { units: page(units, offset, limit), total }
+}
+
+fn page(units: Vec<Unit>, offset: usize, limit: usize) -> Vec<Unit> {
+    let mut shown = Vec::new();
+    for (i, unit) in units.into_iter().enumerate() {
+        if i >= offset && shown.len() < limit {
+            shown.push(unit);
+        }
+    }
+    shown
+}
+
+/// `findMostReviewedUnits`. The original gives only some fields of each review, and this all.
+/// Among units with as many reviews the lower id comes first, where the original says nothing.
+pub fn find_most_reviewed(db: &Db, n: usize) -> Vec<UnitWithReviews> {
+    let page = find_page(db, &UnitFilter::default(), UnitSort::MostReviews, 0, n);
+    let mut found = Vec::new();
+    for unit in &page.units {
+        found.push(with_reviews(db, unit, false));
+    }
+    found
+}
+
+/// Finds units that have the given unit as a prerequisite.
+pub fn find_required_by(db: &Db, code: &str) -> Vec<Unit> {
+    let (upper, lower) = (code.to_uppercase(), code.to_lowercase());
+    let mut found = Vec::new();
+    for unit in &db.units {
+        let mut needs = false;
+        for group in &unit.requisites.prerequisites {
+            needs = needs || group.units.contains(&upper) || group.units.contains(&lower);
+        }
+        if needs {
+            found.push(unit.clone());
+        }
+    }
+    found
+}
+
+// ---- Creation and modification
+
+/// Gives the unit an id and saves it, with its code in lower case.
+pub fn create(db: &mut Db, unit: Unit) -> Id {
+    let id = db.new_id();
+    let unit_code = unit.unit_code.to_lowercase();
+    db.units.push(Unit { id, unit_code, ..unit });
+    id
+}
+
+/// The unit to change, for `updateOneByUnitcode` with an id.
+pub fn find_by_id_mut(db: &mut Db, id: Id) -> Option<&mut Unit> {
+    db.units.iter_mut().find(|unit| unit.id == id)
+}
+
+pub fn set_averages(db: &mut Db, id: Id, averages: Averages) {
+    if let Some(unit) = find_by_id_mut(db, id) {
+        unit.averages = averages;
+    }
+}
+
+/// `ReviewRepository.addReviewToUnit`
+pub fn add_review(db: &mut Db, id: Id, review: Id) {
+    if let Some(unit) = find_by_id_mut(db, id) {
+        unit.reviews.push(review);
+    }
+}
+
+/// `ReviewRepository.removeReviewFromUnit`
+pub fn remove_review(db: &mut Db, id: Id, review: Id) {
+    if let Some(unit) = find_by_id_mut(db, id) {
+        crate::pull(&mut unit.reviews, review);
+    }
+}
+
+/// Takes the tag from every unit that has it.
+pub fn remove_tag(db: &mut Db, tag: UnitTag) {
+    for unit in db.units.iter_mut() {
+        unit.tags.retain(|it| *it != tag);
+    }
+}
+
+/// `$addToSet`, which skips the schema's limit of two tags, as in the original.
+pub fn add_tag(db: &mut Db, id: Id, tag: UnitTag) {
+    if let Some(unit) = find_by_id_mut(db, id) {
+        if !unit.tags.contains(&tag) {
+            unit.tags.push(tag);
+        }
+    }
+}

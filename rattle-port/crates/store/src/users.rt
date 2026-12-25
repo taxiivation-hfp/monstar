@@ -1,0 +1,163 @@
+// Not checked by any tool yet.
+//! `user.repository.ts`, and the `save` hook of `user.model.ts`. The hook that cleans up after a
+//! deleted user is in `services::users`, since it also deletes a picture.
+//!
+//! The original leaves the Google id, the refresh token and its expiry out of what a query returns
+//! (`select: false`). Here they are in every `User`, so a caller must not send them to a client.
+
+use crate::Db;
+use crate::model::{Id, Millis, User};
+
+/// What anyone may see of a user.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    pub id: Id,
+    pub username: String,
+    pub profile_img: Option<String>,
+}
+
+pub fn profile(user: &User) -> Profile {
+    Profile { id: user.id, username: user.username.clone(), profile_img: user.profile_img.clone() }
+}
+
+// ---- Retrieval
+
+pub fn find_by_id(db: &Db, id: Id) -> Option<&User> {
+    for user in &db.users {
+        if user.id == id {
+            return Some(user);
+        }
+    }
+    None
+}
+
+pub fn find_by_email_or_google_id<'a>(db: &'a Db, email: &str, google_id: &str) -> Option<&'a User> {
+    for user in &db.users {
+        let is_same_google = match &user.google_id {
+            Some(id) => id.as_str() == google_id,
+            None => false,
+        };
+        if user.email.as_str() == email || is_same_google {
+            return Some(user);
+        }
+    }
+    None
+}
+
+pub fn find_by_username(db: &Db, username: &str) -> Option<Profile> {
+    for user in &db.users {
+        if user.username.as_str() == username {
+            return Some(profile(user));
+        }
+    }
+    None
+}
+
+pub fn find_all(db: &Db) -> Vec<User> {
+    db.users.clone()
+}
+
+/// The user whose refresh token has this hash and is still live.
+pub fn find_by_refresh_token_hash<'a>(db: &'a Db, hash: &str) -> Option<&'a User> {
+    for user in &db.users {
+        if let (Some(stored), Some(expires)) = (&user.refresh_token_hash, user.refresh_token_expires) {
+            if stored.as_str() == hash && expires > db.now {
+                return Some(user);
+            }
+        }
+    }
+    None
+}
+
+// ---- Creation
+
+/// Gives the user an id and saves it. With no username it gets the first 8 characters of its email.
+pub fn create(db: &mut Db, user: User) -> User {
+    let username = if user.username.is_empty() {
+        let mut start = String::new();
+        for c in user.email.chars().take(8) {
+            start.push(c);
+        }
+        start
+    } else {
+        user.username.clone()
+    };
+    let saved = User { id: db.new_id(), username, ..user };
+    db.users.push(saved.clone());
+    saved
+}
+
+// ---- Modification
+
+pub fn find_by_id_mut(db: &mut Db, id: Id) -> Option<&mut User> {
+    db.users.iter_mut().find(|user| user.id == id)
+}
+
+pub fn update_refresh_token(db: &mut Db, id: Id, hash: String, expires: Millis) {
+    if let Some(user) = find_by_id_mut(db, id) {
+        user.refresh_token_hash = Some(hash);
+        user.refresh_token_expires = Some(expires);
+    }
+}
+
+pub fn invalidate_refresh_token(db: &mut Db, id: Id) {
+    if let Some(user) = find_by_id_mut(db, id) {
+        user.refresh_token_hash = None;
+        user.refresh_token_expires = None;
+    }
+}
+
+/// `ReviewRepository.addReviewToUser`
+pub fn add_review(db: &mut Db, id: Id, review: Id) {
+    if let Some(user) = find_by_id_mut(db, id) {
+        user.reviews.push(review);
+    }
+}
+
+/// `ReviewRepository.removeReviewFromUser`
+pub fn remove_review(db: &mut Db, id: Id, review: Id) {
+    if let Some(user) = find_by_id_mut(db, id) {
+        crate::pull(&mut user.reviews, review);
+    }
+}
+
+/// `addLikedReview` and `removeLikedReview`
+pub fn set_liked(db: &mut Db, id: Id, review: Id, is_liked: bool) {
+    if let Some(user) = find_by_id_mut(db, id) {
+        if is_liked {
+            crate::add_to_set(&mut user.liked_reviews, review);
+        } else {
+            crate::pull(&mut user.liked_reviews, review);
+        }
+    }
+}
+
+/// `addDislikedReview` and `removeDislikedReview`
+pub fn set_disliked(db: &mut Db, id: Id, review: Id, is_disliked: bool) {
+    if let Some(user) = find_by_id_mut(db, id) {
+        if is_disliked {
+            crate::add_to_set(&mut user.disliked_reviews, review);
+        } else {
+            crate::pull(&mut user.disliked_reviews, review);
+        }
+    }
+}
+
+pub fn add_notification(db: &mut Db, id: Id, notification: Id) {
+    if let Some(user) = find_by_id_mut(db, id) {
+        crate::add_to_set(&mut user.notifications, notification);
+    }
+}
+
+pub fn remove_notification(db: &mut Db, id: Id, notification: Id) {
+    if let Some(user) = find_by_id_mut(db, id) {
+        crate::pull(&mut user.notifications, notification);
+    }
+}
+
+// ---- Removal
+
+/// Deletes the account alone. `services::users::delete_user` also cleans up.
+pub fn delete(db: &mut Db, id: Id) {
+    db.users.retain(|user| user.id != id);
+}

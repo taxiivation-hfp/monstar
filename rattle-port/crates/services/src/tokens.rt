@@ -1,0 +1,78 @@
+// Not checked by any tool yet.
+//! Stand-ins for `token.service.ts`. NOTHING HERE IS SECURE.
+//!
+//! The original signs access tokens with a JWT library, and hashes random refresh tokens with
+//! SHA-256. Rattle's library has no cryptography, so these use FNV-1a, which anyone can forge and
+//! invert. Only the shape is real: claims, expiry, and a store that keeps a hash and not the token.
+
+use store::Db;
+use store::model::{Id, Millis};
+
+use crate::error::{ServiceError, internal};
+
+/// 180 days.
+pub const REFRESH_TOKEN_EXPIRY: Millis = 180 * 24 * 60 * 60 * 1000;
+
+/// `TokenPayload`
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Claims {
+    pub id: Id,
+    pub is_admin: bool,
+    /// In seconds since 1970.
+    pub expires: u64,
+}
+
+fn insecure_fnv1a(text: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in text.bytes() {
+        hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// INSECURE. In place of `hashRefreshToken`.
+pub fn insecure_fake_hash(token: &str) -> String {
+    format!("INSECURE-FAKE-HASH-{:016x}", insecure_fnv1a(token))
+}
+
+/// INSECURE. In place of `generateRefreshToken`: it comes from a counter, so it can be guessed.
+pub fn insecure_fake_refresh_token(db: &mut Db) -> String {
+    let seed = format!("{}-{}", db.new_id(), db.now);
+    format!("INSECURE-FAKE-REFRESH-{:016x}", insecure_fnv1a(seed.as_str()))
+}
+
+fn insecure_fake_signature(claims: &str, secret: &str) -> String {
+    format!("{:016x}", insecure_fnv1a(format!("{}|{}", secret, claims).as_str()))
+}
+
+/// INSECURE. In place of `generateAccessToken`. It lasts 15 minutes.
+pub fn insecure_fake_access_token(id: Id, is_admin: bool, secret: &str, now: Millis) -> String {
+    let expires = identity::access_token_expiry(now as u64);
+    let claims = format!("{}.{}.{}", id, is_admin as u8, expires);
+    let signature = insecure_fake_signature(claims.as_str(), secret);
+    format!("INSECURE-FAKE-ACCESS.{}.{}", claims, signature)
+}
+
+/// INSECURE. In place of `jwt.verify`. The errors have no status, so `validate` answers 500, as in
+/// the original. Its middleware answers 403 with `Token is not valid`.
+pub fn insecure_fake_verify(token: &str, secret: &str, now: Millis) -> Result<Claims, ServiceError> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in token.split('.') {
+        parts.push(part);
+    }
+    if parts.len() != 5 || parts[0] != "INSECURE-FAKE-ACCESS" {
+        return Err(internal("jwt malformed"));
+    }
+    let claims = format!("{}.{}.{}", parts[1], parts[2], parts[3]);
+    if insecure_fake_signature(claims.as_str(), secret).as_str() != parts[4] {
+        return Err(internal("invalid signature"));
+    }
+    let (id, expires) = match (parts[1].parse::<u64>(), parts[3].parse::<u64>()) {
+        (Ok(id), Ok(expires)) => (id, expires),
+        _ => return Err(internal("jwt malformed")),
+    };
+    if !identity::is_live(expires, now as u64 / 1000) {
+        return Err(internal("jwt expired"));
+    }
+    Ok(Claims { id, is_admin: parts[2] == "1", expires })
+}
