@@ -1,3 +1,4 @@
+import { Fraction } from './fraction';
 import {
   BANDS,
   CountedUnit,
@@ -97,9 +98,60 @@ function assume(task: RecordTask): RecordTask {
 export const tasksWhatIf = (unit: RecordUnit): Result | null =>
   resultFromTasks(unit.tasks.map(assume));
 
+/** The unit's own what-if. Marks since then may have put it out of reach. */
+function ownGuess({ guess, tasks }: RecordUnit): number | null {
+  if (guess === null) return null;
+  const { low, high } = markRange(tasks);
+  return Math.min(high, Math.max(low, guess));
+}
+
 /** The result if every what-if comes true, for a unit that is still open. */
-export const whatIfResult = (unit: RecordUnit): Result | null =>
-  tasksWhatIf(unit) ?? (unit.guess === null ? null : resultFor(unit.guess));
+export function whatIfResult(unit: RecordUnit): Result | null {
+  const guess = ownGuess(unit);
+  return tasksWhatIf(unit) ?? (guess === null ? null : resultFor(guess));
+}
+
+const openTasks = (tasks: RecordTask[]) =>
+  tasks.filter((task) => task.mark === null && !isPassFail(task));
+
+/**
+ * The unit with its what-ifs set so that it ends on this mark: the same per
+ * cent on every open task, or on the unit itself while its tasks can't say.
+ */
+export function aimAt(unit: RecordUnit, mark: number): RecordUnit {
+  const { earned, open, weights } = unitProgress(unit.tasks);
+  const tasks = openTasks(unit.tasks);
+  if (tasks.length === 0 || open.isZero() || weights.round(6) !== 100) {
+    return { ...unit, guess: mark };
+  }
+  const percent = Fraction.of(mark)
+    .minus(earned)
+    .times(Fraction.of(100))
+    .over(open)
+    .ceil(1);
+  const guess = Math.min(100, Math.max(0, percent));
+  return {
+    ...unit,
+    tasks: unit.tasks.map((task) =>
+      tasks.includes(task) ? { ...task, guess } : task
+    ),
+  };
+}
+
+/** The mark the what-ifs add up to, before a missed hurdle lowers it. */
+export function aimedMark(unit: RecordUnit): number | null {
+  const tasks = unit.tasks.map((task) =>
+    isPassFail(task)
+      ? { ...task, mark: task.outOf }
+      : { ...assume(task), hurdle: null }
+  );
+  return resultFromTasks(tasks)?.mark ?? ownGuess(unit);
+}
+
+/** Whether `aimAt` can move the result: not once only hurdles are open. */
+export const canAim = (unit: RecordUnit): boolean =>
+  finalResult(unit) === null &&
+  (openTasks(unit.tasks).length > 0 || tasksWhatIf(unit) === null);
 
 export type SizedUnit = RecordUnit & { level: number; creditPoints: number };
 
@@ -206,9 +258,10 @@ export function unitNeeds(tasks: RecordTask[]): UnitNeeds | null {
 
 /* ---------------------------------- Files --------------------------------- */
 
-// Far above any degree. A larger file is not a record, and would freeze the
-// page. The page stops adding here too, so it can always read what it saved.
-export const MOST_ITEMS = 200;
+// Far above any degree, and what the server takes (student-save.validator.ts).
+// The page stops adding here too, so it can always read what it saved.
+export const MOST_UNITS = 100;
+export const MOST_TASKS = 50;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -236,15 +289,28 @@ function text(value: unknown, repair: boolean): string {
   throw new Error('Expected text');
 }
 
-function list(value: unknown): Record<string, unknown>[] {
+function list(
+  value: unknown,
+  most: number,
+  repair: boolean
+): Record<string, unknown>[] {
   if (
     !Array.isArray(value) ||
-    value.length > MOST_ITEMS ||
+    (value.length > most && !repair) ||
     !value.every(isObject)
   ) {
     throw new Error('Expected a list');
   }
-  return value;
+  return value.slice(0, most);
+}
+
+/** The saved ids, so that a reload does not mix units up, or fresh ones. */
+function idsOf(items: Record<string, unknown>[]): number[] {
+  const ids = items.map(({ id }) => id);
+  return new Set(ids).size === ids.length &&
+    ids.every((id) => Number.isInteger(id) && isIn(id, 1, 1e9))
+    ? (ids as number[])
+    : ids.map((_, i) => i + 1);
 }
 
 function parseTask(
@@ -312,7 +378,10 @@ function parseUnit(
     (!outcome && raw['outcome'] !== null) ||
     (raw['mark'] !== null && !isIn(raw['mark'], 0, 100));
   const tasks =
-    repair && !Array.isArray(raw['tasks']) ? [] : list(raw['tasks']);
+    repair && !Array.isArray(raw['tasks'])
+      ? []
+      : list(raw['tasks'], MOST_TASKS, repair);
+  const taskIds = idsOf(tasks);
   const mark = optional(raw['mark'], 0, 100);
   const guess = optional(raw['guess'], 0, 100);
   return {
@@ -321,7 +390,7 @@ function parseUnit(
     name: text(raw['name'], repair),
     level: optional(raw['level'], 0, 9),
     creditPoints: resultLost ? null : optional(raw['creditPoints'], 0, 96),
-    tasks: tasks.map((task, i) => parseTask(task, i + 1, repair)),
+    tasks: tasks.map((task, i) => parseTask(task, taskIds[i], repair)),
     mark: mark === null ? null : Math.round(mark),
     outcome: outcome ?? null,
     guess: guess === null ? null : Math.round(guess),
@@ -333,16 +402,22 @@ function parseUnit(
  * a missing or senseless value is left blank instead, never guessed.
  */
 export function parseRecord(json: string, repair = false): GradeRecord {
-  const raw: unknown = JSON.parse(json);
+  return readRecord(JSON.parse(json), repair);
+}
+
+/** `parseRecord` for JSON that is parsed already. */
+export function readRecord(raw: unknown, repair = false): GradeRecord {
   if (!isObject(raw) || raw['version'] !== 1) {
     throw new Error('Not a grade record');
   }
   const { targetWam, laterUnits } = EMPTY_RECORD;
   const setting = (value: unknown, max: number, usual: number) =>
     repair ? (knownNumber(value, 0, max) ?? usual) : numberIn(value, 0, max);
+  const units = list(raw['units'], MOST_UNITS, repair);
+  const ids = idsOf(units);
   return {
     version: 1,
-    units: list(raw['units']).map((unit, i) => parseUnit(unit, i + 1, repair)),
+    units: units.map((unit, i) => parseUnit(unit, ids[i], repair)),
     targetWam: setting(raw['targetWam'], 100, targetWam),
     laterUnits: Math.round(setting(raw['laterUnits'], 48, laterUnits)),
     malaysia: raw['malaysia'] === true,

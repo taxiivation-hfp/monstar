@@ -11,7 +11,7 @@ const redis =
 
 class CacheProvider {
   static CLIENT = redis;
-  static POPULAR_UNITS_TTL = 3600; // 1 hour
+  static POPULAR_UNITS_TTL = 604800; // 1 week
   /** Return this from fetchFn to skip caching the result. */
   static readonly SKIP_CACHE: unique symbol = Symbol('SKIP_CACHE');
 

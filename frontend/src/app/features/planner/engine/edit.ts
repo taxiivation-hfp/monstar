@@ -9,7 +9,7 @@ import {
   slotOf,
 } from './periods';
 import { Placement } from './rules';
-import { SavedPlan } from './share';
+import { DEFAULT_TOTAL, PlanPlacement, SavedPlan } from './share';
 
 /** Changes to a plan. Each returns a new one, so undo can keep the old. */
 
@@ -32,6 +32,7 @@ export const emptyPlan = (startYear: number): SavedPlan => ({
   midYear: false,
   campuses: [],
   limit: 24,
+  total: DEFAULT_TOTAL,
   done: [],
   waiting: [],
   placements: [],
@@ -85,10 +86,38 @@ export const moveItem = (
   plan: SavedPlan,
   item: Item,
   place: Place
+): SavedPlan => {
+  if (item.place === place || !isCurrent(plan, item)) return plan;
+  const moved = addUnit(removeItem(plan, item), item.code, place);
+  const isPlaced = (where: Place) => where !== 'done' && where !== 'waiting';
+  // Another semester for a unit that was added does not make it a wanted one
+  return isPlaced(item.place) &&
+    isPlaced(place) &&
+    plan.placements[item.index].added
+    ? {
+        ...moved,
+        placements: moved.placements.map((placement, index, all) =>
+          index === all.length - 1 ? { ...placement, added: true } : placement
+        ),
+      }
+    : moved;
+};
+
+/** Put another unit in the place of this one, or in another slot */
+export const swapUnit = (
+  plan: SavedPlan,
+  item: Item,
+  code: string,
+  slot: Slot
 ): SavedPlan =>
-  item.place === place || !isCurrent(plan, item)
+  !isCurrent(plan, item) || (code !== ELECTIVE && findItem(plan, code))
     ? plan
-    : addUnit(removeItem(plan, item), item.code, place);
+    : {
+        ...plan,
+        placements: plan.placements.map((placement, index) =>
+          index === item.index ? { code, slot } : placement
+        ),
+      };
 
 /** Remove a unit, or every elective, except from what is passed */
 export const dropUnit = (plan: SavedPlan, dropped: string): SavedPlan => ({
@@ -99,18 +128,16 @@ export const dropUnit = (plan: SavedPlan, dropped: string): SavedPlan => ({
 
 export const toggleLock = (plan: SavedPlan, item: Item): SavedPlan => ({
   ...plan,
-  placements: plan.placements.map(({ code, slot, locked }, index) =>
-    index === item.index && !locked
-      ? { code, slot, locked: true }
-      : index === item.index || !locked
-        ? { code, slot }
-        : { code, slot, locked }
-  ),
+  placements: plan.placements.map((placement, index) => {
+    if (index !== item.index) return placement;
+    const { locked, ...open } = placement;
+    return locked ? open : { ...open, locked: true };
+  }),
 });
 
 type Span = Pick<SavedPlan, 'startYear' | 'years' | 'midYear'>;
 
-const fitsSpan = (slot: Slot, { startYear, years, midYear }: Span) =>
+export const fitsSpan = (slot: Slot, { startYear, years, midYear }: Span) =>
   slot.year >= startYear &&
   slot.year < startYear + years &&
   (!midYear || isAfterMidYear(slot, startYear));
@@ -148,19 +175,44 @@ export const slotsOf = (plan: SavedPlan): Slot[] => {
       const slot = slotOf(plan.startYear + i, periodById(id)!);
       if (fitsSpan(slot, plan)) slots.add(slot);
     }
-  for (const key of plan.extraSlots) slots.add(slotByKey(key)!);
+  for (const key of plan.extraSlots) {
+    const slot = slotByKey(key)!;
+    if (fitsSpan(slot, plan)) slots.add(slot);
+  }
   for (const { slot } of plan.placements) slots.add(slot);
   return [...slots].sort(byTime);
 };
 
-/** What the auto-planner should do: place everything that is not locked */
+/** Open periods, each in the first year of the plan that has it */
+export const openPeriods = (plan: SavedPlan, ids: string[]): SavedPlan => {
+  const opened = ids.flatMap((id) => {
+    const period = periodById(id);
+    if (!period || MAIN_PERIODS.includes(id)) return [];
+    return [plan.startYear, plan.startYear + 1]
+      .map((year) => slotOf(year, period))
+      .filter((slot) => fitsSpan(slot, plan))
+      .slice(0, 1)
+      .map(({ key }) => key);
+  });
+  return {
+    ...plan,
+    extraSlots: [...new Set([...plan.extraSlots, ...opened])],
+  };
+};
+
+/**
+ * What the auto-planner should do: place everything that is not locked. Units
+ * it added before are not wanted for themselves, so it is free to change them.
+ */
 export const goalOf = (plan: SavedPlan, catalogue: Catalogue): Goal => {
   const known = ({ code }: { code: string }) => catalogue.units.has(code);
   const placements = plan.placements.filter(known);
   return {
     wanted: [
       ...plan.waiting.filter((code) => catalogue.units.has(code)),
-      ...placements.filter(({ locked }) => !locked).map(({ code }) => code),
+      ...placements
+        .filter(({ locked, added }) => !locked && !added)
+        .map(({ code }) => code),
     ],
     locked: placements.filter(({ locked }) => locked),
     done: plan.done,
@@ -172,7 +224,10 @@ export const goalOf = (plan: SavedPlan, catalogue: Catalogue): Goal => {
     open: [
       ...new Set([
         ...MAIN_PERIODS,
-        ...plan.extraSlots.map((key) => slotByKey(key)!.period.id),
+        ...plan.extraSlots
+          .map((key) => slotByKey(key)!)
+          .filter((slot) => fitsSpan(slot, plan))
+          .map(({ period }) => period.id),
       ]),
     ],
   };
@@ -186,21 +241,23 @@ export const applyAutoPlan = (
 ): SavedPlan => {
   const unknown = ({ code }: { code: string }) => !catalogue.units.has(code);
   const locked = plan.placements.filter((item) => item.locked);
-  const isLocked = ({ code, slot }: Placement) => {
-    const index = locked.findIndex(
-      (item) => item.code === code && item.slot === slot
+  const wanted = [...goalOf(plan, catalogue).wanted];
+  const mark = (placement: Placement): PlanPlacement => {
+    const lock = locked.findIndex(
+      ({ code, slot }) => code === placement.code && slot === placement.slot
     );
-    if (index >= 0) locked.splice(index, 1);
-    return index >= 0;
+    if (lock >= 0) return locked.splice(lock, 1)[0];
+    const own = wanted.indexOf(placement.code);
+    if (own < 0) return { ...placement, added: true };
+    wanted.splice(own, 1);
+    return placement;
   };
   return {
     ...plan,
     waiting: plan.waiting.filter((code) => unknown({ code })),
     placements: [
       ...plan.placements.filter(unknown),
-      ...found.placements.map((placement) =>
-        isLocked(placement) ? { ...placement, locked: true } : placement
-      ),
+      ...found.placements.map(mark),
     ],
   };
 };

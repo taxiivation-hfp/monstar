@@ -3,7 +3,6 @@ import type { FilterQuery, Types, UpdateQuery } from 'mongoose';
 import { TagManager, UnitRepository } from '@domains/academics/units';
 import { NotificationService } from '@domains/identity/notifications';
 import { UserRepository } from '@domains/identity/users';
-import { clearUnitLists } from '@infrastructure/cache/unitLists';
 import type { Id } from '@shared/types';
 import {
   Error400BadRequest,
@@ -15,15 +14,6 @@ import {
 
 import ReviewRepository from './review.repository';
 import type { IReview } from './review.types';
-
-// Nothing awaits background notification work, so a failure must be handled here
-const logFailure = async (task: Promise<unknown>) => {
-  try {
-    await task;
-  } catch (error) {
-    console.error('[ReviewService] Notification update failed:', error);
-  }
-};
 
 // Longest text a review may hold, in characters as a browser's maxlength counts
 // them. The write-review form has the same title and description limits.
@@ -47,6 +37,15 @@ const checkLengths = (
       throw new Error400BadRequest(
         `The review ${field} must be at most ${max} characters of text`
       );
+  }
+};
+
+// Nothing awaits background notification work, so a failure must be handled here
+const logFailure = async (task: Promise<unknown>) => {
+  try {
+    await task;
+  } catch (error) {
+    console.error('[ReviewService] Notification update failed:', error);
   }
 };
 
@@ -125,7 +124,6 @@ class ReviewService {
     await ReviewRepository.addReviewToUser(reviewData.author, review._id);
     await this._recalculateUnitAverages(unit._id);
     await TagManager.updateMostReviewsTag(1);
-    await clearUnitLists();
 
     return review;
   };
@@ -181,7 +179,6 @@ class ReviewService {
 
     // Recalculate unit averages
     await this._recalculateUnitAverages(review.unit);
-    await clearUnitLists();
 
     return updatedReview;
   };
@@ -215,7 +212,6 @@ class ReviewService {
     await UserRepository.removeReviewReactions(reviewId);
     await NotificationService.deleteForReview(review);
     await TagManager.updateMostReviewsTag(1);
-    await clearUnitLists();
   };
 
   /**

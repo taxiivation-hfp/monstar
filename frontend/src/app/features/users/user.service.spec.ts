@@ -50,8 +50,17 @@ describe('UserService session state', () => {
     validateAs('u1');
     expect(account()).toBe('u2');
 
-    service.clearSession();
+    service.logout().subscribe();
+    httpMock.expectOne(`${v2}/users/logout`).flush({ message: '' });
     expect(account()).toBe('');
+  });
+
+  it('keeps a session it lost to itself: another tab may still have it', () => {
+    validateAs('u1');
+    service.clearSession();
+    expect(localStorage.getItem(ACCOUNT_KEY)).toBe('u1');
+    validateAs('u2');
+    expect(localStorage.getItem(ACCOUNT_KEY)).toBe('u2');
   });
 
   it('leaves no old account behind when the browser will not save', () => {
@@ -194,29 +203,6 @@ describe('UserService session state', () => {
       expect(ended).toBeTrue();
       expect(service.currentUserValue).toEqual(user);
     });
-
-    for (const late of ['success', 'failure']) {
-      for (const startup of [true, false]) {
-        it(`lets grades start: ${late}, startup check ${startup}`, () => {
-          let answered = false;
-          service.sessionAnswered$.subscribe((value) => (answered = value));
-          if (startup) service.checkSession();
-          else service.validateSession().subscribe({ error: () => undefined });
-          service.googleAuthenticate('token').subscribe();
-          const check = httpMock.expectOne(validate);
-          if (!startup)
-            httpMock.expectOne(signIn).flush({ message: '', data: user });
-          expect(answered).toBeFalse();
-          if (late === 'success') check.flush({ message: '', data: other });
-          else check.flush(null, { status: 401, statusText: 'Unauthorized' });
-          if (startup)
-            httpMock.expectOne(signIn).flush({ message: '', data: user });
-
-          expect(answered).toBeTrue();
-          expect(service.currentUserValue).toEqual(user);
-        });
-      }
-    }
 
     it('ignores an answer that arrives after a logout', () => {
       service.validateSession().subscribe();

@@ -4,8 +4,8 @@ import CacheProvider from '@infrastructure/cache/cache';
 
 import JobRepository from './job.repository';
 import JobService from './job.service';
-import type { Job } from './job.types';
 import NotionProvider from './notion.gateway';
+import type { Job } from './job.types';
 
 describe(JobService.name, () => {
   describe(JobService.getDateKey.name, () => {

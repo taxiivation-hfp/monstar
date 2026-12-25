@@ -1,6 +1,5 @@
 import type { Response } from 'express';
 
-import { storeUnitListOnCdn } from '@infrastructure/cache/unitLists';
 import asyncHandler from '@shared/utilities/asyncHandler';
 
 import UnitService from './unit.service';
@@ -66,7 +65,6 @@ class UnitController {
       return res.status(404).json({ error: 'No units match the given query' });
     }
 
-    storeUnitListOnCdn(res);
     return res.status(200).json({ units, total });
   });
 
@@ -75,7 +73,13 @@ class UnitController {
    */
   static getMostReviewed = asyncHandler(async (req, res) => {
     const mostReviewedUnits = await UnitService.fetchMostReviewed(10);
-    storeUnitListOnCdn(res);
+    // Same list for everyone, so Vercel's CDN can answer. It never stores a
+    // response that sets a cookie, and csurf sets one on a first request.
+    res.removeHeader('Set-Cookie');
+    res.set(
+      'Cache-Control',
+      'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400'
+    );
     return res.status(200).json(mostReviewedUnits);
   });
 

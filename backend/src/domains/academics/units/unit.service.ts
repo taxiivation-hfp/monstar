@@ -1,10 +1,6 @@
 import type { UpdateQuery } from 'mongoose';
 
 import CacheProvider from '@infrastructure/cache/cache';
-import {
-  clearUnitLists,
-  POPULAR_UNITS_KEY,
-} from '@infrastructure/cache/unitLists';
 import { Error404NotFound, Error422Unprocessable } from '@shared/errors/errors';
 
 import { getSortCriteria } from './unit.sortOptions';
@@ -42,7 +38,7 @@ class UnitService {
    */
   static fetchMostReviewed = async (n = 10) => {
     return await CacheProvider.getOrSet(
-      POPULAR_UNITS_KEY,
+      'units:popular-cards',
       async () => {
         return await UnitRepository.findMostReviewedUnits(n);
       },
@@ -91,7 +87,6 @@ class UnitService {
       );
     const unit = await UnitRepository.updateOneByUnitcode(unitCode, updateData);
     if (!unit) throw new Error404NotFound('Unit not found');
-    await clearUnitLists();
     return unit;
   };
 

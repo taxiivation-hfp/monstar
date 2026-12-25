@@ -2,10 +2,10 @@ import { AsyncPipe } from '@angular/common';
 import { Component, DestroyRef, inject } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
-import { GradeStore } from '@features/grades/grade.store';
 import { GradesSummaryComponent } from '@features/grades/grades-summary/grades-summary.component';
 import { ReviewCardComponent } from '@features/reviews/review-card/review-card.component';
 import { ReviewService } from '@features/reviews/review.service';
+import { StudentSaves } from '@features/saves/student-saves.service';
 import { UserService } from '../user.service';
 import { DEFAULT_PROFILE_IMG } from '@shared/constants';
 import { IUpdateReview } from '@features/reviews/review.schema';
@@ -21,6 +21,7 @@ import {
   map,
   Observable,
   of,
+  finalize,
   shareReplay,
   switchMap,
   tap,
@@ -51,7 +52,10 @@ export class UserProfileComponent {
   private userService = inject(UserService);
   private reviewService = inject(ReviewService);
   private messageService = inject(MessageService);
-  private gradeStore = inject(GradeStore);
+  private saves = inject(StudentSaves);
+  /** The student knows that signing out loses what could not be saved. */
+  private losesUnsaved = false;
+  private leaving = false;
 
   private refreshReviews$ = new BehaviorSubject<void>(undefined);
 
@@ -174,24 +178,47 @@ export class UserProfileComponent {
     this.router.navigate(['/user', newUsername]);
   }
 
-  logout(everywhere = false) {
-    this.userService.logout(everywhere).subscribe({
-      next: () => {
-        this.router.navigate(['/']);
-      },
-      error: () => {
-        // The session had already ended, so the interceptor cleared it
-        if (!this.userService.currentUserValue) {
-          this.router.navigate(['/']);
-          return;
-        }
-        this.messageService.add({
-          severity: 'error',
-          summary: 'Not logged out',
-          detail: 'Something went wrong. Please try again',
-        });
-      },
-    });
+  async logout(everywhere = false) {
+    if (this.leaving) return;
+    this.leaving = true;
+    const userId = this.userService.getId();
+    // Signing out takes everything of the account off this browser, so what
+    // the account has not saved yet would be lost
+    if (!(await this.saves.flush()) && !this.losesUnsaved) {
+      this.losesUnsaved = true;
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Not logged out',
+        detail:
+          'Your last changes to your marks or plans are not saved. Log out again to lose them.',
+        sticky: true,
+      });
+      // The second press of a double click is no answer to this
+      setTimeout(() => (this.leaving = false), 1000);
+      return;
+    }
+    const forget = () => {
+      if (userId) this.saves.forget(userId);
+      this.router.navigate(['/']);
+    };
+    this.userService
+      .logout(everywhere)
+      .pipe(finalize(() => (this.leaving = false)))
+      .subscribe({
+        next: forget,
+        error: () => {
+          // The session had already ended, so the interceptor cleared it
+          if (!this.userService.currentUserValue) {
+            forget();
+            return;
+          }
+          this.messageService.add({
+            severity: 'error',
+            summary: 'Not logged out',
+            detail: 'Something went wrong. Please try again',
+          });
+        },
+      });
   }
 
   /** Takes the account on the page: another tab may have signed in since. */
@@ -200,7 +227,7 @@ export class UserProfileComponent {
 
     this.userService.deleteAccount(userId).subscribe({
       next: () => {
-        this.gradeStore.forget(userId);
+        this.saves.forget(userId);
         this.router.navigate(['/']);
       },
       error: () => {

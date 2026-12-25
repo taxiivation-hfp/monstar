@@ -8,11 +8,14 @@ import {
   goalOf,
   itemsOf,
   moveItem,
+  openPeriods,
   removeItem,
   setSpan,
   slotsOf,
+  swapUnit,
   toggleLock,
 } from './edit';
+import { slotByKey } from './periods';
 import { SavedPlan } from './share';
 import { catalogueOf, place, rawUnit } from './testing';
 
@@ -25,6 +28,8 @@ const plan: SavedPlan = {
     '2028S2': `AAA1004 ${ELECTIVE}`,
   }),
 };
+
+const semester1 = slotByKey('2027S1')!;
 
 const codesAt = (saved: SavedPlan, where: string) =>
   itemsOf(saved)
@@ -61,6 +66,15 @@ describe('plan edits', () => {
     const midYear = setSpan(plan, { midYear: true });
     expect(codesAt(midYear, 'waiting')).toContain('AAA1003');
     expect(slotsOf(midYear)[0].key).toBe('2027S2');
+    // Summer B is over by then
+    const early = { ...midYear, extraSlots: ['2027SSB', '2028SSB'] };
+    expect(slotsOf(early)[0].key).toBe('2027S2');
+    expect(slotsOf(early).map(({ key }) => key)).toContain('2028SSB');
+    // So it opens in the next year, where it can be closed again
+    expect(openPeriods(midYear, ['S1', 'SSB', 'SSA']).extraSlots).toEqual([
+      '2028SSB',
+      '2027SSA',
+    ]);
   });
 
   it('leave other units alone when an item has moved on', () => {
@@ -115,5 +129,40 @@ describe('plan edits', () => {
       false,
     ]);
     expect(applied.waiting).toEqual([]);
+  });
+
+  it('remember which units the auto-planner added', () => {
+    const catalogue = catalogueOf(
+      ...['AAA1001', 'AAA1002', 'AAA2001'].map((code) => rawUnit(code))
+    );
+    const added = (saved: SavedPlan) =>
+      saved.placements.filter((item) => item.added).map(({ code }) => code);
+    const wanted = addUnit(addUnit(emptyPlan(2027), 'AAA2001'), ELECTIVE);
+    const applied = applyAutoPlan(
+      wanted,
+      {
+        status: 'found',
+        proven: true,
+        placements: place({
+          '2027S1': `AAA1001 ${ELECTIVE} ${ELECTIVE}`,
+          '2027S2': 'AAA2001',
+        }),
+      },
+      catalogue
+    );
+    expect(added(applied)).toEqual(['AAA1001', ELECTIVE]);
+    // So it may pick others next time
+    expect(goalOf(applied, catalogue).wanted).toEqual([ELECTIVE, 'AAA2001']);
+
+    const item = findItem(applied, 'AAA1001')!;
+    expect(added(toggleLock(applied, item))).toContain('AAA1001');
+    expect(added(moveItem(applied, item, '2027S2'))).toContain('AAA1001');
+    expect(added(swapUnit(applied, item, 'AAA1002', semester1))).toEqual([
+      ELECTIVE,
+    ]);
+    // Taken off the board and put back, it is the student's own
+    const waiting = moveItem(applied, item, 'waiting');
+    const back = moveItem(waiting, findItem(waiting, 'AAA1001')!, '2027S1');
+    expect(added(back)).toEqual([ELECTIVE]);
   });
 });
