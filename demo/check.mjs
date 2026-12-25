@@ -54,6 +54,11 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
   page.on('pageerror', (error) => problems.push(`uncaught: ${error.message}`));
 
+  const listShot = async (name) => {
+    await page.locator('[role=listbox]').waitFor();
+    await page.waitForTimeout(700); // It fades in, and a click leaves sparks
+    await shot(name);
+  };
   const shot = async (name, options) => {
     const image = await page.screenshot({
       path: path.join(shots, `${size}-${name}.png`),
@@ -220,8 +225,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await go('list');
     await total();
     await page.locator('app-dropdown').first().click();
-    await page.locator('[role=listbox]').waitFor();
-    await shot('list-periods');
+    await listShot('list-periods');
     await page
       .locator('[role=option]', { hasText: 'Research quarter 1' })
       .click();
@@ -231,12 +235,10 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await page.locator('button.clear').click();
     await page.waitForTimeout(500);
     await page.locator('app-dropdown').nth(1).click();
-    await page.locator('[role=listbox]').waitFor();
-    await shot('list-campuses');
+    await listShot('list-campuses');
     await page.keyboard.press('Escape');
     await page.locator('#sortByDropdown').click();
-    await page.locator('[role=listbox]').waitFor();
-    await shot('list-sort');
+    await listShot('list-sort');
     await page.locator('[role=option]', { hasText: 'Highest' }).click();
     await page.waitForTimeout(500);
     await total();
@@ -376,7 +378,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
       await page.getByRole('button', { name: 'Sort' }).click();
     await options.first().waitFor();
     const picked = page.locator('[role=option][aria-selected=true]');
-    await shot('unit-sort');
+    await listShot('unit-sort');
     const [label, second] = [
       await picked.allInnerTexts(),
       await options.nth(1).innerText(),
@@ -399,8 +401,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     const all = await cards.count();
     const pick = async (label, option) => {
       await page.locator(`app-dropdown[label="${label}"]`).click();
-      await page.locator('[role=listbox]').waitFor();
-      await shot(`jobs-${label.replace(' ', '-')}`);
+      await listShot(`jobs-${label.replace(' ', '-')}`);
       await page.locator('[role=option]', { hasText: option }).click();
       await page.locator('[role=listbox]').waitFor({ state: 'detached' });
       return cards.count();
