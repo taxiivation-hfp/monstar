@@ -1,7 +1,11 @@
 #!/bin/bash
 # Angular 18 -> 21 and PrimeNG 17 -> 21 with the official migrations. Run in frontend/ on a clean branch off main:
 #   bash /path/to/angular-upgrade/upgrade.sh
-# Then cherry-pick the hand-written commits of feat/angular that follow "drop the webpack builder package".
+# Then: git am -3 after-21/*.patch (or cherry-pick what follows "drop the webpack builder package" on feat/angular-21),
+# and run check-theme.sh: it fails and names each part that needs its import in src/app/primeng-aura.ts.
+# With the planner (#576) on main: git apply 5-planner.patch in the root, PrimeNG 21 puts p-multiselect on the element itself.
+# On a runner: set MAIN in .github/workflows/lab.yml of the fork's angular-lab-21 to the new main and push. Its "recipe"
+# artifact holds the commits as patches; apply them with git am, then reset the author.
 # Set OUT to keep build, lint and test logs per major version.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

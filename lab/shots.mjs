@@ -47,6 +47,7 @@ const L = (p, s) => p.locator(s);
 const click = async (p, s, i = 0) => { await L(p, s).nth(i).click({ timeout: 4000 }); await p.mouse.move(1, 1); await p.waitForTimeout(700); };
 // old and new PrimeNG class names, so the same steps drive both builds
 const S = { select: ':is(.p-dropdown,.p-select)', multi: ':is(p-multiselect,p-multiSelect)', sw: ':is(p-inputswitch,p-inputSwitch,p-toggleswitch)', opt: ':is(.p-dropdown-item,.p-select-option,.p-multiselect-item,.p-multiselect-option)' };
+const SEARCH = 'p-autocomplete input';
 const next = async (p, n) => { for (let i = 0; i < n; i++) { await p.keyboard.press(']'); await p.waitForTimeout(1200); } };
 const review = async (p) => { await L(p, 'p-button').filter({ hasText: 'Review' }).first().click({ timeout: 4000 }); await p.mouse.move(1, 1); await p.waitForTimeout(1200); };
 const scenes = [
@@ -87,9 +88,15 @@ const scenes = [
   ['sidebar', '/list', 'in', async (p) => { await p.keyboard.press('Control+s'); await p.waitForTimeout(700); }, 1],
   ['bell', '/list', 'in', (p) => click(p, '.bell'), 1],
   ['nav-tooltip', '/list', '', async (p) => { await L(p, '.navbar-brand').hover(); await p.waitForTimeout(700); }, 1],
+  // Only with feat/planner merged in
+  ['planner', '/planner', ''], ['planner-loading', '/planner', 'slow'],
+  ['planner-focus', '/planner', '', async (p) => { await L(p, SEARCH).focus(); await p.waitForTimeout(500); }],
+  ['planner-search-open', '/planner', '', async (p) => { await L(p, SEARCH).pressSequentially('FIT', { delay: 60 }); await L(p, ':is(.p-autocomplete-item,.p-autocomplete-option)').nth(2).hover({ timeout: 4000 }); await p.waitForTimeout(700); }, 1],
+  ['planner-picked', '/planner', '', async (p) => { for (const c of ['FIT1001', 'FIT2001', 'FIT1002']) { await L(p, SEARCH).pressSequentially(c, { delay: 60 }); await p.waitForTimeout(600); await p.keyboard.press('Enter'); await p.waitForTimeout(500); } if (await L(p, SEARCH).inputValue()) throw new Error('the box kept its text'); await p.locator('body').click({ position: { x: 1, y: 1 } }); if (!(await L(p, 'app-planned-unit').count())) throw new Error('no unit was added'); }],
+  ['planner-campus-open', '/planner', '', async (p) => { await click(p, S.multi, 0); await click(p, S.opt, 0); }, 1],
 ];
 for (const [name, path, m, act, fold] of scenes) {
-  if (only && !new RegExp(only).test(name)) continue;
+  if (only ? !new RegExp(only).test(name) : name.startsWith('planner')) continue;
   let p; const e = (log[name] = { errors: [] });
   try {
     p = await open(path, m);

@@ -32,10 +32,13 @@ jobs:
       - uses: actions/checkout@v7
         with: { path: lab }
       - uses: actions/checkout@v7
-        with: { path: after, ref: angular-wip-10 }
+        with: { path: after, ref: feat/angular-21 }
       - run: git clone -q --filter=blob:none https://github.com/wiredmonash/monstar before && git -C before checkout -q $MAIN && cp before/vercel.json lab/lab/vercel.json
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
+      - name: every PrimeNG part in use has its theme
+        working-directory: after/frontend
+        run: bash "$GITHUB_WORKSPACE/lab/lab/recipe/check-theme.sh"
       - name: build
         run: |
           export OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"; echo "OUT=$OUT" >> "$GITHUB_ENV"
@@ -59,3 +62,37 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: compare, path: "${{ runner.temp }}/out" }
+  # The planner (#576) merges first: what its page looks like on main and on the branch
+  planner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: lab }
+      - uses: actions/checkout@v7
+        with: { path: after, ref: feat/angular-21, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: merge the planner into both
+        run: |
+          git config --global user.name lab; git config --global user.email lab@example.invalid
+          git clone -q after before; git -C before fetch -q https://github.com/wiredmonash/monstar main; git -C before checkout -q $MAIN
+          cp before/vercel.json lab/lab/vercel.json
+          for s in before after; do git -C $s fetch -q https://github.com/taxiivation-hfp/monstar feat/planner; git -C $s merge -q --no-edit FETCH_HEAD; done
+          cd after/frontend; node "$GITHUB_WORKSPACE/lab/lab/recipe/primeng-codemod.mjs"; (cd .. && git apply "$GITHUB_WORKSPACE/lab/lab/recipe/5-planner.patch"); git diff
+          bash "$GITHUB_WORKSPACE/lab/lab/recipe/check-theme.sh"
+      - name: build, lint and test
+        run: |
+          export OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"; echo "OUT=$OUT" >> "$GITHUB_ENV"
+          for s in before after; do (cd $s/frontend; npm ci --no-audit --no-fund; npx ng build > "$OUT/build-$s.log" 2>&1 || { cat "$OUT/build-$s.log"; exit 1; }); cp -r "$(dirname "$(find $s/frontend/dist -name index.html | head -1)")" "$OUT/dist-$s"; done
+          cd after/frontend; set +e; npm run lint > "$OUT/lint.log" 2>&1; l=$?; npm test -- --watch=false --browsers=ChromeHeadless > "$OUT/test.log" 2>&1; t=$?; tail -15 "$OUT/test.log"; echo "lint $l test $t"; exit $((l + t))
+      - name: shots
+        if: "!cancelled()"
+        working-directory: lab/lab
+        run: |
+          npm i --no-save --no-audit --no-fund playwright-core@1.56.0 pngjs@7.0.0
+          for s in before after; do for w in 390 768 1440; do mkdir -p "$OUT/shots-$w"; node shots.mjs "$OUT/dist-$s" "$OUT/shots-$w/$s" $w '^planner' > "$OUT/shots-$w/$s.txt" 2>&1 & done; wait; done
+          cat "$OUT"/shots-*/*.txt; bad=0; for w in 390 768 1440; do o="$OUT/shots-$w"; node compare.mjs "$o/before" "$o/after" "$o/diff" $w | tee "$o/report.txt"; [ ${PIPESTATUS[0]} = 0 ] || bad=1; done; exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: planner, path: "${{ runner.temp }}/out" }

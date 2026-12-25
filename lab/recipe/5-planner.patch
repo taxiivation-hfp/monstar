@@ -1,0 +1,57 @@
+diff --git a/frontend/src/app/features/planner/planner.component.scss b/frontend/src/app/features/planner/planner.component.scss
+index 7f3f1e85..696e5563 100644
+--- a/frontend/src/app/features/planner/planner.component.scss
++++ b/frontend/src/app/features/planner/planner.component.scss
+@@ -56,18 +56,16 @@
+   text-overflow: ellipsis;
+ }
+ 
+-.campus ::ng-deep {
+-  .p-multiselect {
+-    height: 2.4rem;
+-    align-items: center;
+-    border: 0;
+-    border-radius: 999px;
+-    background: $bg-dark-color;
+-    box-shadow: 0 0 0 1px #3d3d3d;
+-    font-family: $poppins;
+-  }
++.campus {
++  height: 2.4rem;
++  align-items: center;
++  border: 0;
++  border-radius: 999px;
++  background: $bg-dark-color;
++  box-shadow: 0 0 0 1px #3d3d3d;
++  font-family: $poppins;
+ 
+-  .p-multiselect-label {
++  ::ng-deep .p-multiselect-label {
+     padding: 0 0.4rem 0 1rem;
+     color: #eee;
+     font-size: 0.85rem;
+@@ -83,18 +81,12 @@
+   flex: 1;
+   min-width: 0;
+ 
+-  ::ng-deep {
+-    .p-autocomplete {
+-      width: 100%;
+-    }
+-
+-    .p-autocomplete-input {
+-      width: 100%;
+-      height: 3rem;
+-      padding: 0 1.25rem;
+-      border-radius: 999px;
+-      font-family: $poppins;
+-    }
++  ::ng-deep .p-autocomplete-input {
++    width: 100%;
++    height: 3rem;
++    padding: 0 1.25rem;
++    border-radius: 999px;
++    font-family: $poppins;
+   }
+ }
+ 
