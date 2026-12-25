@@ -1,0 +1,124 @@
+-- What the loops of src/ rest on.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.cache.specs use any_suffix, days_of_months, days_of_years, is_leap, month_length, year_length
+from Rattle.cache.specs.Laws use twelve_months
+from native.Bool use eqb, eqb-eq-false_iff
+from native.List use drop, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- ---- Globs
+
+-- One more place where the rest of a pattern doesn't fit.
+suffix-next : (fits : List ℕ → Bool) (key : List ℕ) (i : ℕ)
+    → i < length key
+    → fits (drop i key) ≡ false
+    → any_suffix fits (drop i key) ≡ any_suffix fits (drop (suc i) key)
+suffix-next fits [] i h misses = absurd (omega h)
+suffix-next fits (x ∷ xs) zero h misses = ap (λ b. b || any_suffix fits xs) misses
+suffix-next fits (x ∷ xs) (suc i) h misses = suffix-next fits xs i (omega h) misses
+
+pub any_suffix-next : (fits : List ℕ → Bool) (key : List ℕ) (i : ℕ)
+    → i < length key
+    → fits (drop i key) ≡ false
+    → any_suffix fits (drop i key) ≡ any_suffix fits (drop (i + 1) key)
+any_suffix-next fits key i h misses =
+    let e : suc i ≡ i + 1 = omega in
+    suffix-next fits key i h misses ∙ ap (λ n. any_suffix fits (drop n key)) e
+
+pub any_suffix-hit : (fits : List ℕ → Bool) (key : List ℕ) → fits key ≡ true → any_suffix fits key ≡ true
+any_suffix-hit fits [] hit = hit
+any_suffix-hit fits (x ∷ xs) hit = ap (λ b. b || any_suffix fits xs) hit
+
+pub any_suffix-end : (fits : List ℕ → Bool) → fits [] ≡ false → any_suffix fits [] ≡ false
+any_suffix-end fits misses = misses
+
+-- ---- Years
+
+test : (m : ℕ) → ((eqb m 0 ≡ true) × (m ≡ 0)) ⊎ ((eqb m 0 ≡ false) × (0 < m))
+test zero = inl (refl, refl)
+test (suc m) =
+    let positive : 0 < suc m = omega in
+    inr ((eqb-eq-false_iff (suc m) 0).1 (λ e. omega e), positive)
+
+length-by : (y : ℕ) (p q r : Bool)
+    → eqb (y % 4) 0 ≡ p
+    → eqb (y % 100) 0 ≡ q
+    → eqb (y % 400) 0 ≡ r
+    → year_length (is_leap y) ≡ year_length (p && (not q || r))
+length-by y p q r a b c =
+    ap (λ v. year_length (v && (not (eqb (y % 100) 0) || eqb (y % 400) 0))) a
+    ∙ ap (λ v. year_length (p && (not v || eqb (y % 400) 0))) b
+    ∙ ap (λ v. year_length (p && (not q || v))) c
+
+-- One more year, with the leap days before it counted by division.
+year-step : (n : ℕ)
+    → year_length (is_leap (1970 + n)) + (suc n + 69) / 100 + (n + 1) / 4 + (n + 369) / 400
+      ≡ 365 + (n + 69) / 100 + (suc n + 1) / 4 + (suc n + 369) / 400
+year-step n = go (test ((1970 + n) % 4)) (test ((1970 + n) % 100)) (test ((1970 + n) % 400))
+  where
+    go : ((eqb ((1970 + n) % 4) 0 ≡ true) × ((1970 + n) % 4 ≡ 0))
+          ⊎ ((eqb ((1970 + n) % 4) 0 ≡ false) × (0 < (1970 + n) % 4))
+        → ((eqb ((1970 + n) % 100) 0 ≡ true) × ((1970 + n) % 100 ≡ 0))
+          ⊎ ((eqb ((1970 + n) % 100) 0 ≡ false) × (0 < (1970 + n) % 100))
+        → ((eqb ((1970 + n) % 400) 0 ≡ true) × ((1970 + n) % 400 ≡ 0))
+          ⊎ ((eqb ((1970 + n) % 400) 0 ≡ false) × (0 < (1970 + n) % 400))
+        → year_length (is_leap (1970 + n)) + (suc n + 69) / 100 + (n + 1) / 4 + (n + 369) / 400
+          ≡ 365 + (n + 69) / 100 + (suc n + 1) / 4 + (suc n + 369) / 400
+    go (inl a) (inl b) (inl c) = omega only (length-by (1970 + n) true true true a.0 b.0 c.0, a.1, b.1, c.1)
+    go (inl a) (inl b) (inr c) = omega only (length-by (1970 + n) true true false a.0 b.0 c.0, a.1, b.1, c.1)
+    go (inl a) (inr b) (inl c) = omega only (length-by (1970 + n) true false true a.0 b.0 c.0, a.1, b.1, c.1)
+    go (inl a) (inr b) (inr c) = omega only (length-by (1970 + n) true false false a.0 b.0 c.0, a.1, b.1, c.1)
+    go (inr a) (inl b) (inl c) = omega only (length-by (1970 + n) false true true a.0 b.0 c.0, a.1, b.1, c.1)
+    go (inr a) (inl b) (inr c) = omega only (length-by (1970 + n) false true false a.0 b.0 c.0, a.1, b.1, c.1)
+    go (inr a) (inr b) (inl c) = omega only (length-by (1970 + n) false false true a.0 b.0 c.0, a.1, b.1, c.1)
+    go (inr a) (inr b) (inr c) = omega only (length-by (1970 + n) false false false a.0 b.0 c.0, a.1, b.1, c.1)
+
+pub years-closed : (n : ℕ) → days_of_years n + (n + 69) / 100 ≡ 365 * n + (n + 1) / 4 + (n + 369) / 400
+years-closed zero = refl
+years-closed (suc n) = omega only (year-step n, years-closed n)
+
+-- 400 years are 146097 days.
+pub years-eras : (day : ℕ) → days_of_years (1970 + day / 146097 * 400 - 1970) + day % 146097 ≡ day
+years-eras day =
+    let e : 1970 + day / 146097 * 400 - 1970 ≡ 400 * (day / 146097) = omega only in
+    omega only (ap days_of_years e, years-closed (400 * (day / 146097)))
+
+pub years-bound : (n day : ℕ) → days_of_years n ≤ day → day < 2932897 → n < 8030
+years-bound n day h below = omega only (years-closed n, h, below)
+
+pub years-next : (year : ℕ)
+    → 1970 ≤ year
+    → days_of_years (year + 1 - 1970) ≡ days_of_years (year - 1970) + year_length (is_leap year)
+years-next year h =
+    let next : year + 1 - 1970 ≡ suc (year - 1970) = omega only (h) in
+    let back : 1970 + (year - 1970) ≡ year = omega only (h) in
+    ap days_of_years next ∙ ap (λ y. days_of_years (year - 1970) + year_length (is_leap y)) back
+
+-- ---- Months
+
+pub months-next : (leap : Bool) (month : ℕ)
+    → 1 ≤ month
+    → days_of_months leap (month + 1 - 1) ≡ days_of_months leap (month - 1) + month_length leap month
+months-next leap month h =
+    let next : month + 1 - 1 ≡ suc (month - 1) = omega only (h) in
+    let back : suc (month - 1) ≡ month = omega only (h) in
+    ap (days_of_months leap) next ∙ ap (λ m. days_of_months leap (month - 1) + month_length leap m) back
+
+-- Days that go past a month but stay in the year leave a month to go to.
+pub months-last : (leap : Bool) (month : ℕ)
+    → month ≤ 12
+    → days_of_months leap (month - 1) + month_length leap month < year_length leap
+    → month < 12
+months-last leap month h below = go (elim_12 month h)
+  where
+    elim_12 : (m : ℕ) → m ≤ 12 → (m < 12) ⊎ (m ≡ 12)
+    elim_12 m le = omega
+    go : (month < 12) ⊎ (month ≡ 12) → month < 12
+    go (inl less) = less
+    go (inr e) =
+        let full : days_of_months leap (month - 1) + month_length leap month ≡ days_of_months leap 12 =
+          ap (λ m. days_of_months leap (m - 1) + month_length leap m) e in
+        absurd (omega only (full, twelve_months leap, below))

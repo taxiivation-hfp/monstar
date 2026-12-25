@@ -6,6 +6,7 @@ from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
 pub mod Laws
+pub mod Steps
 
 abbrev pub joined_rest : List (List ℕ) → List ℕ
 joined_rest [] = []
