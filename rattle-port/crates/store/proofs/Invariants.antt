@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.store.crate.given use units-all_bytes-given, units-entry-given, units-find_page-given, units-wanted-given
+from RattleGenerated.Prelude use length, ◌++◌, ◌+◌, ◌≡◌, ◌≤◌
+from std.List use map
+
+abbrev pub units-all_bytes {𝓁} : units-all_bytes-given {𝓁, _}
+units-all_bytes = record {
+  loop-text = λ now. now.all ++ now.text-iterator ≡ now.texts.now;
+}
+
+abbrev pub units-wanted {𝓁} : units-wanted-given {𝓁, _}
+units-wanted = record {
+  loop-level = λ now. length now.levels + length now.level-iterator ≡ length now.args.filter.now.levels;
+}
+
+abbrev pub units-entry {𝓁} : units-entry-given {𝓁, _}
+units-entry = record {
+  loop-offering = λ now.
+      map (λ it. (it.period, it.location)) now.offerings ++ map (λ it. (it.period, it.location)) now.offering-iterator
+      ≡ map (λ it. (it.period, it.location)) now.args.unit.now.offerings;
+}
+
+abbrev pub units-find_page {𝓁} : units-find_page-given {𝓁, _}
+units-find_page = record {
+  loop-unit = λ _. Unit;
+  loop-at = λ now. length now.units + length now.at-iterator ≤ now.args.limit;
+}

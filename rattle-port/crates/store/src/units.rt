@@ -6,6 +6,8 @@ use crate::Db;
 use crate::model::{Averages, Id, Unit, UnitTag};
 use crate::reviews::{self, PopulatedReview};
 
+ghost { from std.List use map };
+
 /// What `buildFilterQuery` reads. An empty text or list doesn't filter.
 #[derive(Clone, Debug, Default)]
 pub struct UnitFilter {
@@ -118,7 +120,9 @@ fn fold(text: &str) -> Vec<u8> {
     folded.into_bytes()
 }
 
-fn all_bytes(texts: &[String]) -> Vec<Vec<u8>> {
+fn all_bytes(texts: &[String]) -> Vec<Vec<u8>>
+    ensures { result ≡ texts.now }
+{
     let mut all = Vec::new();
     for text in texts {
         all.push(text.as_bytes().to_vec());
@@ -127,7 +131,18 @@ fn all_bytes(texts: &[String]) -> Vec<Vec<u8>> {
 }
 
 /// `buildFilterQuery`, for `catalogue::matches`.
-fn wanted(filter: &UnitFilter) -> catalogue::Filter {
+///
+/// The clauses leave out the search, whose case is folded as in Unicode. An empty list of levels has to stay empty, since
+/// that doesn't filter.
+fn wanted(filter: &UnitFilter) -> catalogue::Filter
+    ensures faculties { result.faculties ≡ filter.now.faculties }
+    ensures levels { length result.levels ≡ length filter.now.levels }
+    ensures semesters { result.semesters ≡ filter.now.semesters }
+    ensures campuses { result.campuses ≡ filter.now.campuses }
+    ensures reviewed { result.show_reviewed ≡ filter.now.show_reviewed }
+    ensures unreviewed { result.show_unreviewed ≡ filter.now.show_unreviewed }
+    ensures offered { result.hide_no_offerings ≡ filter.now.hide_no_offerings }
+{
     let mut levels = Vec::new();
     for level in &filter.levels {
         // No unit has the last one, so it stands for all that aren't a level.
@@ -150,7 +165,18 @@ fn wanted(filter: &UnitFilter) -> catalogue::Filter {
 ///
 /// A unit with no offerings stands for the original's null. There an empty list, which the sync
 /// writes only if the scrape has one, isn't null and so isn't hidden.
-fn entry(unit: &Unit) -> catalogue::Entry {
+///
+/// The clauses leave out the code and the name, whose case is folded, and the rating, which is a double.
+fn entry(unit: &Unit) -> catalogue::Entry
+    ensures id { result.id ≡ unit.now.id }
+    ensures school { result.school ≡ unit.now.school }
+    ensures level { result.level ≡ unit.now.level }
+    ensures offerings {
+        map (λ it. (it.period, it.location)) result.offerings
+        ≡ map (λ it. (it.period, it.location)) unit.now.offerings
+    }
+    ensures reviews { result.reviews ≡ length unit.now.reviews }
+{
     let mut offerings = Vec::new();
     for offering in &unit.offerings {
         offerings.push(catalogue::Offering {
@@ -181,7 +207,9 @@ fn sort_of(sort: UnitSort) -> catalogue::Sort {
 
 /// `findWithPagination`. Which units match, their order and the page are all `crates/catalogue`'s, which has a contract
 /// for each.
-pub fn find_page(db: &Db, filter: &UnitFilter, sort: UnitSort, offset: usize, limit: usize) -> UnitPage {
+pub fn find_page(db: &Db, filter: &UnitFilter, sort: UnitSort, offset: usize, limit: usize) -> UnitPage
+    ensures { length result.units ≤ limit }
+{
     let mut entries = Vec::new();
     for unit in &db.units {
         entries.push(entry(unit));
