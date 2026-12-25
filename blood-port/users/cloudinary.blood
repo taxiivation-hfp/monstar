@@ -128,7 +128,7 @@ pub fn request_file(req: http.Request, field: str) -> Option<Vec<u8>> {
     let kind = req.header("Content-Type") ?? ""
     if !kind.starts_with("multipart/form-data") { return .None }
     let .Some(cut) = (try kind.find("boundary=")).ok() else { return .None }
-    let rest: str = kind[cut + 9..kind.len()]
+    let rest = kind[cut + 9..kind.len()].clone()
     let tail = rest.split(";")
     let boundary = tail[0].trim().replace("\"", "")
     if boundary.len() == 0 { return .None }

@@ -99,7 +99,7 @@ pub fn sitemap_items(page: str) -> Vec<SitemapItem> {
     let base = "$HANDBOOK_URL/"
     for loc in sitemap_locs(page) {
         if !loc.starts_with(base) { continue }
-        let rest: str = loc[base.len()..loc.len()]
+        let rest = loc[base.len()..loc.len()].clone()
         let parts = rest.split("/")
         if parts.len() != 3 { continue }
         let known = parts[1] == "units" || parts[1] == "courses" || parts[1] == "aos"
