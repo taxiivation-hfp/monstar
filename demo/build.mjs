@@ -224,6 +224,7 @@ fs.writeFileSync(
       /<meta charset="utf-8" \/>/,
       `$&
     <meta name="robots" content="noindex, nofollow" />
+    <meta name="demo-build" content="${process.env.GITHUB_SHA ?? 'local'}" />
     <meta http-equiv="Content-Security-Policy" content="${csp}" />`
     )
 );

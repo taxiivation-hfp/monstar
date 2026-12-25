@@ -60,6 +60,15 @@ jobs:
           node-version: 24
       - run: npm install --no-save --no-package-lock --prefix demo playwright@1
       - run: npx --prefix demo playwright install --with-deps chromium
+      # GitHub's cache may serve the last build for a moment
+      - run: |
+          for _ in {1..20}; do
+            curl -s "$DEMO_URL" | grep -F "demo-build\" content=\"$GITHUB_SHA" && exit
+            sleep 15
+          done
+          exit 1
+        env:
+          DEMO_URL: ${{ needs.deploy.outputs.url }}
       - run: node demo/check.mjs
         env:
           DEMO_URL: ${{ needs.deploy.outputs.url }}
@@ -80,6 +89,15 @@ jobs:
           node-version: 24
       - run: npm install --no-save --no-package-lock --prefix demo playwright@1
       - run: npx --prefix demo playwright install --with-deps chromium
+      # GitHub's cache may serve the last build for a moment
+      - run: |
+          for _ in {1..20}; do
+            curl -s "$DEMO_URL" | grep -F "demo-build\" content=\"$GITHUB_SHA" && exit
+            sleep 15
+          done
+          exit 1
+        env:
+          DEMO_URL: ${{ needs.deploy.outputs.url }}
       - run: node demo/keyboard.mjs
         env:
           DEMO_URL: ${{ needs.deploy.outputs.url }}
