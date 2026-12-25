@@ -3,11 +3,11 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.documents.specs use
     State, Tree, Trees, branch, follow, front, is_word_byte, label, more, move, nil, only, quote, run, trees, word
 from Rattle.quotes.specs use quoted
-from native.List use drop, drop-drop, drop-nil, drop_of_length-le, get_elem?, length, length-drop, take
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, length, length-drop, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
 -- ---- One step of `parse`
 
@@ -126,7 +126,7 @@ abbrev mutual
   size_in nil = 0
   size_in (more t ts) = size t + size_in ts
 
-or_a_word : Option Tree → Tree
+abbrev or_a_word : Option Tree → Tree
 or_a_word (some t) = t
 or_a_word none = word []
 
