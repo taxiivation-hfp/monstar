@@ -41,7 +41,7 @@ const toObject = (query: URLSearchParams) =>
 
 route('GET', '/units/:code', (call) => {
   const unit = findUnit(call);
-  if (!call.query.get('populateReviews')) return unit;
+  if (call.query.get('populateReviews') !== 'true') return unit;
   return {
     ...unit,
     reviews: call.db.data.reviews

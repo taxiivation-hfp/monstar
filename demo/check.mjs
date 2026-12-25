@@ -43,7 +43,11 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
 
   const shot = (name) =>
     page.screenshot({ path: path.join(shots, `${size}-${name}.png`) });
-  const go = (to) => page.goto(url + to, { waitUntil: 'load' });
+  // The navbar is on every page. A missing provider in it leaves it empty
+  const go = async (to) => {
+    await page.goto(url + to, { waitUntil: 'load' });
+    await page.locator('app-navbar .navbar-brand').waitFor();
+  };
   const check = async (name, run) => {
     problems.length = 0;
     let error = '';
@@ -414,7 +418,7 @@ fs.writeFileSync(
 );
 console.log('hosts:', [...hosts].join(', '));
 const bad = results.filter(
-  (r) => !r.ok || r.problems.some((p) => /request to|501|no answer/.test(p))
+  (r) => !r.ok || r.problems.some((p) => /request to|501|no answer|uncaught|NG0/.test(p))
 );
 console.log(`${results.length - bad.length} of ${results.length} checks pass`);
 process.exit(bad.length ? 1 : 0);
