@@ -24,8 +24,7 @@ if [ "$1" = back ]; then
   mutate 'message without units dropped' $S/process/process_units.go 's/\t\trequisites\.keepMessage\(message\)\n//' "$GO"
   mutate 'no length limit' $S/process/process_units.go 's/len\(text\) > left/false/' "$GO"
   mutate 'select false gone' $U/unit.model.ts 's/, select: false//' "$BE"
-  mutate 'list unset gone' $U/unit.repository.ts "s/(limit: Number\(limit\) \},\n) *\{ .unset: 'requisites.written' \},\n/\$1/" "$BE"
-  mutate 'popular unset gone' $U/unit.repository.ts "s/(limit: n \},\n) *\{ .unset: 'requisites.written' \},\n/\$1/" "$BE"
+  mutate 'lists send requisites' $U/unit.repository.ts 's/  requisites: 0,\n//' "$BE"
   mutate 'sync drops text' $U/unitSync.service.ts "s/\n *written: unit.requisites\?\.written \?\? \[\],//" "$BE"
   mutate 'flag not sent' $U/plannerCatalogue.ts 's/\n *written: unit.requisites\?\.written\?\.length \? true : undefined,//' "$BE"
 else
@@ -35,6 +34,7 @@ else
   mutate 'solver ignores written' $P/engine/auto-plan.ts 's/Number\(unit\.written\) \+//' "$FE"
   mutate 'solver ignores loosened' $P/engine/auto-plan.ts 's/group\.loosened \|\| undecidable/undecidable/' "$FE"
   mutate 'solver counts loosened twice' $P/engine/auto-plan.ts 's/needSure > 0 && !group\.loosened/needSure > 0/' "$FE"
+  mutate 'unclear not in key' $P/engine/auto-plan.ts 's/\/\$\{unclear\}`/`/' "$FE"
   mutate 'like units: written' $P/engine/auto-plan.ts 's/      unit\.written,\n//' "$FE"
   mutate 'like units: loosened' $P/engine/auto-plan.ts 's/\(\{ loosened \}\) => loosened/() => 0/' "$FE"
   mutate 'unlocks' $P/engine/unlocks.ts 's/ && !group\.loosened//' "$FE"
