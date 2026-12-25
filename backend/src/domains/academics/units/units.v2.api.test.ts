@@ -172,6 +172,26 @@ describe('units for the unit cards', () => {
   );
 });
 
+describe('an unexpected error', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('answers 500 with a generic message and logs the detail', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(UnitService, 'fetchMostReviewed').mockRejectedValue(
+      new Error('connect ECONNREFUSED db.internal:27017')
+    );
+
+    const res = await request(global.app).get('/api/v2/units/popular');
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({
+      success: false,
+      message: 'Internal Server Error',
+    });
+    expect(log.mock.calls.flat().join('\n')).toContain('ECONNREFUSED');
+  });
+});
+
 describe('GET /api/v2/units/filter', () => {
   it('returns a paginated { units, total } payload by default', async () => {
     const res = await request(global.app).get('/api/v2/units/filter');
