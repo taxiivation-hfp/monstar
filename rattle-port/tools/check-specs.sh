@@ -22,6 +22,7 @@ project() {
 J
 }
 for crate; do
+  [ -d "$PORT/crates/$crate/specs" ] || continue
   dir=$WORK/specs/$crate
   project "$crate"
   if timeout 600 "$ANTT" check "$dir/src" > "$dir/log" 2>&1; then verdict=proved; else verdict=failed; status=1; fi
