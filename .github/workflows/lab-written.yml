@@ -1,0 +1,30 @@
+name: Lab written rules
+on:
+  push:
+    branches: [lab/written-rules]
+permissions:
+  contents: read
+concurrency:
+  group: lab-written
+  cancel-in-progress: true
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [back, front]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/scrapers/unit/go.mod
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --prefix ${{ matrix.part == 'back' && 'backend' || 'frontend' }}
+      - run: bash .github/lab/written.sh ${{ matrix.part }}
+        env:
+          NG_CLI_ANALYTICS: 'false'
