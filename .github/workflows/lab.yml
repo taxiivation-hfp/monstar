@@ -1,0 +1,41 @@
+name: Cloudinary lab
+on:
+  push:
+    branches: [lab/cloudinary-2]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: mkdir -p /tmp/out && cp -r backend /tmp/old && cp -r backend /tmp/override && cp .lab/wire.mts /tmp/wire.mts
+      - name: New stack, lockfile from npm install
+        run: |
+          git apply .lab/change.patch
+          cd backend && npm install --no-audit --no-fund && cp package-lock.json /tmp/out/
+          rm -rf node_modules && npm ci && npm ls cloudinary multer
+          npm audit --omit=dev > /tmp/out/audit-new.txt || true
+      - name: Old stack and override stack
+        run: |
+          (cd /tmp/old && npm ci && (npm audit --omit=dev > /tmp/out/audit-old.txt || true))
+          cd /tmp/override && npm install -E cloudinary@2.12.1 --legacy-peer-deps --no-audit --no-fund
+      - name: Same requests through each stack against a fake Cloudinary API
+        run: |
+          for d in old override new; do
+            p=/tmp/$d; [ $d = new ] && p=$PWD/backend
+            for m in creds nocreds; do (cd $p && timeout 60 npx tsx /tmp/wire.mts $p $m > /tmp/out/$d-$m.json 2> /tmp/out/$d-$m.err || echo "$d $m failed"); done
+          done
+      - if: always()
+        run: cd backend && npx tsc --noEmit && npx eslint src/infrastructure/storage src/domains/identity/users
+      - if: always()
+        run: cd backend && npm run build
+      - if: always()
+        run: cd backend && npx vitest run --project integration avatarUpload 2>&1 | tee /tmp/out/tests.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: lab, path: /tmp/out }
