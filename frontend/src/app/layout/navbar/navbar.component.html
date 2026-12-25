@@ -37,7 +37,12 @@
 
       <!-- Profile -->
       @if (state) {
-        <div class="profile mr-2" type="button" (click)="clickedProfileIcon()">
+        <div
+          class="profile mr-2"
+          type="button"
+          [style.visibility]="sessionChecked() ? null : 'hidden'"
+          (click)="clickedProfileIcon()"
+        >
           @if (state.isAuthenticated && state.user) {
             <!-- Avatar shown if logged in -->
             <div

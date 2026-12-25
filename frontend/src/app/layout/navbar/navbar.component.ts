@@ -64,6 +64,8 @@ export class NavbarComponent implements OnInit {
   private userService = inject(UserService);
   private router = inject(Router);
 
+  sessionChecked = this.userService.sessionChecked;
+
   state$: Observable<State> = this.userService.currentUser$.pipe(
     map((user: IUser | null) => {
       const state: State = {
