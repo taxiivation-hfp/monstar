@@ -3,6 +3,7 @@
 //! Dates are in UTC, where the original uses the browser's time zone.
 
 use store::model::Millis;
+use store::script;
 
 const MONTHS: [&str; 12] = [
     "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
@@ -32,12 +33,13 @@ pub fn truncate(text: &str, limit: usize) -> String {
 
 /// Tenths, rounded half up.
 pub fn tenths(value: f64) -> u64 {
-    (value * 10.0 + 0.5).floor() as u64
+    script::to_fixed(value, 10)
 }
 
 /// `4.0`, as `number: '1.1-1'` gives it.
 pub fn one_decimal(value: f64) -> String {
-    let all = tenths(value);
+    // Angular's pipe rounds the digits that JavaScript shows, so 4.35 is 4.4 here.
+    let all = (value * 10.0 + 0.5).floor() as u64;
     format!("{}.{}", all / 10, all % 10)
 }
 

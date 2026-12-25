@@ -1,0 +1,41 @@
+//! What JavaScript does to texts and numbers where Rust does something else.
+
+/// `\s`, and what `trim` takes off. Unlike Rust it has U+FEFF, and not U+0085.
+pub fn is_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
+/// `text.trim()`
+pub fn trim(text: &str) -> String {
+    let mut out = String::new();
+    // Spaces that only count if something follows them
+    let mut held = String::new();
+    for c in text.chars() {
+        if !is_space(c) {
+            out.push_str(&held);
+            held.clear();
+            out.push(c);
+        } else if !out.is_empty() {
+            held.push(c);
+        }
+    }
+    out
+}
+
+/// `number.toFixed(d)` times `scale`, which is 10 to the power of d and at most 100. The number has to be from 0 up.
+///
+/// It rounds the number that the double really is, and a tie up. So 4.35, whose double is a little less, gives 4.3.
+pub fn to_fixed(number: f64, scale: u64) -> u64 {
+    let bits = number.to_bits();
+    let exponent = (bits >> 52) & 0x7ff;
+    // The double is `whole` divided by 2 to the power of `shift`.
+    let shift = 1075 - exponent as i64;
+    if exponent == 0 || shift > 62 {
+        return 0; // less than 2^-9
+    }
+    if shift <= 0 {
+        return number as u64 * scale; // whole already
+    }
+    let whole = (bits & ((1 << 52) - 1)) | (1 << 52);
+    ratings::nearest(whole * scale, 1 << shift) as u64
+}

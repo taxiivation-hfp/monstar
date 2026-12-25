@@ -30,6 +30,18 @@ pub fn sum(ratings: &[u8]) -> u128
     total
 }
 
+/// `value / unit` rounded to a whole number, and a tie up, as JavaScript's `toFixed` does.
+///
+/// The law `nearest-near` in `specs/Laws.antt` says that no whole number is nearer.
+#[total]
+pub fn nearest(value: u64, unit: u64) -> u128
+    requires { 0 < unit }
+    ensures { result ≡ specs.nearest value unit }
+{
+    let (value, unit) = (value as u128, unit as u128);
+    (2 * value + unit) / (2 * unit)
+}
+
 /// How the star at `index` is drawn: 2 is full, 1 is half and 0 is empty (`getStarType`).
 #[total]
 pub fn star(rating: u8, index: u8) -> u8

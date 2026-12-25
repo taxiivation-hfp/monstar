@@ -6,6 +6,7 @@
 
 use store::Db;
 use store::model::{AiOverview, Id, Millis, Review, Unit};
+use store::script;
 
 use crate::error::{ServiceError, not_found};
 use crate::external::{Gemini, Reply};
@@ -73,7 +74,7 @@ pub fn generate_for_unit(
     let prompt = build_prompt(&unit, reviews.as_slice(), total);
     let summary = match gemini.generate(model, prompt.as_str()) {
         Ok(Reply::CutOff) => return Ok(Outcome::Failed("truncated")),
-        Ok(Reply::Text(text)) if !text.is_empty() => text.trim().to_string(),
+        Ok(Reply::Text(text)) if !text.is_empty() => script::trim(&text),
         Ok(_) => return Ok(Outcome::Failed("empty-response")),
         Err(_) => return Ok(Outcome::Failed("gemini-error")),
     };
@@ -117,10 +118,10 @@ pub fn build_prompt(unit: &Unit, reviews: &[Review], total: usize) -> String {
     out.push_str("<unit>\n");
     out.push_str(format!("  <code>{}</code>\n", escape_xml(&unit.unit_code)).as_str());
     out.push_str(format!("  <name>{}</name>\n", escape_xml(&unit.name)).as_str());
-    out.push_str(format!("  <avg-overall>{:.2}</avg-overall>\n", unit.averages.overall).as_str());
-    out.push_str(format!("  <avg-enjoyment>{:.2}</avg-enjoyment>\n", unit.averages.content).as_str());
-    out.push_str(format!("  <avg-simplicity>{:.2}</avg-simplicity>\n", unit.averages.faculty).as_str());
-    out.push_str(format!("  <avg-usefulness>{:.2}</avg-usefulness>\n", unit.averages.relevancy).as_str());
+    out.push_str(format!("  <avg-overall>{}</avg-overall>\n", two_decimals(unit.averages.overall)).as_str());
+    out.push_str(format!("  <avg-enjoyment>{}</avg-enjoyment>\n", two_decimals(unit.averages.content)).as_str());
+    out.push_str(format!("  <avg-simplicity>{}</avg-simplicity>\n", two_decimals(unit.averages.faculty)).as_str());
+    out.push_str(format!("  <avg-usefulness>{}</avg-usefulness>\n", two_decimals(unit.averages.relevancy)).as_str());
     out.push_str(format!("  <total-reviews>{}</total-reviews>\n", total).as_str());
     if reviews.is_empty() {
         out.push_str("  <reviews />\n");
@@ -161,22 +162,32 @@ pub fn stars_text(tenths: u8) -> String {
     if tenths % 10 == 0 { (tenths / 10).to_string() } else { format!("{}.{}", tenths / 10, tenths % 10) }
 }
 
-/// `sanitiseReviewBody`, which saves tokens. The limit counts characters here and UTF-16 units there.
+/// `average.toFixed(2)`
+fn two_decimals(average: f64) -> String {
+    let all = script::to_fixed(average, 100);
+    format!("{}.{:02}", all / 100, all % 100)
+}
+
+/// `sanitiseReviewBody`, which saves tokens. The limit counts UTF-16 units. Half a character at the cut becomes U+FFFD.
 fn review_body(body: &str) -> String {
-    let mut cut = String::new();
-    for (i, c) in body.chars().enumerate() {
-        if i == MAX_REVIEW_TEXT_LENGTH {
-            cut.push_str("...");
-            break;
-        }
-        cut.push(c);
-    }
+    let units: Vec<u16> = body.encode_utf16().collect();
+    let cut = if units.len() > MAX_REVIEW_TEXT_LENGTH {
+        String::from_utf16_lossy(&units[..MAX_REVIEW_TEXT_LENGTH]) + "..."
+    } else {
+        body.to_string()
+    };
     let mut words = String::new();
-    for word in cut.split_whitespace() {
-        if !words.is_empty() {
-            words.push(' ');
+    let mut is_apart = false;
+    for c in cut.chars() {
+        if script::is_space(c) {
+            is_apart = !words.is_empty();
+        } else {
+            if is_apart {
+                words.push(' ');
+            }
+            is_apart = false;
+            words.push(c);
         }
-        words.push_str(word);
     }
     escape_xml(words.as_str())
 }

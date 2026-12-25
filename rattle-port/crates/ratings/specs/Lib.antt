@@ -1,5 +1,5 @@
 -- What `ratings` promises, over natural numbers and lists.
-from Prim.Native.Nat use zero, ℕ, ◌*◌, ◌+◌
+from Prim.Native.Nat use zero, ℕ, ◌*◌, ◌+◌, ◌/◌
 from native.Bool use eqb, leb
 from std.Bool use Bool, cond, true, ◌&&◌
 from std.List use List, [], ◌∷◌
@@ -16,6 +16,9 @@ all_valid (x ∷ xs) = is_valid x && all_valid xs
 abbrev pub sum : List ℕ → ℕ
 sum [] = 0
 sum (x ∷ xs) = x + sum xs
+
+abbrev pub nearest : ℕ → ℕ → ℕ
+nearest value unit = (2 * value + unit) / (2 * unit)
 
 abbrev pub star : ℕ → ℕ → ℕ
 star rating index = cond (leb (index * 2 + 2) rating) 2 (cond (leb (index * 2 + 2) (rating + 1)) 1 0)

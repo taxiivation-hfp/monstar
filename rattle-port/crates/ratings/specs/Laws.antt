@@ -1,8 +1,9 @@
 -- The claims behind the clauses that say more than "it computes the spec".
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.ratings.specs use all_valid, click, is_valid, star, sum
+from Rattle.ratings.specs use all_valid, click, is_valid, nearest, star, sum
 from native.Bool use eqb, leb
 from native.List use length
+from native.Nat use lt-mul-div-succ, mul-div-le
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -33,3 +34,9 @@ click-valid current index false h = grind
 pub click-twice : (current index : ℕ) (left : Bool) → click (cond left (index * 2 + 1) (index * 2 + 2)) index left ≡ 0
 click-twice current index true = grind
 click-twice current index false = grind
+
+-- With `r` for the result, `value / unit` is at least `r - 1/2` and less than `r + 1/2`, so a tie goes up.
+pub nearest-near
+    : (value unit : ℕ) → 0 < unit
+    → (2 * unit * nearest value unit ≤ 2 * value + unit) × (2 * value + unit < 2 * unit * (nearest value unit + 1))
+nearest-near value unit h = (mul-div-le (2 * value + unit) (2 * unit), lt-mul-div-succ (2 * value + unit) (omega h))
