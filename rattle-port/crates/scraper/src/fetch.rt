@@ -1,0 +1,132 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! The network, as a trait.
+//!
+//! The handbook and MonPlan are HTTPS only, and Rattle's library has no TLS. So nothing here ever reaches
+//! them: the one implementation is `Canned`, a fake that returns pages it was given.
+// TODO: a real `Fetch`, once there is a TLS library to build it on
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub method: &'static str,
+    pub url: String,
+    pub content_type: &'static str,
+    pub body: String,
+    /// No request may hang a worker forever.
+    pub timeout: Duration,
+}
+
+impl Request {
+    pub fn get(url: &str) -> Request {
+        Request {
+            method: "GET",
+            url: url.to_string(),
+            content_type: "",
+            body: String::new(),
+            timeout: Duration::from_secs(60),
+        }
+    }
+
+    pub fn post(url: &str, body: String) -> Request {
+        Request {
+            method: "POST",
+            url: url.to_string(),
+            content_type: "application/json",
+            body,
+            timeout: Duration::from_secs(60),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+/// The workers share one, so it has to be `Sync`.
+pub trait Fetch: Sync {
+    /// An `Err` is a failed connection. Any status is `Ok`.
+    fn send(&self, request: &Request) -> Result<Response, String>;
+
+    /// `time.Sleep`. It is here so that a fake can skip the waits, which last up to 7 minutes.
+    fn pause(&self, wait: Duration);
+}
+
+/// `get` in `handbook.go`: any status other than 200 is an error.
+pub fn get<F: Fetch>(net: &F, url: &str) -> Result<String, String> {
+    let response = net.send(&Request::get(url))?;
+    if response.status != 200 {
+        return Err(format!("{} answered {}", url, response.status));
+    }
+    Ok(response.body)
+}
+
+/// Answers for one URL, given in order. The last one repeats.
+struct Rule {
+    url: String,
+    in_body: String,
+    answers: Vec<Response>,
+    used: usize,
+}
+
+struct State {
+    rules: Vec<Rule>,
+    sent: Vec<Request>,
+    pauses: Vec<Duration>,
+}
+
+/// The fake. It never waits, and remembers what it was asked.
+pub struct Canned {
+    state: Mutex<State>,
+}
+
+impl Canned {
+    pub fn new() -> Canned {
+        Canned { state: Mutex::new(State { rules: Vec::new(), sent: Vec::new(), pauses: Vec::new() }) }
+    }
+
+    /// Answers requests for `url` whose body contains `in_body`. The first rule that fits is used.
+    pub fn answer(&self, url: &str, in_body: &str, answers: Vec<(u16, &str)>) {
+        let mut all = Vec::new();
+        for (status, body) in answers {
+            all.push(Response { status, body: body.to_string() });
+        }
+        let rule = Rule { url: url.to_string(), in_body: in_body.to_string(), answers: all, used: 0 };
+        self.state.lock().unwrap().rules.push(rule);
+    }
+
+    pub fn page(&self, url: &str, body: &str) {
+        self.answer(url, "", vec![(200, body)]);
+    }
+
+    pub fn sent(&self) -> Vec<Request> {
+        self.state.lock().unwrap().sent.clone()
+    }
+
+    pub fn pauses(&self) -> Vec<Duration> {
+        self.state.lock().unwrap().pauses.clone()
+    }
+}
+
+impl Fetch for Canned {
+    fn send(&self, request: &Request) -> Result<Response, String> {
+        let mut state = self.state.lock().unwrap();
+        state.sent.push(request.clone());
+        for rule in state.rules.iter_mut() {
+            if rule.url == request.url && request.body.contains(rule.in_body.as_str()) && !rule.answers.is_empty() {
+                let at = rule.used.min(rule.answers.len() - 1);
+                rule.used += 1;
+                return Ok(rule.answers[at].clone());
+            }
+        }
+        Err(format!("no canned page for {}", request.url))
+    }
+
+    fn pause(&self, wait: Duration) {
+        self.state.lock().unwrap().pauses.push(wait);
+    }
+}

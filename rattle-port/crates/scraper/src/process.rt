@@ -1,0 +1,162 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! Combines MonPlan's answers with the formatted handbook, from `process/process_units.go`.
+//!
+//! Reading the messages (`refineRequisites`) and merging (`mergeRequisites`) are `requisites`'s.
+
+use crate::format::{code_list, group_list};
+use crate::go::{self, Files};
+use json::Value;
+use requisites::{Group, Handbook, Requisites, Rule, merge, refine};
+use std::collections::BTreeMap;
+
+/// `EnrolmentError`, with only what is read of it.
+pub struct EnrolmentError {
+    pub title: String,
+    pub description: String,
+    /// `references[0].unitCode`
+    pub unit: String,
+}
+
+fn optional_text(value: &Value, key: &str) -> Result<String, String> {
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(_) => Ok(go::text(value, key)?.to_string()),
+    }
+}
+
+/// The `courseErrors` of all of MonPlan's answers in a file.
+pub fn course_errors(answers: &[Value]) -> Result<Vec<EnrolmentError>, String> {
+    let mut errors = Vec::new();
+    for answer in answers {
+        for error in go::any_items(answer, "courseErrors") {
+            // Go panics on a message with no reference
+            let Some(reference) = go::any_items(error, "references").first() else {
+                return Err("a MonPlan message is about no unit".to_string());
+            };
+            errors.push(EnrolmentError {
+                title: optional_text(error, "title")?,
+                description: optional_text(error, "description")?,
+                unit: optional_text(reference, "unitCode")?,
+            });
+        }
+    }
+    Ok(errors)
+}
+
+/// `rulesToRequisites`: the messages about each unit, in order. A unit whose only message is that it is planned
+/// twice still gets an entry.
+pub fn rules_by_unit(errors: Vec<EnrolmentError>) -> BTreeMap<String, Vec<Rule>> {
+    let mut by_unit = BTreeMap::new();
+    for error in errors {
+        let rules: &mut Vec<Rule> = by_unit.entry(error.unit).or_default();
+        if error.title != "Duplicate unit" {
+            rules.push(Rule { title: error.title.into_bytes(), description: error.description.into_bytes() });
+        }
+    }
+    by_unit
+}
+
+/// `ProcessRequisites`. The second file is only asked which prohibitions hold, so its other messages, which
+/// come from planning the units together, are dropped.
+pub fn process_requisites(
+    prerequisites: &[Value],
+    prohibitions: &[Value],
+) -> Result<BTreeMap<String, Requisites>, String> {
+    let mut errors = course_errors(prerequisites)?;
+    for error in course_errors(prohibitions)? {
+        if error.title == "Prohibited unit" {
+            errors.push(error);
+        }
+    }
+    let mut all = BTreeMap::new();
+    for (unit, rules) in rules_by_unit(errors) {
+        all.insert(unit, refine(&rules));
+    }
+    Ok(all)
+}
+
+/// `requisiteGroups`: reads groups back from `formatted_units`.
+fn groups_from(handbook: &Value, key: &str) -> Result<Vec<Group>, String> {
+    let mut groups = Vec::new();
+    for group in go::any_items(handbook, key) {
+        go::need_object(group, "a requisite group")?;
+        let num_req = group.get("NumReq").and_then(|it| it.as_f64()).unwrap_or(0.0) as usize;
+        let mut units = Vec::new();
+        for code in go::texts(&go::field(group, "units"))? {
+            units.push(code.into_bytes());
+        }
+        groups.push(Group { num_req, units });
+    }
+    Ok(groups)
+}
+
+/// `RefinedRequisite` as JSON. It is a struct in Go, so its fields keep their order.
+fn requisites_value(all: Requisites) -> Value {
+    Value::object(vec![
+        ("permission", Value::Bool(all.permission)),
+        ("prohibitions", code_list(all.prohibitions)),
+        ("corequisites", group_list(all.corequisites)),
+        ("prerequisites", group_list(all.prerequisites)),
+        ("cp_required", Value::Number(all.cp_required as f64)),
+    ])
+}
+
+/// `mergeRequisites`, where `handbook` is a unit's `handbook_requisites` and may be null.
+pub fn merge_requisites(unit: &str, monplan: Option<Requisites>, handbook: &Value) -> Result<Value, String> {
+    let mut prohibitions = Vec::new();
+    for code in go::any_items(handbook, "prohibitions") {
+        match code.as_str() {
+            Some(code) => prohibitions.push(code.as_bytes().to_vec()),
+            None => return Err("a prohibition isn't a string".to_string()),
+        }
+    }
+    let blocks = Handbook {
+        prohibitions,
+        prerequisites: groups_from(handbook, "prerequisites")?,
+        corequisites: groups_from(handbook, "corequisites")?,
+    };
+    Ok(requisites_value(merge(unit.as_bytes(), monplan, blocks)))
+}
+
+/// `ProcessHandbook`: every formatted unit with its merged requisites. Only what MonSTAR stores is in it, so the
+/// assessments stay behind.
+pub fn process_handbook(files: &Files) -> Result<Value, String> {
+    let mut requisites = process_requisites(
+        &answers(files, "raw_prerequisites")?,
+        &answers(files, "raw_prohibitions")?,
+    )?;
+    let Value::Object(units) = files.load("formatted_units")? else {
+        return Err("formatted_units isn't an object".to_string());
+    };
+    let mut processed = BTreeMap::new();
+    for (code, unit) in units {
+        let Value::Object(old_fields) = unit else {
+            return Err(format!("{code} isn't an object"));
+        };
+        let mut fields = BTreeMap::new();
+        let mut handbook = Value::Null;
+        for (key, value) in old_fields {
+            match key.as_str() {
+                "handbook_requisites" => handbook = value,
+                "assessments" => {}
+                _ => {
+                    fields.insert(key, value);
+                }
+            }
+        }
+        let merged = merge_requisites(&code, requisites.remove(&code), &handbook);
+        fields.insert("requisites".to_string(), merged.map_err(|error| format!("{code}: {error}"))?);
+        processed.insert(code, go::from_map(fields));
+    }
+    Ok(go::from_map(processed))
+}
+
+/// Unlike `Files::load_or_empty`, the file has to be there.
+fn answers(files: &Files, name: &str) -> Result<Vec<Value>, String> {
+    match files.load(name)? {
+        Value::Array(items) => Ok(items),
+        Value::Null => Ok(Vec::new()),
+        _ => Err(format!("{name} isn't a list")),
+    }
+}

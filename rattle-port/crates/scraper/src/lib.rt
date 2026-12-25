@@ -1,0 +1,491 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! The Monash handbook scraper, from `backend/scrapers/unit`. This file is its `main.go`.
+//!
+//! It can't reach the handbook: see `fetch`. Where Go calls `log.Fatal` or panics, this returns an `Err`.
+// TODO: a binary. Without TLS it would have nothing to call `run` with but the fake.
+
+pub mod fetch;
+pub mod format;
+pub mod go;
+pub mod index;
+pub mod process;
+pub mod scrape;
+
+use crate::fetch::Fetch;
+use crate::go::Files;
+use crate::index::{Splits, codes_of};
+use json::Value;
+
+/// The command line, `--choice scrape --content units`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Options {
+    pub choice: String,
+    pub content: String,
+}
+
+/// Go's `flag` package, for the two flags: one or two dashes, and the value after `=` or a space. As there, the
+/// first argument that isn't a flag ends them.
+pub fn parse_options(args: &[String]) -> Result<Options, String> {
+    let mut options = Options { choice: "scrape".to_string(), content: "courses".to_string() };
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" || arg == "-" || !arg.starts_with("-") {
+            break;
+        }
+        let flag = arg.strip_prefix("--").or(arg.strip_prefix("-")).unwrap_or(arg);
+        let (name, value) = match flag.split_once("=") {
+            Some((name, value)) => (name, value.to_string()),
+            None => {
+                i += 1;
+                match args.get(i) {
+                    Some(value) => (flag, value.clone()),
+                    None => return Err(format!("flag needs an argument: -{flag}")),
+                }
+            }
+        };
+        match name {
+            "choice" => options.choice = value,
+            "content" => options.content = value,
+            _ => return Err(format!("flag provided but not defined: -{name}")),
+        }
+        i += 1;
+    }
+    Ok(options)
+}
+
+/// `main`, over a folder that Go calls `data`. Each step reads the files of the one before.
+pub fn run<F: Fetch>(options: &Options, net: &F, files: &Files) -> Result<(), String> {
+    files.create_folder()?;
+    let splits = index::content_splits(net, files)?;
+    println!("Obtained content index");
+    let content = options.content.as_str();
+
+    match options.choice.as_str() {
+        "scrape" => match content {
+            "requisites" => run_requisites(net, files, &splits),
+            _ => scrape::handbook_scrape(net, files, &splits, content, true),
+        },
+        "format" => run_format(files, &splits, content),
+        "process" => {
+            println!("Processing units");
+            // Indented, with sorted keys, so a refresh shows up in git as a line diff
+            files.save_pretty("processed_units", &process::process_handbook(files)?)
+        }
+        _ => {
+            println!("Not Recognised");
+            Ok(())
+        }
+    }
+}
+
+/// Runs after the unit formatter, which finds the year and the prohibitions to confirm.
+fn run_requisites<F: Fetch>(net: &F, files: &Files, splits: &Splits) -> Result<(), String> {
+    let year = match files.load("detected_year") {
+        Ok(data) => data.get("implementation_year").and_then(|it| it.as_str()).unwrap_or("").parse::<i64>().unwrap_or(0),
+        Err(_) => 0,
+    };
+    if year == 0 {
+        return Err("Could not load the detected year. Run the unit formatter first.".to_string());
+    }
+    println!("Using detected year: {year}");
+
+    let mut units = Vec::new();
+    for code in codes_of(splits, "units") {
+        units.push(vec![code]);
+    }
+    scrape::requisite_scrape(net, files, &units, "prerequisites", year)?;
+
+    let mut candidates = Vec::new();
+    match files.load("prohibition_candidates")? {
+        Value::Null => {}
+        Value::Array(lists) => {
+            for list in &lists {
+                candidates.push(go::texts(list)?);
+            }
+        }
+        _ => return Err("prohibition_candidates isn't a list".to_string()),
+    }
+    scrape::requisite_scrape(net, files, &candidates, "prohibitions", year)
+}
+
+fn run_format(files: &Files, splits: &Splits, content: &str) -> Result<(), String> {
+    println!("Formatting {content}");
+    let pages = match files.load(&format!("raw_{content}"))? {
+        Value::Array(pages) => pages,
+        Value::Null => Vec::new(),
+        _ => return Err(format!("raw_{content} isn't a list")),
+    };
+    let formatted = match content {
+        "units" => {
+            let formatted = format::format_units(&pages)?;
+            let mut candidates = Vec::new();
+            for codes in &formatted.prohibition_candidates {
+                candidates.push(go::text_list(codes));
+            }
+            // Go only prints an error here, and then the next step uses an old file
+            files.save("prohibition_candidates", &go::list(candidates))?;
+            format::missing_units(&codes_of(splits, "units"), &formatted.units)?;
+            let year = go::map(vec![("implementation_year", Value::text(&formatted.year))]);
+            files.save("detected_year", &year)?;
+            go::from_map(formatted.units)
+        }
+        "aos" => format::format_all(&pages, format::format_aos)?,
+        "courses" => format::format_all(&pages, format::format_course)?,
+        _ => {
+            println!("How did you even get here??");
+            return Ok(());
+        }
+    };
+    files.save(&format!("formatted_{content}"), &formatted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fetch::Canned;
+    use requisites::scan::named_units;
+    use requisites::{Group, Requisites};
+    use std::time::Duration;
+
+    fn value(text: &str) -> Value {
+        go::parse(text).unwrap()
+    }
+
+    /// An empty folder of its own for each test.
+    fn folder(name: &str) -> (Files, String) {
+        let dir = std::env::temp_dir().join(format!("rattle-scraper-{}-{}", std::process::id(), name));
+        let dir = dir.display().to_string();
+        let _ = std::fs::remove_dir_all(dir.as_str());
+        let files = Files::new(&dir);
+        files.create_folder().unwrap();
+        (files, dir)
+    }
+
+    fn codes(list: &[&str]) -> Vec<String> {
+        list.iter().map(|code| code.to_string()).collect()
+    }
+
+    const SITEMAP_PAGE: &str = "<urlset>
+        <url><loc>https://handbook.monash.edu/2027/units/FIT2115</loc></url>
+        <url><loc>https://handbook.monash.edu/2027/units/FIT2115</loc></url>
+        <url><loc>https://handbook.monash.edu/2026/units/FIT1008</loc></url>
+        <url><loc>https://handbook.monash.edu/2027/courses/C2001</loc></url>
+        <url><loc>https://handbook.monash.edu/2027/units/FIT2115/extra</loc></url>
+        <url><loc>https://handbook.monash.edu/search</loc></url>
+    </urlset>";
+
+    // TestAddSitemapItems
+    #[test]
+    fn sitemap_items() {
+        let mut found = index::Index::new();
+        index::add_sitemap_items(SITEMAP_PAGE, &mut found);
+        // Repeats collapse, and anything that is not a handbook item is skipped
+        assert_eq!(found.len(), 3);
+        for (key, code) in [("2027/units", "FIT2115"), ("2026/units", "FIT1008"), ("2027/courses", "C2001")] {
+            assert_eq!(found[key].iter().cloned().collect::<Vec<String>>(), codes(&[code]));
+        }
+    }
+
+    // TestHandbookRequisites
+    #[test]
+    fn handbook_requisites() {
+        let unit = value(
+            r#"{"requisites": [
+            {"requisite_type": {"value": "prohibitions"}, "container": [{
+                "parent_connector": {"value": "OR"},
+                "relationships": [{"academic_item_code": "FIT1008"}, {"academic_item_code": "C2001"}],
+                "containers": [{"relationships": [{"academic_item_code": "FIT1054"}]}]}]},
+            {"requisite_type": {"value": "prerequisite"}, "container": [{
+                "parent_connector": {"value": "AND"},
+                "relationships": [{"academic_item_code": "MAT1830"}, {"academic_item_code": "FIT1045"}],
+                "containers": [
+                    {"parent_connector": {"value": "OR"}, "relationships": [{"academic_item_code": "FIT2085"}, {"academic_item_code": "FIT1008"}]},
+                    {"parent_connector": {"value": "OR"}, "relationships": [{"academic_item_code": "ENG1013"}],
+                        "containers": [{"parent_connector": {"value": "AND"}, "relationships": [{"academic_item_code": "ENG1014"}, {"academic_item_code": "ENG1005"}]}]}]}]},
+            {"requisite_type": {"value": "corequisite"}, "container": [{
+                "parent_connector": {"value": "AND"}, "relationships": [{"academic_item_code": "FIT2099"}]}]}
+        ]}"#,
+        );
+        let want = value(
+            r#"{"prohibitions": ["FIT1008", "FIT1054"],
+            "prerequisites": [
+                {"NumReq": 2, "units": ["FIT1045", "MAT1830"]},
+                {"NumReq": 1, "units": ["FIT1008", "FIT2085"]},
+                {"NumReq": 1, "units": ["ENG1005", "ENG1013", "ENG1014"]}],
+            "corequisites": [{"NumReq": 1, "units": ["FIT2099"]}]}"#,
+        );
+        assert_eq!(format::handbook_blocks(&unit), Ok(want));
+    }
+
+    fn handbook() -> Value {
+        value(
+            r#"{"prohibitions": ["FIT1008", "FIT2115", "FIT1054"],
+            "prerequisites": [{"NumReq": 1, "units": ["FIT1045", "FIT1053"]}],
+            "corequisites": [{"NumReq": 1, "units": ["MAT1830"]}]}"#,
+        )
+    }
+
+    // TestMergeRequisitesKeepsMonPlanAndAddsHandbookProhibitions
+    #[test]
+    fn merge_keeps_monplan() {
+        let monplan = Requisites {
+            permission: true,
+            prohibitions: named_units(b"FIT2085 FIT1008 FIT2085"),
+            prerequisites: vec![Group { num_req: 2, units: named_units(b"FIT1047 FIT1058") }],
+            corequisites: Vec::new(),
+            cp_required: 24,
+        };
+        let got = process::merge_requisites("FIT2115", Some(monplan), &handbook()).unwrap();
+        let want = r#"{"permission":true,"prohibitions":["FIT1008","FIT1054","FIT2085"],"corequisites":[{"NumReq":1,"units":["MAT1830"]}],"prerequisites":[{"NumReq":2,"units":["FIT1047","FIT1058"]}],"cp_required":24}"#;
+        assert_eq!(json::stringify(&got), want);
+    }
+
+    // TestMergeRequisitesUsesHandbookWhenMonPlanHasNothing and TestMergeRequisitesWithNoSourceGivesEmptyLists
+    #[test]
+    fn merge_without_monplan() {
+        let got = process::merge_requisites("FIT2115", None, &handbook()).unwrap();
+        assert_eq!(got.get("prerequisites"), handbook().get("prerequisites"));
+        assert_eq!(got.get("prohibitions"), Some(&value(r#"["FIT1008", "FIT1054"]"#)));
+
+        let got = process::merge_requisites("FIT2115", None, &Value::Null).unwrap();
+        let want = r#"{"permission":false,"prohibitions":[],"corequisites":[],"prerequisites":[],"cp_required":0}"#;
+        assert_eq!(json::stringify(&got), want);
+    }
+
+    #[test]
+    fn groups_messages_by_unit() {
+        let answers = value(
+            r#"[{"courseErrors": [
+                {"title": "Duplicate unit", "description": "x", "references": [{"unitCode": "FIT1045"}]},
+                {"title": "Permission is required for this unit", "references": [{"unitCode": "FIT2004"}]},
+                {"title": "Prohibited unit", "description": "y", "references": [{"unitCode": "FIT2004"}, {"unitCode": "FIT1045"}]}
+            ]}, {}, null]"#,
+        );
+        let rules = process::rules_by_unit(process::course_errors(answers.as_array().unwrap()).unwrap());
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules["FIT1045"].len(), 0);
+        assert_eq!(rules["FIT2004"].len(), 2);
+        assert!(rules["FIT2004"][1].description == b"y".to_vec());
+
+        let nameless = value(r#"[{"courseErrors": [{"title": "Prohibited unit", "references": []}]}]"#);
+        assert!(process::course_errors(nameless.as_array().unwrap()).is_err());
+    }
+
+    #[test]
+    fn prohibition_candidates() {
+        let unit = value(
+            r#"{"enrolment_rules": [{"description": "<p>Prohibition: FIT1008, FIT1054</p>"}, {"description": "Needs FIT1045"}],
+            "requisites": [
+                {"requisite_type": {"value": "prohibitions"}, "container": []},
+                {"requisite_type": {"value": "prerequisite"}},
+                {"requisite_type": {"value": "prohibitions"}, "container": [
+                    {"relationships": [{"academic_item": {"value": "unit FIT2085"}}]},
+                    {"relationships": [{"academic_item": {"value": "unit FIT2099"}}]}]}]}"#,
+        );
+        let got = format::pull_handbook_requisites(&unit).unwrap();
+        assert_eq!(got.into_iter().collect::<Vec<String>>(), codes(&["FIT1008", "FIT1054", "FIT2085"]));
+    }
+
+    #[test]
+    fn formats_a_unit() {
+        let unit = value(
+            r#"{"code": "FIT2004", "title": "Algorithms", "credit_points": "6", "highest_sca_band": {"value": "SCA Band 2"},
+            "academic_org": {"value": "IT"}, "school": {"value": "Faculty of IT"},
+            "unit_offering": [null, {"display_name": "S1-01-CLAYTON-ON-CAMPUS", "location": {"value": "Clayton"},
+                "attendance_mode": {"value": "ON-CAMPUS"}, "teaching_period": {"value": "First semester"}}],
+            "assessments": [
+                {"assessment_name": "Scheduled final assessment", "assessment_type": {}},
+                {"assessment_name": "Lab work", "assessment_type": {"value": null}},
+                {"assessment_name": "Essay", "assessment_type": {"value": "essay"}}]}"#,
+        );
+        let got = format::format_unit(&unit, 2027).unwrap();
+        let want = value(
+            r#"{"code": "FIT2004", "title": "Algorithms", "credit_points": "6", "sca_band": 2, "level": 2,
+            "academic_org": "IT", "school": "Faculty of IT", "handbook_year": 2027,
+            "offerings": [null, {"name": "S1-01-CLAYTON-ON-CAMPUS", "location": "Clayton", "mode": "ON-CAMPUS", "period": "First semester"}],
+            "assessments": [{"name": "Scheduled final assessment", "type": "exam"}, {"name": "Lab work", "type": "lab"}, {"name": "Essay", "type": "essay"}],
+            "handbook_requisites": {"prohibitions": [], "prerequisites": [], "corequisites": []}}"#,
+        );
+        assert_eq!(got, want);
+        // Go panics on a unit with no school
+        assert!(format::format_unit(&value(r#"{"unit_offering": [], "assessments": []}"#), 2027).is_err());
+    }
+
+    #[test]
+    fn formats_a_course() {
+        let course = value(
+            r#"{"code": "C2001", "title": "CS", "aqf_level": {"label": "Level 7"}, "school": {"value": "IT"},
+            "curriculumStructure": {"container": [{"title": "Part A", "description": "", "credit_points": "48",
+                "parent_connector": {"label": "AND"},
+                "container": [{"title": "Core", "description": "All", "credit_points": 6.0,
+                    "relationship": [{"academic_item_code": "FIT1045", "academic_item_name": "Programming"}]}]}]}}"#,
+        );
+        let got = format::format_all(&[course], format::format_course).unwrap();
+        let structure = got.get("C2001").and_then(|it| it.get("curriculum_structure")).unwrap();
+        let want = r#"[{"title":"Part A","credit_points":48,"structure":[{"title":"Core","description":"All","credit_points":6,"courses":{"FIT1045":"Programming"}}],"parent_connector":"AND"}]"#;
+        assert_eq!(json::stringify(structure), want);
+        assert_eq!(got.get("C2001").and_then(|it| it.get("abbreviated_name")), Some(&Value::Null));
+    }
+
+    #[test]
+    fn discontinued_units() {
+        let mut units = std::collections::BTreeMap::new();
+        let mut indexed = Vec::new();
+        for i in 0..100 {
+            let code = format!("FIT{}", 1000 + i);
+            if i > 0 {
+                units.insert(code.clone(), Value::Null);
+            }
+            indexed.push(code);
+        }
+        // Exactly 1% may be missing
+        assert_eq!(format::missing_units(&indexed, &units), Ok(codes(&["FIT1000"])));
+        units.remove("FIT1001");
+        assert!(format::missing_units(&indexed, &units).is_err());
+    }
+
+    #[test]
+    fn reads_flags() {
+        let want = |choice: &str, content: &str| -> Result<Options, String> {
+            Ok(Options { choice: choice.to_string(), content: content.to_string() })
+        };
+        assert_eq!(parse_options(&[]), want("scrape", "courses"));
+        assert_eq!(parse_options(&codes(&["--choice", "format", "-content=units"])), want("format", "units"));
+        assert!(parse_options(&codes(&["--choice"])).is_err());
+        assert!(parse_options(&codes(&["--nope", "x"])).is_err());
+    }
+
+    #[test]
+    fn writes_as_go_does() {
+        let text = go::pretty(&value(r#"{"b": [], "a": [1, {"x": {}}]}"#));
+        assert_eq!(text, "{\n    \"a\": [\n        1,\n        {\n            \"x\": {}\n        }\n    ],\n    \"b\": []\n}");
+
+        let (files, dir) = folder("escapes");
+        files.save("page", &Value::text("<b>R&D</b>")).unwrap();
+        assert_eq!(std::fs::read_to_string(format!("{dir}/page.json")).unwrap(), r#""\u003cb\u003eR\u0026D\u003c/b\u003e""#);
+        assert_eq!(files.load("page"), Ok(Value::text("<b>R&D</b>")));
+        let _ = std::fs::remove_dir_all(dir.as_str());
+    }
+
+    const CURRENT_PAGE: &str = r#"<html><script id="__NEXT_DATA__" type="application/json">{"buildId":"b1","props":{"pageProps":{"pageContent":{"implementation_year":"2027"}}}}</script></html>"#;
+
+    /// A handbook of FIT1045 and FIT2004 in 2027, which is the current one though 2028 is out too.
+    fn site() -> Canned {
+        let net = Canned::new();
+        net.page(
+            "https://handbook.monash.edu/sitemap.xml",
+            "<sitemap><loc>https://handbook.monash.edu/a.xml</loc><loc>https://handbook.monash.edu/b.xml</loc></sitemap>",
+        );
+        net.page(
+            "https://handbook.monash.edu/a.xml",
+            "<loc>https://handbook.monash.edu/2027/units/FIT2004</loc><loc>https://handbook.monash.edu/2027/units/FIT1045</loc>",
+        );
+        net.page(
+            "https://handbook.monash.edu/b.xml",
+            "<loc>https://handbook.monash.edu/2028/units/FIT1045</loc><loc>https://handbook.monash.edu/2028/units/FIT1099</loc>",
+        );
+        net.page("https://handbook.monash.edu/current/units/FIT1045", CURRENT_PAGE);
+        net
+    }
+
+    fn unit_page(code: &str, rule: &str) -> String {
+        format!(
+            r#"{{"pageProps": {{"pageContent": {{"code": "{code}", "title": "{code}", "implementation_year": "2027",
+            "credit_points": "6", "academic_org": {{"value": "IT"}}, "school": {{"value": "IT"}},
+            "unit_offering": [], "assessments": [], "enrolment_rules": [{{"description": "{rule}"}}]}}}}}}"#
+        )
+    }
+
+    fn options(choice: &str, content: &str) -> Options {
+        Options { choice: choice.to_string(), content: content.to_string() }
+    }
+
+    #[test]
+    fn finds_the_current_year() {
+        let splits = index::fetch_splits(&site()).unwrap();
+        assert_eq!(splits.len(), 1);
+        assert_eq!(splits["units"], codes(&["FIT1045", "FIT2004"]));
+        assert!(index::fetch_splits(&Canned::new()).is_err());
+    }
+
+    #[test]
+    fn runs_every_step() {
+        let (files, dir) = folder("steps");
+        let net = site();
+        net.page(&scrape::content_url("b1", "units", "FIT1045"), &unit_page("FIT1045", ""));
+        // Rate limited, then not JSON, then there
+        let late = unit_page("FIT2004", "PROHIBITION: FIT1045, FIT9999");
+        net.answer(
+            &scrape::content_url("b1", "units", "FIT2004"),
+            "",
+            vec![(429, r#"{"message": "Too Many Requests"}"#), (502, "<html>"), (200, late.as_str())],
+        );
+
+        run(&options("scrape", "units"), &net, &files).unwrap();
+        assert_eq!(net.pauses(), vec![Duration::from_secs(420), Duration::from_secs(420)]);
+        assert_eq!(files.load("units_failed"), Ok(Value::Null));
+
+        run(&options("format", "units"), &net, &files).unwrap();
+        // FIT9999 is gone from the handbook
+        assert_eq!(files.load("prohibition_candidates"), Ok(value(r#"[["FIT2004", "FIT1045"]]"#)));
+        assert_eq!(files.load("detected_year"), Ok(value(r#"{"implementation_year": "2027"}"#)));
+
+        let monplan = "https://mscv.apps.monash.edu";
+        let about = r#""references": [{"unitCode": "FIT2004"}]"#;
+        let both = format!(
+            r#"{{"courseErrors": [{{"title": "Prohibited unit", "description": "Not with FIT1045", {about}}},
+            {{"title": "Permission is required for this unit", "description": "", {about}}}]}}"#
+        );
+        let alone = format!(
+            r#"{{"courseErrors": [{{"title": "Have not passed enough units", "description": "Pass 1 of: FIT1008 or FIT1054", {about}}}]}}"#
+        );
+        net.answer(monplan, r#""unitCode":"FIT2004"},{"#, vec![(200, both.as_str())]);
+        net.answer(monplan, r#""unitCode":"FIT2004""#, vec![(500, ""), (200, alone.as_str())]);
+        net.answer(monplan, "", vec![(200, r#"{"courseErrors": []}"#)]);
+
+        run(&options("scrape", "requisites"), &net, &files).unwrap();
+        assert_eq!(net.pauses().len(), 3);
+        assert_eq!(net.pauses()[2], Duration::from_secs(10));
+
+        run(&options("process", "courses"), &net, &files).unwrap();
+        let processed = files.load("processed_units").unwrap();
+        let unit = processed.get("FIT2004").unwrap();
+        assert!(unit.get("assessments").is_none() && unit.get("handbook_requisites").is_none());
+        // The second file's other messages are dropped, so no permission is needed
+        let want = value(
+            r#"{"permission": false, "prohibitions": ["FIT1045"], "corequisites": [], "cp_required": 0,
+            "prerequisites": [{"NumReq": 1, "units": ["FIT1008", "FIT1054"]}]}"#,
+        );
+        assert_eq!(unit.get("requisites"), Some(&want));
+        assert_eq!(processed.get("FIT1045").and_then(|it| it.get("offerings")), Some(&Value::Null));
+        let _ = std::fs::remove_dir_all(dir.as_str());
+    }
+
+    #[test]
+    fn gives_up() {
+        let (files, dir) = folder("fails");
+        // No unit's page or MonPlan answers
+        let net = site();
+        assert!(run(&options("scrape", "units"), &net, &files).is_err());
+        assert_eq!(net.pauses().len(), 4);
+        assert_eq!(files.load("units_failed").unwrap().as_array().map(|it| it.len()), Some(2));
+
+        let failed = scrape::requisite_scrape(&net, &files, &[codes(&["FIT1045"])], "prerequisites", 2027);
+        assert_eq!(failed, Err("1 of 1 MonPlan requests failed".to_string()));
+        assert_eq!(net.pauses().len(), 6);
+        assert!(run(&options("scrape", "requisites"), &net, &files).is_err());
+        let _ = std::fs::remove_dir_all(dir.as_str());
+    }
+
+    #[test]
+    fn asks_monplan() {
+        let want = r#"{"advancedStanding":[],"courseInfo":{},"internationalStudent":false,"startYear":2027,"teachingPeriods":[{"code":"S1-01","intermission":false,"studyAbroad":false,"units":[{"placeholder":false,"unitCode":"FIT1045"}],"year":2027}]}"#;
+        assert_eq!(json::stringify(&scrape::request_payload(&codes(&["FIT1045"]), 2027)), want);
+        assert_eq!(
+            scrape::content_url("b1", "units", "FIT3175"),
+            "https://handbook.monash.edu/_next/data/b1/current/units/FIT3175.json?year=current&catchAll=current&catchAll=units&catchAll=FIT3175"
+        );
+    }
+}

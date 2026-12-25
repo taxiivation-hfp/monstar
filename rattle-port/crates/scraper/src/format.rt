@@ -1,0 +1,362 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! Cuts the handbook's pages down to what is used, from the `format` package.
+//!
+//! The scanner and the requisite groups are `requisites`'s. This converts JSON to its types and back.
+
+use crate::go;
+use json::Value;
+use requisites::scan::named_units;
+use requisites::{BoxKind, Container, Group, RuleBox, handbook_requisites};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// `strconv.Atoi`, or 0, for a string, and the whole part of a number.
+fn parse_int(value: &Value) -> i64 {
+    match value {
+        Value::String(text) => text.parse::<i64>().unwrap_or(0),
+        Value::Number(number) => *number as i64,
+        _ => 0,
+    }
+}
+
+fn digit(byte: u8) -> usize {
+    if byte.is_ascii_digit() { (byte - b'0') as usize } else { 0 }
+}
+
+/// `pullHandbookRequisites`: the units that a page prohibits, in its free text or its boxes. They are only
+/// candidates, for MonPlan to confirm.
+pub fn pull_handbook_requisites(unit: &Value) -> Result<BTreeSet<String>, String> {
+    let mut prohibitions = BTreeSet::new();
+    if unit.get("enrolment_rules").is_some() {
+        for rule in go::items(unit, "enrolment_rules")? {
+            let description = go::text(rule, "description")?;
+            if description.to_uppercase().contains("PROHIBITION") {
+                for code in named_units(description.as_bytes()) {
+                    prohibitions.insert(go::from_bytes(code));
+                }
+            }
+        }
+    }
+    if unit.get("requisites").is_some() {
+        for rule_box in go::items(unit, "requisites")? {
+            let kind = go::inner(rule_box, "requisite_type", "value")?;
+            match kind.as_str() {
+                Some("prohibitions") => {}
+                Some(_) => continue,
+                None => return Err("a requisite_type has no value".to_string()),
+            }
+            // As in Go, only the first container is read
+            if let Some(container) = go::items(rule_box, "container")?.first() {
+                for relationship in go::items(container, "relationships")? {
+                    // Such as "unit FIT1008"
+                    let item = go::inner(relationship, "academic_item", "value")?;
+                    match item.as_str().unwrap_or("").split_whitespace().nth(1) {
+                        Some(code) => prohibitions.insert(code.to_string()),
+                        None => return Err("an academic_item names no unit".to_string()),
+                    };
+                }
+            }
+        }
+    }
+    Ok(prohibitions)
+}
+
+fn container_from(value: &Value) -> Result<Container, String> {
+    go::need_object(value, "a requisite container")?;
+    let mut items = Vec::new();
+    for relationship in go::any_items(value, "relationships") {
+        go::need_object(relationship, "a relationship")?;
+        if let Some(code) = relationship.get("academic_item_code").and_then(|it| it.as_str()) {
+            items.push(code.as_bytes().to_vec());
+        }
+    }
+    let mut inner = Vec::new();
+    for container in go::any_items(value, "containers") {
+        inner.push(container_from(container)?);
+    }
+    let connector = value.get("parent_connector").and_then(|it| it.get("value")).and_then(|it| it.as_str());
+    Ok(Container { any: connector == Some("OR"), items, inner })
+}
+
+fn rule_box_from(value: &Value) -> Result<RuleBox, String> {
+    go::need_object(value, "a requisite box")?;
+    let kind = match value.get("requisite_type").and_then(|it| it.get("value")).and_then(|it| it.as_str()) {
+        Some("prohibitions") => BoxKind::Prohibitions,
+        Some("prerequisite") => BoxKind::Prerequisite,
+        Some("corequisite") => BoxKind::Corequisite,
+        _ => return Ok(RuleBox { kind: BoxKind::Other, containers: Vec::new() }),
+    };
+    let mut containers = Vec::new();
+    for container in go::any_items(value, "container") {
+        containers.push(container_from(container)?);
+    }
+    Ok(RuleBox { kind, containers })
+}
+
+/// Requisite groups as JSON. A group's units are null if there are none, since MonPlan's come from Go's
+/// `FindAllString`, which then gives nil.
+pub fn group_list(groups: Vec<Group>) -> Value {
+    let mut all = Vec::new();
+    for group in groups {
+        let units = group.units.into_iter().map(|code| Value::String(go::from_bytes(code))).collect();
+        all.push(go::map(vec![("NumReq", Value::Number(group.num_req as f64)), ("units", go::list(units))]));
+    }
+    Value::Array(all)
+}
+
+pub fn code_list(codes: Vec<Vec<u8>>) -> Value {
+    Value::Array(codes.into_iter().map(|code| Value::String(go::from_bytes(code))).collect())
+}
+
+/// `handbookRequisites`: the blocks that the handbook itself shows. They fill two gaps in MonPlan, which
+/// confirms prohibitions only between units that both still exist, and knows nothing of next year's new units.
+pub fn handbook_blocks(unit: &Value) -> Result<Value, String> {
+    let mut boxes = Vec::new();
+    for rule_box in go::any_items(unit, "requisites") {
+        boxes.push(rule_box_from(rule_box)?);
+    }
+    let handbook = handbook_requisites(&boxes);
+    Ok(go::map(vec![
+        ("prohibitions", code_list(handbook.prohibitions)),
+        ("prerequisites", group_list(handbook.prerequisites)),
+        ("corequisites", group_list(handbook.corequisites)),
+    ]))
+}
+
+fn format_offering(offering: &Value) -> Result<Value, String> {
+    if !matches!(offering, Value::Object(_)) {
+        return Ok(Value::Null);
+    }
+    Ok(go::map(vec![
+        ("name", go::field(offering, "display_name")),
+        ("location", go::inner(offering, "location", "value")?),
+        ("mode", go::inner(offering, "attendance_mode", "value")?),
+        ("period", go::inner(offering, "teaching_period", "value")?),
+    ]))
+}
+
+/// `possiblyExam`: the type that the handbook gives, or a guess from the name.
+fn assessment_type(assessment: &Value, name: &str) -> Result<String, String> {
+    match go::inner(assessment, "assessment_type", "value")? {
+        Value::String(kind) => return Ok(kind),
+        Value::Null => {}
+        _ => return Err("assessment_type isn't a string".to_string()),
+    }
+    let name = name.to_lowercase();
+    if name.contains("scheduled final assessment") {
+        return Ok("exam".to_string());
+    }
+    for kind in ["exam", "lab", "tutorial", "applied"] {
+        if name.contains(kind) {
+            return Ok(kind.to_string());
+        }
+    }
+    Ok("unknown".to_string())
+}
+
+fn format_assessment(assessment: &Value) -> Result<Value, String> {
+    if !matches!(assessment, Value::Object(_)) {
+        return Ok(Value::Null);
+    }
+    let name = go::text(assessment, "assessment_name")?;
+    Ok(go::map(vec![("name", Value::text(name)), ("type", Value::String(assessment_type(assessment, name)?))]))
+}
+
+/// `ExtractSCABand`: the last digit of `highest_sca_band`, which is a string or an object with a `value`.
+fn sca_band(unit: &Value) -> usize {
+    let band = go::field(unit, "highest_sca_band");
+    let text = match band.get("value") {
+        Some(value) => value.as_str(),
+        None => band.as_str(),
+    };
+    match text.unwrap_or("").as_bytes().last() {
+        Some(byte) => digit(*byte),
+        None => 0,
+    }
+}
+
+/// The first digit of a code such as FIT2004.
+fn level(unit: &Value) -> usize {
+    let code = unit.get("code").and_then(|it| it.as_str()).unwrap_or("").as_bytes();
+    if code.len() >= 4 { digit(code[3]) } else { 0 }
+}
+
+pub fn format_unit(unit: &Value, handbook_year: i64) -> Result<Value, String> {
+    let mut offerings = Vec::new();
+    for offering in go::items(unit, "unit_offering")? {
+        offerings.push(format_offering(offering)?);
+    }
+    let mut assessments = Vec::new();
+    for assessment in go::items(unit, "assessments")? {
+        assessments.push(format_assessment(assessment)?);
+    }
+    Ok(go::map(vec![
+        ("title", go::field(unit, "title")),
+        ("code", go::field(unit, "code")),
+        ("credit_points", go::field(unit, "credit_points")),
+        ("level", Value::Number(level(unit) as f64)),
+        ("sca_band", Value::Number(sca_band(unit) as f64)),
+        ("academic_org", go::inner(unit, "academic_org", "value")?),
+        ("school", go::inner(unit, "school", "value")?),
+        ("offerings", go::list(offerings)),
+        ("assessments", go::list(assessments)),
+        // Merged into the requisites by the process step
+        ("handbook_requisites", handbook_blocks(unit)?),
+        ("handbook_year", Value::Number(handbook_year as f64)),
+    ]))
+}
+
+/// What `FormatUnits` makes of the scrape.
+pub struct FormattedUnits {
+    pub units: BTreeMap<String, Value>,
+    pub year: String,
+    /// A unit, and then the units that its page prohibits and that still exist, for MonPlan to confirm. Go's are
+    /// in no fixed order.
+    pub prohibition_candidates: Vec<Vec<String>>,
+}
+
+/// `FormatUnits`. The caller writes the candidates to their file.
+pub fn format_units(pages: &[Value]) -> Result<FormattedUnits, String> {
+    // Every unit is stamped with the year of the first that has one
+    let mut year = "";
+    for page in pages {
+        year = page.get("implementation_year").and_then(|it| it.as_str()).unwrap_or("");
+        if !year.is_empty() {
+            println!("Detected implementation year: {year}");
+            break;
+        }
+    }
+    let Ok(handbook_year) = year.parse::<i64>() else {
+        return Err("No unit in the scrape says which handbook year it is from".to_string());
+    };
+
+    let mut units = BTreeMap::new();
+    for page in pages {
+        if let Some(code) = page.get("code").and_then(|it| it.as_str()) {
+            let unit = format_unit(page, handbook_year).map_err(|error| format!("{code}: {error}"))?;
+            units.insert(code.to_string(), unit);
+        }
+    }
+
+    let mut prohibition_candidates = Vec::new();
+    for page in pages {
+        if let Some(code) = page.get("code").and_then(|it| it.as_str()) {
+            let mut candidate = vec![code.to_string()];
+            for other in pull_handbook_requisites(page).map_err(|error| format!("{code}: {error}"))? {
+                if units.contains_key(&other) {
+                    candidate.push(other);
+                }
+            }
+            if candidate.len() > 1 {
+                prohibition_candidates.push(candidate);
+            }
+        }
+    }
+    Ok(FormattedUnits { units, year: year.to_string(), prohibition_candidates })
+}
+
+/// The indexed units with no page. Too many of them means that the scrape has holes: the sync takes a unit
+/// that is absent from the output as gone from the handbook, so that must not get so far.
+pub fn missing_units(indexed: &[String], units: &BTreeMap<String, Value>) -> Result<Vec<String>, String> {
+    let mut missing = Vec::new();
+    for code in indexed {
+        if !units.contains_key(code) {
+            missing.push(code.clone());
+        }
+    }
+    println!("{} of {} indexed units have no handbook page: {:?}", missing.len(), indexed.len(), missing);
+    if missing.len() * 100 > indexed.len() {
+        return Err("More than 1% of the indexed units are missing from the scrape".to_string());
+    }
+    Ok(missing)
+}
+
+/// `getMonashStructure`, for the containers of a course or an area of study. A `StructureElement` is a struct in
+/// Go, so its fields keep their order, and all but the title are left out if they are empty.
+fn structure_elements(containers: &[Value]) -> Result<Vec<Value>, String> {
+    let mut elements = Vec::new();
+    for element in containers {
+        if !matches!(element, Value::Object(_)) {
+            continue;
+        }
+        let mut fields = vec![("title", Value::text(go::text(element, "title")?))];
+        let description = go::text(element, "description")?;
+        if !description.is_empty() {
+            fields.push(("description", Value::text(description)));
+        }
+        let credit_points = parse_int(&go::field(element, "credit_points"));
+        if credit_points != 0 {
+            fields.push(("credit_points", Value::Number(credit_points as f64)));
+        }
+        let mut courses = BTreeMap::new();
+        for course in go::any_items(element, "relationship") {
+            if let Some(code) = course.get("academic_item_code").and_then(|it| it.as_str()) {
+                courses.insert(code.to_string(), Value::text(go::text(course, "academic_item_name")?));
+            }
+        }
+        if !courses.is_empty() {
+            fields.push(("courses", go::from_map(courses)));
+        }
+        let inner = structure_elements(go::any_items(element, "container"))?;
+        if !inner.is_empty() {
+            fields.push(("structure", Value::Array(inner)));
+        }
+        let connector = element.get("parent_connector").and_then(|it| it.get("label")).and_then(|it| it.as_str());
+        if let Some(label) = connector {
+            if !label.is_empty() {
+                fields.push(("parent_connector", Value::text(label)));
+            }
+        }
+        elements.push(Value::object(fields));
+    }
+    Ok(elements)
+}
+
+/// `FormatStructure`. Some courses have no course map.
+fn format_structure(item: &Value) -> Result<Value, String> {
+    match item.get("curriculumStructure") {
+        None => Ok(Value::Null),
+        Some(structure) => {
+            go::need_object(structure, "curriculumStructure")?;
+            Ok(go::list(structure_elements(go::any_items(structure, "container"))?))
+        }
+    }
+}
+
+pub fn format_aos(aos: &Value) -> Result<Value, String> {
+    Ok(go::map(vec![
+        ("title", go::field(aos, "title")),
+        ("code", go::field(aos, "code")),
+        ("study_level", go::field(aos, "study_level")),
+        ("credit_points", go::field(aos, "credit_points")),
+        ("handbook_description", go::field(aos, "handbook_description")),
+        ("aos_type", go::field(aos, "academic_item_type")),
+        ("school", go::inner(aos, "school", "name")?),
+        ("locations", go::field(aos, "aos_offering_locations")),
+        ("curriculum_structure", format_structure(aos)?),
+    ]))
+}
+
+pub fn format_course(course: &Value) -> Result<Value, String> {
+    Ok(go::map(vec![
+        ("title", go::field(course, "title")),
+        ("code", go::field(course, "code")),
+        ("abbreviated_name", go::field(course, "abbreviated_name")),
+        ("aqf_level", go::inner(course, "aqf_level", "label")?),
+        ("aos_type", go::field(course, "academic_item_type")),
+        ("school", go::inner(course, "school", "value")?),
+        ("structure", go::field(course, "structure")),
+        ("curriculum_structure", format_structure(course)?),
+    ]))
+}
+
+/// `FormatAOSs` and `FormatCourses`, by which formatter they are given. An item with no code is left out.
+pub fn format_all(pages: &[Value], format: fn(&Value) -> Result<Value, String>) -> Result<Value, String> {
+    let mut all = BTreeMap::new();
+    for page in pages {
+        if let Some(code) = page.get("code").and_then(|it| it.as_str()) {
+            all.insert(code.to_string(), format(page).map_err(|error| format!("{code}: {error}"))?);
+        }
+    }
+    Ok(go::from_map(all))
+}

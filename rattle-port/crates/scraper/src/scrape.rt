@@ -1,0 +1,269 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! The workers that fetch pages and MonPlan's answers: the second half of `scrape/handbook.go`, and
+//! `scrape/requisites.go`.
+//!
+//! Go's channels and wait group become `mpsc` and `thread::scope`.
+
+use crate::fetch::{Fetch, Request};
+use crate::go::{self, Files};
+use crate::index::{HANDBOOK_URL, Splits, codes_of, current_handbook};
+use json::Value;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+const WORKERS: usize = 10;
+const MONPLAN_URL: &str = "https://mscv.apps.monash.edu";
+const PASSES: usize = 5;
+const PASS_PAUSE_SECONDS: u64 = 7 * 60;
+const ATTEMPTS: usize = 3;
+const ATTEMPT_PAUSE_SECONDS: u64 = 10;
+
+/// What came of one item. In Go, each has a channel of its own.
+enum Outcome {
+    Page(Value),
+    /// The answer was null, which Go counts as neither a page nor a failure.
+    Nothing,
+    RateLimited(String),
+    Failed(String),
+}
+
+pub fn content_url(build_id: &str, category: &str, item: &str) -> String {
+    format!(
+        "{HANDBOOK_URL}/_next/data/{build_id}/current/{category}/{item}.json\
+         ?year=current&catchAll=current&catchAll={category}&catchAll={item}"
+    )
+}
+
+/// `getContent`. As in Go the status isn't looked at, since a refusal has a `message`.
+fn get_content<F: Fetch>(net: &F, item: &str, category: &str, build_id: &str) -> Outcome {
+    let request = Request::get(&content_url(build_id, category, item));
+    let answer = match net.send(&request) {
+        Ok(response) => go::parse(&response.body),
+        Err(error) => Err(error),
+    };
+    match answer {
+        Ok(Value::Null) => Outcome::Nothing,
+        Ok(Value::Object(fields)) => {
+            let data = Value::Object(fields);
+            if data.get("message").is_some() {
+                Outcome::RateLimited(item.to_string())
+            } else {
+                Outcome::Page(data)
+            }
+        }
+        _ => Outcome::Failed(item.to_string()),
+    }
+}
+
+/// `data["pageProps"]["pageContent"]`, or `None` if either is missing.
+fn page_content(data: &Value) -> Result<Option<Value>, String> {
+    let props = go::field(data, "pageProps");
+    if props == Value::Null {
+        return Ok(None);
+    }
+    go::need_object(&props, "pageProps")?;
+    let content = go::field(&props, "pageContent");
+    if content == Value::Null {
+        return Ok(None);
+    }
+    go::need_object(&content, "pageContent")?;
+    Ok(Some(content))
+}
+
+/// `parallelScrapeContent`: one pass over the items. It adds the pages to `raw_CATEGORY` and saves what failed,
+/// rate limited items first. It returns those too, where Go reads the file back.
+///
+/// Go goes on after a file error, with the last pass's failures. Here that ends the run.
+pub fn scrape_pass<F: Fetch>(
+    net: &F,
+    files: &Files,
+    items: &[String],
+    category: &str,
+    build_id: &str,
+) -> Result<Vec<String>, String> {
+    let raw_name = format!("raw_{category}");
+    let mut pages = files.load_or_empty(&raw_name)?;
+
+    let (results, outcomes) = mpsc::channel();
+    let per_worker = items.len() / WORKERS;
+    thread::scope(|scope| {
+        for idx in 0..WORKERS {
+            // The last worker takes the remainder
+            let end = if idx == WORKERS - 1 { items.len() } else { (idx + 1) * per_worker };
+            let part = &items[idx * per_worker..end];
+            let results = results.clone();
+            scope.spawn(move || {
+                for item in part {
+                    let _ = results.send(get_content(net, item, category, build_id));
+                }
+            });
+        }
+    });
+    // The receiver stops once every sender is gone
+    drop(results);
+
+    let mut failed = Vec::new();
+    let mut errors = Vec::new();
+    for outcome in outcomes {
+        match outcome {
+            Outcome::Page(data) => {
+                if let Some(content) = page_content(&data)? {
+                    pages.push(content);
+                }
+            }
+            Outcome::Nothing => {}
+            Outcome::RateLimited(item) => failed.push(item),
+            Outcome::Failed(item) => errors.push(item),
+        }
+    }
+    failed.extend(errors);
+
+    println!("Done {}", pages.len());
+    files.save(&raw_name, &go::list(pages))?;
+    files.save(&format!("{category}_failed"), &go::text_list(&failed))?;
+    Ok(failed)
+}
+
+/// `HandbookScrape`. Units are retried until none fail. Areas of study and courses get one more pass, whose
+/// failures are dropped, as in Go.
+pub fn handbook_scrape<F: Fetch>(
+    net: &F,
+    files: &Files,
+    splits: &Splits,
+    category: &str,
+    fresh: bool,
+) -> Result<(), String> {
+    println!("Scraping from handbook: {category}");
+    if fresh {
+        files.remove(&format!("raw_{category}"))?;
+    }
+
+    // The build id is read before every pass, in case the site was redeployed since the last one
+    let units = codes_of(splits, "units");
+    let pass = |items: &[String]| -> Result<Vec<String>, String> {
+        let first = units.first().ok_or_else(|| "the index has no units".to_string())?;
+        let (_, build_id) = current_handbook(net, first)
+            .map_err(|error| format!("Could not read the handbook build id: {error}"))?;
+        scrape_pass(net, files, items, category, &build_id)
+    };
+
+    match category {
+        "units" => {
+            let mut failed = units.clone();
+            for attempt in 1..=PASSES {
+                if failed.is_empty() {
+                    break;
+                }
+                if attempt > 1 {
+                    println!("{} units failed. Starting the 7-minute pause...", failed.len());
+                    net.pause(Duration::from_secs(PASS_PAUSE_SECONDS));
+                }
+                println!("Scraping attempt {attempt}...");
+                failed = pass(&failed)?;
+            }
+            if !failed.is_empty() {
+                return Err(format!("{} units still failed after {} attempts", failed.len(), PASSES));
+            }
+        }
+        "aos" | "courses" => {
+            let failed = pass(&codes_of(splits, category))?;
+            println!("Starting the 7-minute pause...");
+            net.pause(Duration::from_secs(PASS_PAUSE_SECONDS));
+            pass(&failed)?;
+        }
+        _ => println!("Invalid category"),
+    }
+    Ok(())
+}
+
+/// `createRequestPayload`: a plan with these units in one semester, which MonPlan then checks.
+pub fn request_payload(unit_codes: &[String], year: i64) -> Value {
+    let mut units = Vec::new();
+    for code in unit_codes {
+        units.push(go::map(vec![("unitCode", Value::text(code.as_str())), ("placeholder", Value::Bool(false))]));
+    }
+    let period = go::map(vec![
+        ("year", Value::Number(year as f64)),
+        ("code", Value::text("S1-01")),
+        ("units", Value::Array(units)),
+        ("intermission", Value::Bool(false)),
+        ("studyAbroad", Value::Bool(false)),
+    ]);
+    go::map(vec![
+        ("startYear", Value::Number(year as f64)),
+        ("advancedStanding", Value::Array(Vec::new())),
+        ("internationalStudent", Value::Bool(false)),
+        ("courseInfo", Value::Object(Vec::new())),
+        ("teachingPeriods", Value::Array(vec![period])),
+    ])
+}
+
+fn post_request<F: Fetch>(net: &F, unit_codes: &[String], year: i64) -> Result<Value, String> {
+    let body = json::stringify(&request_payload(unit_codes, year));
+    let response = net.send(&Request::post(MONPLAN_URL, body))?;
+    if response.status != 200 {
+        return Err(format!("MonPlan answered {}", response.status));
+    }
+    let answer = go::parse(&response.body)?;
+    if answer != Value::Null {
+        go::need_object(&answer, "MonPlan's answer")?;
+    }
+    Ok(answer)
+}
+
+fn post_with_retries<F: Fetch>(net: &F, unit_codes: &[String], year: i64) -> Result<Value, String> {
+    let mut answer = post_request(net, unit_codes, year);
+    for _ in 1..ATTEMPTS {
+        if answer.is_ok() {
+            break;
+        }
+        net.pause(Duration::from_secs(ATTEMPT_PAUSE_SECONDS));
+        answer = post_request(net, unit_codes, year);
+    }
+    answer
+}
+
+/// `RequisiteScrape`: one request for each list of units, saved as `raw_NAME`.
+///
+/// Any request that failed ends the run. Its unit would come out with no requisites, and the next sync would
+/// wipe the ones it has.
+pub fn requisite_scrape<F: Fetch>(
+    net: &F,
+    files: &Files,
+    unit_lists: &[Vec<String>],
+    name: &str,
+    year: i64,
+) -> Result<(), String> {
+    let (results, answers) = mpsc::channel();
+    thread::scope(|scope| {
+        for idx in 0..WORKERS {
+            let part = &unit_lists[idx * unit_lists.len() / WORKERS..(idx + 1) * unit_lists.len() / WORKERS];
+            let results = results.clone();
+            scope.spawn(move || {
+                for unit_codes in part {
+                    let answer = post_with_retries(net, unit_codes, year);
+                    if let Err(error) = &answer {
+                        println!("Error for unit {unit_codes:?}: {error}");
+                    }
+                    let _ = results.send(answer);
+                }
+            });
+        }
+    });
+    drop(results);
+
+    let mut responses = Vec::new();
+    let mut failed = 0;
+    for answer in answers {
+        match answer {
+            Ok(response) => responses.push(response),
+            Err(_) => failed += 1,
+        }
+    }
+    if failed > 0 {
+        return Err(format!("{} of {} MonPlan requests failed", failed, unit_lists.len()));
+    }
+    files.save(&format!("raw_{name}"), &go::list(responses))
+}

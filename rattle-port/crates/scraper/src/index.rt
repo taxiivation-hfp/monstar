@@ -1,0 +1,159 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! Which items the handbook has, and which year is current: the first half of `scrape/handbook.go`.
+
+use crate::fetch::{Fetch, get};
+use crate::go::{self, Files};
+use json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const HANDBOOK_URL: &str = "https://handbook.monash.edu";
+const CATEGORIES: [&str; 3] = ["units", "courses", "aos"];
+
+/// Codes by "year/category", such as "2027/units".
+pub type Index = BTreeMap<String, BTreeSet<String>>;
+
+/// The sorted codes of the current year by category.
+pub type Splits = BTreeMap<String, Vec<String>>;
+
+/// Every match of `<loc>([^<]+)</loc>`.
+fn sitemap_locs(page: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = page;
+    while let Some(at) = rest.find("<loc>") {
+        rest = &rest[at + 5..];
+        if let Some(end) = rest.find('<') {
+            if end > 0 && rest[end..].starts_with("</loc>") {
+                found.push(&rest[..end]);
+            }
+        }
+    }
+    found
+}
+
+/// The "year/category" and the code in `https://handbook.monash.edu/2027/units/FIT3175`.
+fn handbook_item(url: &str) -> Option<(String, String)> {
+    let path = url.strip_prefix(HANDBOOK_URL)?.strip_prefix("/")?;
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let (year, category, code) = (parts[0], parts[1], parts[2]);
+    let is_year = year.len() == 4 && year.bytes().all(|b: u8| b.is_ascii_digit());
+    let is_code = !code.is_empty() && code.bytes().all(|b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !is_year || !is_code || !CATEGORIES.iter().any(|it| *it == category) {
+        return None;
+    }
+    Some((format!("{year}/{category}"), code.to_string()))
+}
+
+/// The sitemap repeats some items, so the codes are kept as sets.
+pub fn add_sitemap_items(page: &str, index: &mut Index) {
+    for loc in sitemap_locs(page) {
+        if let Some((key, code)) = handbook_item(loc) {
+            index.entry(key).or_default().insert(code);
+        }
+    }
+}
+
+pub fn fetch_index<F: Fetch>(net: &F) -> Result<Index, String> {
+    let root = get(net, &format!("{HANDBOOK_URL}/sitemap.xml"))?;
+    let mut index = Index::new();
+    for page in sitemap_locs(&root) {
+        add_sitemap_items(&get(net, page)?, &mut index);
+    }
+    Ok(index)
+}
+
+/// Reads the year of the "current" handbook and the site's Next.js build id from one unit page. The build id
+/// is part of every data URL, and changes whenever the site is redeployed.
+pub fn current_handbook<F: Fetch>(net: &F, unit: &str) -> Result<(String, String), String> {
+    let page = get(net, &format!("{HANDBOOK_URL}/current/units/{unit}"))?;
+    let embedded = page
+        .split_once("<script id=\"__NEXT_DATA__\" type=\"application/json\">")
+        .and_then(|(_, rest)| rest.split_once("</script>"));
+    let Some((text, _)) = embedded else {
+        return Err(format!("no page data in the handbook page for {unit}"));
+    };
+    let data = go::parse(text)?;
+    let content = data.get("props").and_then(|it| it.get("pageProps")).and_then(|it| it.get("pageContent"));
+    let year = content.and_then(|it| it.get("implementation_year")).and_then(|it| it.as_str()).unwrap_or("");
+    let build_id = data.get("buildId").and_then(|it| it.as_str()).unwrap_or("");
+    if year.is_empty() || build_id.is_empty() {
+        return Err(format!("the handbook page for {unit} has no year or build id"));
+    }
+    Ok((year.to_string(), build_id.to_string()))
+}
+
+/// A unit in both of the two newest handbooks. "current" is one of them, so it has a page there, and that page
+/// says which year "current" is.
+fn probe(index: &Index) -> Result<String, String> {
+    let years: Vec<&str> = index.keys().filter_map(|key| key.strip_suffix("/units")).collect();
+    if years.is_empty() {
+        return Err("the handbook sitemap lists no units".to_string());
+    }
+    let latest = &index[&format!("{}/units", years[years.len() - 1])];
+    let previous = &index[&format!("{}/units", years[years.len().saturating_sub(2)])];
+    for code in latest {
+        if previous.contains(code) {
+            return Ok(code.clone());
+        }
+    }
+    // Go asks for the page of "" here, which fails too
+    Err("no unit is in both of the newest handbooks".to_string())
+}
+
+/// `processMonashIndex`
+pub fn fetch_splits<F: Fetch>(net: &F) -> Result<Splits, String> {
+    let index = fetch_index(net)?;
+    let (year, _) = current_handbook(net, &probe(&index)?)?;
+    println!("The current handbook is {year}");
+
+    let mut splits = Splits::new();
+    for category in CATEGORIES {
+        if let Some(codes) = index.get(&format!("{year}/{category}")) {
+            splits.insert(category.to_string(), codes.iter().cloned().collect());
+        }
+    }
+    if !splits.contains_key("units") {
+        return Err(format!("the handbook sitemap lists no units for {year}"));
+    }
+    Ok(splits)
+}
+
+fn load_splits(files: &Files) -> Result<Splits, String> {
+    let mut splits = Splits::new();
+    match files.load("content_splits")? {
+        Value::Object(fields) => {
+            for (category, codes) in fields {
+                splits.insert(category, go::texts(&codes)?);
+            }
+            Ok(splits)
+        }
+        _ => Err("content_splits isn't an object".to_string()),
+    }
+}
+
+/// `InitialiseContentSplits`: loads the index, or makes it if there is none that can be read.
+pub fn content_splits<F: Fetch>(net: &F, files: &Files) -> Result<Splits, String> {
+    if let Ok(splits) = load_splits(files) {
+        return Ok(splits);
+    }
+    println!("Getting new index...");
+    let splits = fetch_splits(net).map_err(|error| format!("Could not get the handbook index: {error}"))?;
+    let mut fields = BTreeMap::new();
+    for (category, codes) in &splits {
+        fields.insert(category.clone(), go::text_list(codes));
+    }
+    files.save("content_splits", &go::from_map(fields))?;
+    println!("Got new index!");
+    Ok(splits)
+}
+
+/// The codes of a category, which may have none.
+pub fn codes_of(splits: &Splits, category: &str) -> Vec<String> {
+    match splits.get(category) {
+        Some(codes) => codes.clone(),
+        None => Vec::new(),
+    }
+}

@@ -1,0 +1,237 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! What the scraper gets from Go itself: maps with sorted keys, type assertions, and `encoding/json`.
+//!
+//! A failed assertion panics in Go. Here it is an `Err`, which ends the run just the same.
+
+use json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+
+/// A Go map, whose keys are written sorted. `Value::object` is for a struct, which keeps its order.
+pub fn map(fields: Vec<(&str, Value)>) -> Value {
+    let mut all = BTreeMap::new();
+    for (key, value) in fields {
+        all.insert(key.to_string(), value);
+    }
+    from_map(all)
+}
+
+pub fn from_map(fields: BTreeMap<String, Value>) -> Value {
+    Value::Object(fields.into_iter().collect())
+}
+
+fn sorted(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => {
+            let mut all = BTreeMap::new();
+            for (key, field) in fields {
+                all.insert(key, sorted(field));
+            }
+            from_map(all)
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
+        other => other,
+    }
+}
+
+/// `json.Unmarshal` into maps, so its keys come out sorted.
+pub fn parse(text: &str) -> Result<Value, String> {
+    match json::parse(text) {
+        Ok(value) => Ok(sorted(value)),
+        Err(error) => Err(format!("bad JSON at byte {}: {}", error.at, error.message)),
+    }
+}
+
+/// A slice that starts out nil, and so is null in JSON if nothing was appended.
+pub fn list(items: Vec<Value>) -> Value {
+    if items.is_empty() { Value::Null } else { Value::Array(items) }
+}
+
+pub fn text_list(texts: &[String]) -> Value {
+    list(texts.iter().map(|text| Value::text(text.as_str())).collect())
+}
+
+/// Reads a `[]string`, where null is an empty one.
+pub fn texts(value: &Value) -> Result<Vec<String>, String> {
+    let mut all = Vec::new();
+    match value {
+        Value::Null => {}
+        Value::Array(items) => {
+            for item in items {
+                match item.as_str() {
+                    Some(text) => all.push(text.to_string()),
+                    None => return Err("expected a string in a list".to_string()),
+                }
+            }
+        }
+        _ => return Err("expected a list of strings".to_string()),
+    }
+    Ok(all)
+}
+
+/// `value[key]`, where a missing key gives nil.
+pub fn field(value: &Value, key: &str) -> Value {
+    match value.get(key) {
+        Some(found) => found.clone(),
+        None => Value::Null,
+    }
+}
+
+/// `value[key].(map[string]interface{})[inner]`
+pub fn inner(value: &Value, key: &str, inner: &str) -> Result<Value, String> {
+    match value.get(key) {
+        Some(object) if matches!(object, Value::Object(_)) => Ok(field(object, inner)),
+        _ => Err(format!("{key} isn't an object")),
+    }
+}
+
+/// `value[key].(string)`
+pub fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+    value.get(key).and_then(|it| it.as_str()).ok_or_else(|| format!("{key} isn't a string"))
+}
+
+/// `value[key].([]interface{})`
+pub fn items<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], String> {
+    value.get(key).and_then(|it| it.as_array()).ok_or_else(|| format!("{key} isn't a list"))
+}
+
+/// `value[key].([]interface{})` with an `ok` that is ignored.
+pub fn any_items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    match value.get(key) {
+        Some(Value::Array(items)) => items.as_slice(),
+        _ => &[],
+    }
+}
+
+pub fn need_object(value: &Value, what: &str) -> Result<(), String> {
+    match value {
+        Value::Object(_) => Ok(()),
+        _ => Err(format!("{what} isn't an object")),
+    }
+}
+
+/// Text that `requisites` gives back as bytes. It cuts only at ASCII, so it stays UTF-8.
+pub fn from_bytes(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+/// `json.MarshalIndent(value, "", "    ")`
+pub fn pretty(value: &Value) -> String {
+    let mut out = String::new();
+    write_pretty(value, 0, &mut out);
+    out
+}
+
+fn new_line(depth: usize, out: &mut String) {
+    out.push('\n');
+    for _ in 0..depth {
+        out.push_str("    ");
+    }
+}
+
+fn write_pretty(value: &Value, depth: usize, out: &mut String) {
+    match value {
+        Value::Array(items) if !items.is_empty() => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                new_line(depth + 1, out);
+                write_pretty(item, depth + 1, out);
+            }
+            new_line(depth, out);
+            out.push(']');
+        }
+        Value::Object(fields) if !fields.is_empty() => {
+            out.push('{');
+            for (i, (key, item)) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                new_line(depth + 1, out);
+                out.push_str(&json::stringify(&Value::text(key.as_str())));
+                out.push_str(": ");
+                write_pretty(item, depth + 1, out);
+            }
+            new_line(depth, out);
+            out.push('}');
+        }
+        _ => out.push_str(&json::stringify(value)),
+    }
+}
+
+/// Go escapes these for HTML. In JSON they are only ever inside a string.
+fn escaped(text: &str) -> String {
+    text.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u{2028}", "\\u2028")
+        .replace("\u{2029}", "\\u2029")
+}
+
+/// The `data` folder.
+pub struct Files {
+    dir: String,
+}
+
+impl Files {
+    pub fn new(dir: &str) -> Files {
+        Files { dir: dir.to_string() }
+    }
+
+    fn path(&self, name: &str) -> String {
+        format!("{}/{}.json", self.dir, name)
+    }
+
+    pub fn create_folder(&self) -> Result<(), String> {
+        fs::create_dir_all(self.dir.as_str()).map_err(|error| format!("{}: {}", self.dir, error))
+    }
+
+    pub fn load(&self, name: &str) -> Result<Value, String> {
+        let path = self.path(name);
+        let text = fs::read_to_string(path.as_str()).map_err(|error| format!("{path}: {error}"))?;
+        parse(&text).map_err(|error| format!("{path}: {error}"))
+    }
+
+    /// A list, where no file, an empty file and null all mean an empty one.
+    pub fn load_or_empty(&self, name: &str) -> Result<Vec<Value>, String> {
+        let path = self.path(name);
+        if !fs::exists(path.as_str()).map_err(|error| format!("{path}: {error}"))? {
+            return Ok(Vec::new());
+        }
+        let text = fs::read_to_string(path.as_str()).map_err(|error| format!("{path}: {error}"))?;
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        match parse(&text) {
+            Ok(Value::Array(items)) => Ok(items),
+            Ok(Value::Null) => Ok(Vec::new()),
+            Ok(_) => Err(format!("{path} isn't a list")),
+            Err(error) => Err(format!("{path}: {error}")),
+        }
+    }
+
+    pub fn save(&self, name: &str, value: &Value) -> Result<(), String> {
+        self.write(name, &json::stringify(value))
+    }
+
+    pub fn save_pretty(&self, name: &str, value: &Value) -> Result<(), String> {
+        self.write(name, &pretty(value))
+    }
+
+    fn write(&self, name: &str, text: &str) -> Result<(), String> {
+        let path = self.path(name);
+        fs::write(path.as_str(), escaped(text)).map_err(|error| format!("{path}: {error}"))
+    }
+
+    /// It is fine if there is no such file.
+    pub fn remove(&self, name: &str) -> Result<(), String> {
+        let path = self.path(name);
+        match fs::remove_file(path.as_str()) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!("{path}: {error}")),
+            _ => Ok(()),
+        }
+    }
+}
