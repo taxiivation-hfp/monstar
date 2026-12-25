@@ -202,6 +202,14 @@ func getContent(item string, category string, buildID string, results chan map[s
 	}
 	defer response.Body.Close()
 
+	// An error page can be valid JSON too. A 404 is no reason to retry: a few
+	// indexed items have no page, and the format step counts those.
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusNotFound {
+		results <- nil
+		failures <- item
+		return
+	}
+
 	var data map[string]interface{}
 	decoder := json.NewDecoder(response.Body)
 	if err := decoder.Decode(&data); err != nil {
@@ -404,36 +412,21 @@ func HandbookScrape(category string, fresh bool) {
 	}
 
 	switch category {
-	case "units":
-		// Scrape units and retry whatever errored or got rate limited.
-		unitsFailed := contentSplits["units"]
-		for idx := 1; idx <= 5 && len(unitsFailed) > 0; idx++ {
+	case "units", "aos", "courses":
+		// Scrape the items and retry whatever errored or got rate limited.
+		itemsFailed := contentSplits[category]
+		for idx := 1; idx <= 5 && len(itemsFailed) > 0; idx++ {
 			if idx > 1 {
-				fmt.Printf("%d units failed. Starting the 7-minute pause...\n", len(unitsFailed))
+				fmt.Printf("%d %s failed. Starting the 7-minute pause...\n", len(itemsFailed), category)
 				time.Sleep(duration)
 			}
 			fmt.Printf("Scraping attempt %d...\n", idx)
-			scrape(unitsFailed)
-			unitsFailed, _ = loadFailedItems(category)
+			scrape(itemsFailed)
+			itemsFailed, _ = loadFailedItems(category)
 		}
-		if len(unitsFailed) > 0 {
-			log.Fatalf("%d units still failed after 5 attempts", len(unitsFailed))
+		if len(itemsFailed) > 0 {
+			log.Fatalf("%d %s still failed after 5 attempts", len(itemsFailed), category)
 		}
-
-	case "aos":
-		scrape(contentSplits["aos"])
-		itemsFailed, _ := loadFailedItems(category)
-		fmt.Println("Starting the 7-minute pause...")
-		time.Sleep(duration)
-		scrape(itemsFailed)
-
-	case "courses":
-
-		scrape(contentSplits["courses"])
-		coursesFailed, _ := loadFailedItems(category)
-		fmt.Println("Starting the 7-minute pause...")
-		time.Sleep(duration)
-		scrape(coursesFailed)
 
 	default:
 		fmt.Println("Invalid category")
