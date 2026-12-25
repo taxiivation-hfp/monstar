@@ -1,9 +1,9 @@
 -- What the loops of src/ rest on. `rows` stands for the table: these steps never look inside it.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
-from Rattle.periods.specs use full_in, insert, member, rank_in, same, short_in, without
+from Rattle.periods.specs use full_in, insert, member, rank_in, same, short_in, units, without
 from Rattle.periods.specs.Laws use same-eq
 from native.Bool use eqb
-from native.List use drop, get_elem?, take
+from native.List use drop, get_elem?, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
 from std.Option use some
@@ -176,3 +176,7 @@ minus-new kept x (d ∷ ds) = go (same d x) refl (minus-new kept x ds)
           member-more d x kept ∙ ap (member d kept ||◌) (same-sym x d ∙ e) ∙ or-false (member d kept) in
         ap (λ b. cond b (minus (kept ++ [ x ]) ds) (d ∷ minus (kept ++ [ x ]) ds)) known
         ∙ ap (λ rest. cond (member d kept) rest (d ∷ rest)) later
+
+pub units-none : (text : List ℕ) → length text ≡ 0 → units text ≡ 0
+units-none [] h = refl
+units-none (b ∷ bs) h = absurd (omega h)

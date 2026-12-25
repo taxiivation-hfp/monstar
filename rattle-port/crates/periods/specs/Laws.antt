@@ -1,11 +1,10 @@
--- Not checked by any tool yet.
 -- What a reader of the unit cards can rely on.
 -- Not proved: that `short_period_names` never repeats a name. It is false for an unknown period that
 -- is spelled like a short name, such as "Sem 1" beside "First semester".
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.periods.specs use
     distinct, full_in, full_name, insert, is_before, member, rank, rank_in, same, short_in, short_name,
-    short_period_names, shows_before, sort_onto, table, without
+    short_period_names, shows_before, sort_onto, table, units, without
 from native.Bool use eqb, leb, ltb
 from native.List use length, length-map
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -118,7 +117,7 @@ shows_before-one-way : (a b : ℕ × ℕ) → shows_before a b ≡ true → show
 shows_before-one-way a b h = grind
 
 pub before-one-way : (a b : List ℕ) → is_before a b ≡ true → is_before b a ≡ false
-before-one-way a b = shows_before-one-way (length a, rank a) (length b, rank b)
+before-one-way a b = shows_before-one-way (units a, rank a) (units b, rank b)
 
 mod _ (before : List ℕ → List ℕ → Bool) where
   -- No name comes ahead of the one that shows just before it.

@@ -2,13 +2,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.periods.crate.given use
-    contains-given, distinct-given, full_name-given, insert-given, rank-given, short_name-given, short_period_names-given
-from Rattle.periods.specs use distinct as once_each, full_in, insert as put_in, is_before, member, rank_in, short_in, short_name as short_of, sort_onto, table
+    contains-given, distinct-given, full_name-given, insert-given, rank-given, short_name-given, short_period_names-given,
+    units-given
+from Rattle.periods.specs use distinct as once_each, full_in, insert as put_in, is_before, member, rank_in, short_in, short_name as short_of, sort_onto, table, units as units_of
 from Rattle.periods.specs.Steps use minus
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
-    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc, map
@@ -57,4 +58,11 @@ short_period_names = record {
 abbrev pub distinct {𝓁} : distinct-given {𝓁, _}
 distinct = record {
   loop-name = λ now. now.kept ++ minus now.kept (once_each now.name-iterator) ≡ once_each now.names.now;
+}
+
+abbrev pub units {𝓁} : units-given {𝓁, _}
+units = record {
+  loop-byte = λ now.
+      (length now.text.now < 2 ^ 64) × (now.count + units_of now.byte-iterator ≡ units_of now.text.now)
+      × (now.count + 2 * length now.byte-iterator ≤ 2 * length now.text.now);
 }

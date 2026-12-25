@@ -1,8 +1,6 @@
-// Not checked by any tool yet.
 //! Teaching period names, from `teaching-periods.ts`.
 //!
-//! An offering here is just its period's name. Lengths count bytes where the original counts UTF-16
-//! units, which is the same for ASCII.
+//! An offering here is just its period's name.
 
 #![targets("x86_64-linux")]
 
@@ -103,12 +101,35 @@ fn rank(short: &str) -> usize
     at
 }
 
+/// JavaScript's `length` of a text: its UTF-16 units.
+#[total]
+pub fn units(text: &str) -> u128
+    ensures { result ≡ specs.units text.now }
+{
+    let bytes = text.as_bytes();
+    if bytes.len() == 0 {
+        return 0;
+    }
+    let mut count: u128 = 0;
+    for &byte in bytes {
+        count += if 128 <= byte && byte < 192 {
+            0
+        } else if 240 <= byte {
+            2
+        } else {
+            1
+        };
+    }
+    count
+}
+
 /// Whether `a` shows ahead of `b`: the shorter one, then the one listed first.
 #[total]
 pub fn is_before(a: &str, b: &str) -> bool
     ensures { result ≡ specs.is_before a.now b.now }
 {
-    a.len() < b.len() || (a.len() == b.len() && rank(a) < rank(b))
+    let (width_a, width_b) = (units(a), units(b));
+    width_a < width_b || (width_a == width_b && rank(a) < rank(b))
 }
 
 #[total]

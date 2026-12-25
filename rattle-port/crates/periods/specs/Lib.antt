@@ -1,7 +1,6 @@
--- Not checked by any tool yet.
 -- What `periods` promises. A name is the list of its bytes.
-from Prim.Native.Nat use suc, zero, ℕ
-from native.Bool use eqb, ltb
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌∷◌
@@ -88,11 +87,21 @@ full_name = full_in table
 abbrev pub rank : List ℕ → ℕ
 rank = rank_in table
 
+-- What a byte of UTF-8 adds to the length in UTF-16 units: a character's first byte adds 1, or 2 if it starts one of
+-- four bytes, and the bytes after it add nothing.
+abbrev pub width : ℕ → ℕ
+width b = cond (leb 128 b && ltb b 192) 0 (cond (leb 240 b) 2 1)
+
+-- JavaScript's `length`
+abbrev pub units : List ℕ → ℕ
+units [] = 0
+units (b ∷ bs) = width b + units bs
+
 abbrev pub shows_before : (ℕ × ℕ) → (ℕ × ℕ) → Bool
 shows_before a b = ltb a.0 b.0 || (eqb a.0 b.0 && ltb a.1 b.1)
 
 abbrev pub is_before : List ℕ → List ℕ → Bool
-is_before a b = shows_before (length a, rank a) (length b, rank b)
+is_before a b = shows_before (units a, rank a) (units b, rank b)
 
 abbrev pub member : List ℕ → List (List ℕ) → Bool
 member name [] = false

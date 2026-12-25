@@ -11,7 +11,8 @@ from Rattle.periods.crate.needs use
 from Rattle.periods.specs use is_before, same, table
 from Rattle.periods.specs.Laws use names-bound
 from Rattle.periods.specs.Steps use
-    full-hit, full-next, minus-known, minus-new, minus-none, put-next, rank-hit, rank-next, row-at, short-hit, short-next
+    full-hit, full-next, minus-known, minus-new, minus-none, put-next, rank-hit, rank-next, row-at, short-hit, short-next,
+    units-none
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -29,7 +30,7 @@ text-is-same (x ∷ xs) [] = refl
 text-is-same (x ∷ xs) (y ∷ ys) = grind (text-is-same xs ys)
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of_length-le, minus-known, minus-new,
-    minus-none, names-bound, take_next, text-is-same)
+    minus-none, names-bound, units-none, take_next, text-is-same)
 
 -- ---- The table. A tactic would open all its 46 rows, so these are written out.
 
