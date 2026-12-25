@@ -66,13 +66,26 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await page.locator('app-navbar .navbar-brand').waitFor();
   };
   const check = async (name, run) => {
+    // What an earlier check picked or broke must not reach this one
+    await page
+      .evaluate(() => {
+        for (const key of [
+          'selectedFaculty',
+          'selectedSemesters',
+          'selectedCampuses',
+          'sortBy',
+        ])
+          localStorage.removeItem(key);
+        sessionStorage.removeItem('demo-fail');
+      })
+      .catch(() => {}); // The first page has no storage yet
     problems.length = 0;
     let error = '';
     try {
       const note = await run();
       results.push({ size, name, ok: true, note, problems: [...problems] });
     } catch (e) {
-      error = e.message.split('\n').slice(0, 3).join(' ');
+      error = e.message.replace(/\s+/g, ' ').slice(0, 900);
       await shot(`FAILED-${name.replace(/\W+/g, '-')}`).catch(() => {});
       results.push({ size, name, ok: false, error, problems: [...problems] });
     }
@@ -139,14 +152,17 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('teaching period, campus and sort menus', async () => {
+    await go('list');
+    await total();
     await page.locator('p-multiselect').first().click();
     await page.locator('.p-multiselect-items').waitFor();
     await shot('list-periods');
     await page
       .locator('.p-multiselect-item', { hasText: 'Research quarter 1' })
       .click();
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    // Escape does not close it on a touch screen, and it can cover the button
+    await page.locator('h1').click();
+    await page.locator('.p-multiselect-panel').waitFor({ state: 'detached' });
     const quarter = await total();
     await page.locator('button.clear').click();
     await page.waitForTimeout(500);
@@ -159,6 +175,8 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('search', async () => {
+    await go('list');
+    await total();
     await page.locator('#searchInput').fill('algorithms');
     await page.waitForTimeout(1200);
     const found = await total();
@@ -196,8 +214,6 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     expect(new Set(seen).size === seen.length, `a count per key, not ${seen}`);
     expect(seen.at(-1) === '1 unit', `1 unit, not ${seen.at(-1)}`);
     expect(asked === 0, `no request to the server, not ${asked}`);
-    reviewsBefore = parseInt(await card3171.innerText(), 10);
-
     await page.locator('#searchInput').fill('fit20');
     await page.waitForTimeout(600);
     await shot('instant');
@@ -279,6 +295,8 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('review sort keeps its selection (#522)', async () => {
+    await go('unit/fit3171');
+    await page.locator('app-review-card .review-card').first().waitFor();
     await page.getByRole('button', { name: 'Sort' }).click();
     const options = page.locator('.p-listbox-item');
     await options.nth(1).click();
@@ -389,6 +407,8 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('write a review', async () => {
+    await go('list?search=fit3171');
+    reviewsBefore = parseInt(await card3171.innerText(), 10);
     await openForm();
     await page.locator('#reviewTitle').fill('Checked by a robot');
     await page.waitForTimeout(400);
@@ -427,12 +447,11 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await card3171
       .filter({ hasText: `${reviewsBefore + 1} reviews` })
       .waitFor();
-    await go('unit/fit3171');
-    await page.locator('app-review-card .review-card').first().waitFor();
     return `${reviewsBefore} before`;
   });
 
   await check('like a review', async () => {
+    await go('unit/fit3171');
     const card = page
       .locator('app-review-card')
       .filter({ hasNotText: 'demo_student' })
@@ -453,6 +472,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('notifications', async () => {
+    await go('unit/fit3171');
     const cards = page.locator('app-notification-card');
     await page.locator('.bell').click();
     await cards.first().waitFor();
@@ -471,12 +491,15 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
       sessionStorage.setItem('demo-fail', 'POST /notifications/clear')
     );
     await page.locator('.panel .clear').click();
-    await page.getByText('Notifications not cleared').first().waitFor();
+    const toast = page.getByText('Notifications not cleared').first();
+    await toast.waitFor();
     await page.waitForTimeout(500);
     await shot('notifications-failed');
     expect((await cards.count()) === before - 1, 'the list still there');
     await page.evaluate(() => sessionStorage.removeItem('demo-fail'));
-    // The panel closes on a click outside it, such as one on the toast
+    // It covers the button, and stays for as long as the pointer is on it
+    await page.mouse.move(5, height / 2);
+    await toast.waitFor({ state: 'detached', timeout: 15000 });
     if (!(await page.locator('.panel .clear').isVisible()))
       await page.locator('.bell').click();
     await page.locator('.panel .clear').click();
@@ -485,8 +508,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('delete a review', async () => {
-    await page.keyboard.press('Escape');
-    await page.reload();
+    await go('unit/fit3171');
     await mine.first().waitFor();
     await mine.first().scrollIntoViewIfNeeded();
     await mine.first().hover();
@@ -641,6 +663,9 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('planner: plans the example by itself', async () => {
+    await page.goto('about:blank');
+    await go('planner');
+    await page.locator('.board[aria-busy=false]').waitFor();
     await page.getByLabel('New plan').click();
     await page.getByRole('button', { name: 'Try an example' }).click();
     const found = page.locator('app-planner .found');
