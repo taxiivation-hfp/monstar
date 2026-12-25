@@ -22,7 +22,7 @@ type Step = {
   body?: unknown;
   /** Who asks: a number of the port's */
   as?: number;
-  /** Remembers the id of what this makes */
+  /** Remembers the id of what this makes, or of the first in its list */
   save?: string;
   /** What the answer's list is sorted by, if equal ones may come in any order */
   by?: string;
@@ -68,7 +68,7 @@ const send = (
 const hex = (id: string | number) => BigInt(id).toString(16).padStart(24, '0');
 const oid = (id: string | number) => new mongoose.Types.ObjectId(hex(id));
 
-const IDS = new Set(['_id', 'id', 'unit', 'author', 'user', 'review', 'reviews', 'likedReviews', 'dislikedReviews', 'notifications']);
+const IDS = new Set(['_id', 'id', 'unit', 'author', 'user', 'review', 'reviews', 'likedReviews', 'dislikedReviews', 'notifications', 'liker']);
 const TIMES = new Set(['createdAt', 'updatedAt', 'timestamp']);
 
 /** Knuth's generator, so that a seed always gives the same questions */
@@ -80,9 +80,9 @@ const randomFrom = (seed: bigint) => (count: number) => {
 /** Differences that are known, by the text that names them */
 const EXPECTED: [RegExp, string][] = [
   [/\.description: port "", original absent$/, 'the port has no unit without a description, only an empty one'],
-  [/, \.message of a 500: port string, original string$/, "both refuse it, and the original's words are its library's"],
-  [/^writing a review, status 500 vs 201 \(Cast to whole number failed at path "year"\)/, 'the port has no year such as -5 or 2025.5'],
-  [/^writing a review, status 500 vs 201 \(Path `overallRating` has to be in half stars\.\)/, 'the port has no rating such as 3.7'],
+  [/, \.message of its library: port string, original string$/, "both refuse it, and the original's words are its library's"],
+  [/, last bits of .*avg\w+Rating: /, 'the port adds whole tenths, and the original doubles'],
+  [/^writing a review, status 400 vs 201 \(Cast to whole number failed at path "year"\)/, 'the port has no year such as -5 or 2025.5'],
   [/^renaming, status 400 vs 500 \(Username is required to update\)/, 'the original fails on a username that is not a text'],
 ];
 
@@ -199,6 +199,8 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       const isPart = /(offerings|requisites)\[\]$/.test(at); // Mongoose gives these an id that nothing uses
       for (const name of new Set([...Object.keys(port), ...Object.keys(original)]))
         if (name !== '__v' && !(isPart && name === '_id')) compare(step, `${at}.${name}`, name, port[name], original[name]);
+    } else if (typeof port === 'number' && typeof original === 'number' && port !== original && Math.abs(port - original) < 1e-12) {
+      report(step, `last bits of ${at}`, port, original);
     } else if (!Object.is(port, original)) report(step, at, port, original);
   };
 
@@ -230,7 +232,8 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     const [here, there] = [saved[/^.*\{(\w+)\}$/.exec(step.path)?.[1] ?? '']].flatMap((it) => it ?? ['', '']);
     if (!here !== !there) return;
     if (hasContent(port) && hasContent(original)) filled.set(step.kind, (filled.get(step.kind) ?? 0) + 1);
-    if (step.save) saved[step.save] = [port.body?._id, original.body?._id];
+    const made = (body: any) => (Array.isArray(body) ? body[0] : body)?._id;
+    if (step.save) saved[step.save] = [made(port.body), made(original.body)];
     if (port.status !== original.status) {
       report(step, `status ${port.status} vs ${original.status} (${port.body?.message ?? port.body?.error ?? ''})`, port.body, original.body);
       return;
@@ -243,8 +246,8 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       compare(step, '', '', a.map(({ portId, ...it }) => ({ ...it, _id: portId })), b);
       return;
     }
-    if (port.status === 500 && typeof port.body?.message === 'string' && typeof original.body?.message === 'string') {
-      if (port.body.message !== original.body.message) report(step, '.message of a 500', port.body.message, original.body.message);
+    if (typeof port.body?.message === 'string' && /validation failed|^Cast to|^Regular expression/i.test(original.body?.message)) {
+      if (port.body.message !== original.body.message) report(step, '.message of its library', port.body.message, original.body.message);
       compare(step, '', '', { ...port.body, message: '' }, { ...original.body, message: '' });
       return;
     }
@@ -297,7 +300,9 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       if (!random(3)) pairs.push(['offset', String(pick([0, 1, 10, 30, 1000]))]);
       await filter('list, as the site asks', pairs);
     }
-    for (const sort of SORTS) await filter('list, whole', [['sort', sort], ['limit', '10000']]);
+    for (const sort of SORTS)
+      for (let offset = 0; offset < units.length; offset += 100)
+        await filter('list, whole', [['sort', sort], ['limit', offset ? '100' : '10000'], ['offset', String(offset)]]);
 
     const odd: [string, string][][] = [
       ...['c++', 'c#', '(', '[a', '.*', '\\', '$', '^a', '  ', ' fit', 'fit ', 'é', 'É', 'ſ', 'K', 'ß', 'SS', '’', '–', '%', '\u00a0', 'İ', 'ı', 'σ', 'ς', '\n', '\0'].map((it): [string, string][] => [['search', it], ['limit', '50']]),
@@ -324,6 +329,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=true` });
       await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=true&populateReviewsAuthor=true` });
       await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=false` });
+      await ask({ kind: 'unit with reviews', path: `/api/v2/units/${unitCode}?populateReviews=1` });
       await ask({ kind: 'reviews of a unit', path: `/api/v2/reviews/${unitCode}` });
     }
     for (const n of ['', '?n=5', '?n=50', '?n=500', '?n=0', '?n=-3', '?n=x', '?n=2.9', '?n=', '?n=3&n=4'])
@@ -355,7 +361,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       await ask({ kind, path: '/api/v2/units/filter?showReviewed=true&sort=Highest+Overall&limit=100' });
       for (const id of [admin, one, two, three]) {
         await ask({ kind, path: '/api/v2/users/validate', as: id });
-        await ask({ kind, path: `/api/v2/notifications/user/{#${id}}`, as: id });
+        await ask({ kind: 'notifications, later', path: `/api/v2/notifications/user/{#${id}}`, as: id });
       }
     };
     const REVIEW = {
@@ -368,7 +374,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     await create(one, codeA, {}, 'first');
     await create(one, codeA, {});
     await create(two, codeA.toUpperCase(), { overallRating: 1, grade: null }, 'second');
-    await create(three, codeA, { overallRating: 3.5, contentRating: 0 }, 'third');
+    await create(three, codeA, { overallRating: 3.7, contentRating: 0 }, 'third');
     await look('after writing reviews');
     await create(one, 'abc9999', {});
     for (const change of [
@@ -401,6 +407,21 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       await react(as, id, type);
       await look('after a reaction');
     }
+    // Two likes of one review, of which one goes, and then the other notification is dismissed
+    await react(three, '{first}', 'like');
+    await look('after a reaction');
+    await react(two, '{first}', 'like');
+    await look('after a reaction');
+    await react(two, '{second}', 'like');
+    await ask({ kind: 'notifications, later', path: `/api/v2/notifications/user/{#${one}}`, as: one, save: 'told' });
+    const dismiss = (as: number | undefined, id: string) =>
+      ask({ kind: 'dismissing a notification', method: 'DELETE', path: `/api/v2/notifications/${id}`, as });
+    await dismiss(undefined, '{told}');
+    await dismiss(two, '{told}');
+    await dismiss(one, '{told}');
+    await dismiss(one, '{told}');
+    await dismiss(one, 'xyz');
+    await look('after a reaction');
     for (const type of ['Like', '', null, undefined, ['like'], 1]) await react(one, '{first}', type);
     await react(undefined, '{first}', 'like');
     await react(one, 'xyz', 'like');
@@ -429,6 +450,9 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     await drop(undefined, three);
     await drop(one, three);
     await drop(three, three);
+    await create(three, codeB, {});
+    await react(three, '{first}', 'like');
+    await ask({ kind: 'refusals', path: '/api/v2/users/validate', as: three });
     await look('after removing a user');
     await drop(admin, one);
     await look('after removing a user');
@@ -442,6 +466,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
   // ---- The report
   app.close();
   const lines: string[] = [];
+  lines.push(`The original is commit ${process.env.ORIGINAL ?? 'unknown'}.`);
   lines.push(`Both sides hold ${held[0]} units, ${held[1]} users and ${held[2]} reviews.`);
   for (const [kind, count] of total)
     lines.push(`${count} questions, ${filled.get(kind) ?? 0} answered by both with something in it: ${kind}`);

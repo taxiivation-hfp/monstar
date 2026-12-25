@@ -65,9 +65,9 @@ add(1000, () => {
   return ['may_change', ids[0], chance(0.5), pick(ids)];
 });
 
-// ---- Ratings, in half stars
+// ---- Ratings: averages in tenths of a star, and the rest in halves
 
-add(4000, () => ['average', many(pick([1, 3, 40, 300]), () => below(11))]);
+add(4000, () => ['average', many(pick([1, 3, 40, 300]), () => below(51))]);
 for (let rating = 0; rating <= 10; rating++) {
   for (let index = 0; index < 5; index++) {
     cases.push(['star', rating, index], ['click', rating, index, true], ['click', rating, index, false]);

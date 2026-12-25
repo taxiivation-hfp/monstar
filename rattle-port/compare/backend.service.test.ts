@@ -87,12 +87,12 @@ const FUNCTIONS: Record<string, (...args: any[]) => Promise<unknown>> = {
     return answer ?? false;
   },
 
-  average: async (halves: number[]) => {
-    const reviews = halves.map((it) => ({
-      overallRating: it / 2,
-      contentRating: it / 2,
-      facultyRating: it / 2,
-      relevancyRating: it / 2,
+  average: async (tenths: number[]) => {
+    const reviews = tenths.map((it) => ({
+      overallRating: it / 10,
+      contentRating: it / 10,
+      facultyRating: it / 10,
+      relevancyRating: it / 10,
     }));
     vi.spyOn(ReviewRepository, 'findByUnitId').mockResolvedValue(reviews as any);
     const update = vi

@@ -34,6 +34,8 @@ const EXPECTED = {
   json: (original, ported, text) => same(JSON.stringify(wellFormed(JSON.parse(text))), ported) && original !== null,
   // The port puts only ASCII letters in upper case
   map: (original, ported) => same(JSON.parse(JSON.stringify(original).toUpperCase()), JSON.parse(JSON.stringify(ported).toUpperCase())),
+  // The port adds whole tenths, and the original doubles
+  average: (original, ported) => Math.abs(original - ported) < 1e-12,
   // Such an email can't log in, so no account gets this name. The port cuts bytes.
   default_name: (_original, _ported, email) => /[^\x00-\x7f]/.test(email),
 };
