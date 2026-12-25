@@ -10,11 +10,13 @@ const errorMiddleware: ErrorRequestHandler = (err, req, res, next) => {
   const statusCode = isInvalidInput ? 400 : err.statusCode || err.status || 500;
 
   console.error(`[Error] ${err.message}`);
-  if (process.env.DEVELOPMENT) console.error(err.stack);
+  if (process.env.DEVELOPMENT === 'true') console.error(err.stack);
 
   res.status(statusCode).json({
     success: false,
-    message: err.message || 'Internal Server Error',
+    // Details of an unexpected error stay in the log above
+    message:
+      statusCode < 500 && err.message ? err.message : 'Internal Server Error',
   });
 };
 
