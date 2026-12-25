@@ -112,15 +112,29 @@ fn edge_id(source: &[u8], target: &[u8]) -> Vec<u8>
     all
 }
 
-/// `flattenPrerequisiteCodes`
+#[total]
+fn holds(codes: &[Vec<u8>], code: &[u8]) -> bool
+    ensures { result ≡ specs.among codes.now code.now }
+{
+    for it in codes {
+        if it.as_slice() == code {
+            return true;
+        }
+    }
+    false
+}
+
+/// `flattenPrerequisiteCodes`: each code once, because a unit can be in several groups.
 #[total]
 pub fn prerequisite_codes(groups: &[Group]) -> Vec<Vec<u8>>
-    ensures { result ≡ specs.flat (map (λ (g : types.Group). g.units) groups.now) }
+    ensures { result ≡ specs.once (specs.flat (map (λ (g : types.Group). g.units) groups.now)) }
 {
-    let mut codes = Vec::new();
+    let mut codes: Vec<Vec<u8>> = Vec::new();
     for group in groups {
         for code in &group.units {
-            codes.push(copy(code));
+            if !holds(&codes, code) {
+                codes.push(copy(code));
+            }
         }
     }
     codes
@@ -131,7 +145,7 @@ pub fn prerequisite_codes(groups: &[Group]) -> Vec<Vec<u8>>
 pub fn has_map_data(unit: &Unit, parents: &[Unit]) -> bool
     ensures {
         result ≡ specs.has_map
-            (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+            (specs.once (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites)))
             (map (λ (p : types.Unit). p.code) parents.now)
     }
 {
@@ -159,7 +173,7 @@ fn edge(source: &[u8], target: &[u8], kind: EdgeKind) -> Edge
 pub fn assemble(unit: &Unit, parents: &[Unit]) -> UnitMap
     ensures ids {
         map (λ (n : types.Node). n.id) result.nodes ≡ specs.nodes unit.now.code
-            (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+            (specs.once (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites)))
             (map (λ (p : types.Unit). p.code) parents.now)
     }
     ensures labels {
@@ -167,22 +181,22 @@ pub fn assemble(unit: &Unit, parents: &[Unit]) -> UnitMap
     }
     ensures names {
         map (λ (n : types.Node). n.name) result.nodes ≡ specs.nodes unit.now.name
-            (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+            (specs.once (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites)))
             (map (λ (p : types.Unit). p.name) parents.now)
     }
     ensures kinds {
         map (λ (n : types.Node). n.kind) result.nodes ≡ types.NodeKind.Current
-            ∷ (replicate (length (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))) types.NodeKind.Prerequisite
+            ∷ (replicate (length (specs.once (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites)))) types.NodeKind.Prerequisite
                 ++ replicate (length parents.now) types.NodeKind.Parent)
     }
     ensures edges {
         map (λ (e : types.Edge). (e.id, e.source, e.target)) result.edges ≡ specs.edges unit.now.code
-            (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+            (specs.once (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites)))
             (map (λ (p : types.Unit). p.code) parents.now)
     }
     ensures edge_kinds {
         map (λ (e : types.Edge). e.kind) result.edges
-            ≡ replicate (length (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))) types.EdgeKind.FromPrerequisite
+            ≡ replicate (length (specs.once (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites)))) types.EdgeKind.FromPrerequisite
                 ++ replicate (length parents.now) types.EdgeKind.ToParent
     }
     ensures needed {
@@ -190,7 +204,7 @@ pub fn assemble(unit: &Unit, parents: &[Unit]) -> UnitMap
     }
     ensures before {
         result.prerequisite_labels
-            ≡ map specs.sidebar (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+            ≡ map specs.sidebar (specs.once (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites)))
     }
     ensures after {
         result.parent_labels ≡ map specs.sidebar (map (λ (p : types.Unit). p.code) parents.now)
@@ -230,7 +244,7 @@ mod tests {
     #[test]
     fn assembles() {
         let first = Group { num_req: 2, units: vec![copy(b"fit1045"), copy(b"fit1008")] };
-        let second = Group { num_req: 1, units: vec![copy(b"mat1830")] };
+        let second = Group { num_req: 1, units: vec![copy(b"fit1008"), copy(b"mat1830")] };
         let current = unit("fit2004", "Algorithms", vec![first, second]);
         let parents = [unit("fit3155", "Advanced algorithms", Vec::new())];
         let map = assemble(&current, &parents);

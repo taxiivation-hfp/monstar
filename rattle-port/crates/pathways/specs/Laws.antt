@@ -64,4 +64,4 @@ pub upper-twice : (text : List ℕ) → upper (upper text) ≡ upper text
 upper-twice [] = refl
 upper-twice (x ∷ rest) = rw (raise-twice x, upper-twice rest) refl
 
--- Not proved: node ids are distinct. They aren't, if two groups list the same unit.
+-- Not proved: node ids are distinct. They aren't, if a unit is its own prerequisite, or is both before and after.

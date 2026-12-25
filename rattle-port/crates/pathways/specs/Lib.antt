@@ -1,6 +1,6 @@
 -- What `pathways` promises. Text is a list of bytes. An edge is its id, its source and its target.
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
-from native.Bool use leb
+from native.Bool use eqb, leb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
@@ -23,6 +23,24 @@ edge_id source target = source ++ (45 ∷ target)
 abbrev pub flat : List (List (List ℕ)) → List (List ℕ)
 flat [] = []
 flat (group ∷ rest) = group ++ flat rest
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (y ∷ ys) = false
+same (x ∷ xs) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+abbrev pub among : List (List ℕ) → List ℕ → Bool
+among [] code = false
+among (x ∷ xs) code = same x code || among xs code
+
+-- `found`, and then each other code where it first stands.
+abbrev pub once_from : List (List ℕ) → List (List ℕ) → List (List ℕ)
+once_from found [] = found
+once_from found (code ∷ rest) = cond (among found code) (once_from found rest) (once_from (found ++ (code ∷ [])) rest)
+
+abbrev pub once : List (List ℕ) → List (List ℕ)
+once codes = once_from [] codes
 
 abbrev pub first_or_zero : List ℕ → ℕ
 first_or_zero [] = 0

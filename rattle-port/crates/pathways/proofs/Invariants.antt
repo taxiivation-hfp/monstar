@@ -1,9 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.pathways.crate.given use assemble-given, copy-given, upper-given, sidebar-given, edge_id-given, prerequisite_codes-given
+from Rattle.pathways.crate.given use assemble-given, copy-given, upper-given, sidebar-given, edge_id-given, holds-given, prerequisite_codes-given
 from Rattle.pathways.specs use
-    edge_id as id_of, edges as all_edges, flat, into, nodes as all_nodes, out_of, sidebar as sidebar_of, upper as raised
+    among, edge_id as id_of, edges as all_edges, flat, into, nodes as all_nodes, once, once_from, out_of, sidebar as sidebar_of, upper as raised
 use Rattle.pathways.types as types
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -34,16 +34,23 @@ edge_id = record {
   loop-byte = λ now. now.all ++ now.byte-iterator ≡ id_of now.source.now now.target.now;
 }
 
-abbrev pub prerequisite_codes {𝓁} : prerequisite_codes-given {𝓁, _}
-prerequisite_codes = record {
-  loop-group = λ now. now.codes ++ flat (map (λ g. g.units) now.group-iterator) ≡ flat (map (λ g. g.units) now.groups.now);
-  loop-code = λ now.
-      now.codes ++ (now.code-iterator ++ flat (map (λ g. g.units) now.group-iterator)) ≡ flat (map (λ g. g.units) now.groups.now);
+abbrev pub holds {𝓁} : holds-given {𝓁, _}
+holds = record {
+  loop-it = λ now. among now.it-iterator now.code.now ≡ among now.codes.now now.code.now;
 }
 
--- The code of every prerequisite, in order.
+abbrev pub prerequisite_codes {𝓁} : prerequisite_codes-given {𝓁, _}
+prerequisite_codes = record {
+  loop-group = λ now.
+      once_from now.codes (flat (map (λ g. g.units) now.group-iterator)) ≡ once_from [] (flat (map (λ g. g.units) now.groups.now));
+  loop-code = λ now.
+      once_from now.codes (now.code-iterator ++ flat (map (λ g. g.units) now.group-iterator))
+      ≡ once_from [] (flat (map (λ g. g.units) now.groups.now));
+}
+
+-- The code of every prerequisite once, in order.
 abbrev codes_of : types.Unit → List (List ℕ)
-codes_of unit = flat (map (λ (g : types.Group). g.units) unit.prerequisites)
+codes_of unit = once (flat (map (λ (g : types.Group). g.units) unit.prerequisites))
 
 abbrev pub assemble {𝓁} : assemble-given {𝓁, _}
 assemble = record {

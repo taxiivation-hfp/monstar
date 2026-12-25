@@ -2,9 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.pathways.crate.needs use
     assemble-returns-clause-edge_kinds-goal, assemble-returns-clause-kinds-goal
-from Rattle.pathways.specs use flat
+from Rattle.pathways.specs use flat, once, same
 from Rattle.pathways.specs.Steps use map-append, marks
 use Rattle.pathways.types as types
 from Prim.Native.Nat use suc, zero
@@ -16,16 +17,23 @@ from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc, map
 from std.Path use ap, sym, ◌∙◌
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, map-append)
+-- `==` on slices is the spec's `same`.
+pub eq-is-same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same xs ys
+eq-is-same [] [] = refl
+eq-is-same [] (y ∷ ys) = refl
+eq-is-same (x ∷ xs) [] = refl
+eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, eq-is-same, map-append)
 
 pub assemble-returns-clause-kinds {𝓁} : assemble-returns-clause-kinds-goal {𝓁}
 assemble-returns-clause-kinds known =
     grind (append-nil, append_assoc,
-      marks types.NodeKind.Prerequisite (flat (map (λ (g : types.Group). g.units) known.args.unit.now.prerequisites)),
+      marks types.NodeKind.Prerequisite (once (flat (map (λ (g : types.Group). g.units) known.args.unit.now.prerequisites))),
       marks types.NodeKind.Parent known.args.parents.now)
 
 pub assemble-returns-clause-edge_kinds {𝓁} : assemble-returns-clause-edge_kinds-goal {𝓁}
 assemble-returns-clause-edge_kinds known =
     grind (append-nil, append_assoc,
-      marks types.EdgeKind.FromPrerequisite (flat (map (λ (g : types.Group). g.units) known.args.unit.now.prerequisites)),
+      marks types.EdgeKind.FromPrerequisite (once (flat (map (λ (g : types.Group). g.units) known.args.unit.now.prerequisites))),
       marks types.EdgeKind.ToParent known.args.parents.now)
