@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "server_main",
+    const_eval = True,  # TIMEOUT runs `Duration::from_secs`
     deps = [
         "//crates/json",
         "//crates/server",
