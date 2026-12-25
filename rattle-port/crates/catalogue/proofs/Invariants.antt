@@ -2,9 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.catalogue.crate.given use
-    allows-given, allows_level-given, arrange-given, by_text-given, contains-given, find-given, has_offering-given,
-    select-given, starts-given
-from Rattle.catalogue.specs use all_below, among, among_numbers, by_text as text_order, contains as has_text, has_offering as offered, starts as starts_with
+    allows-given, allows_level-given, arrange-given, by_text-given, contains-given, has_offering-given,
+    place-given, select-given, starts-given
+from Rattle.catalogue.specs use
+    Listed, Rank, Wanted, ahead, all_below, among, among_numbers, by_text as text_order, contains as has_text,
+    has_offering as offered, leads, matches, ordered, picked, starts as starts_with
+use Rattle.catalogue.types as types
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -53,24 +56,53 @@ by_text = record {
   loop-i-measure = λ now. length now.a - now.i;
 }
 
+abbrev wanted : types.Filter → Wanted
+wanted filter = record {
+  search = filter.search;
+  faculties = filter.faculties;
+  levels = filter.levels;
+  semesters = filter.semesters;
+  campuses = filter.campuses;
+  show_reviewed = filter.show_reviewed;
+  show_unreviewed = filter.show_unreviewed;
+  hide_no_offerings = filter.hide_no_offerings;
+}
+
+abbrev listed : types.Entry → Listed
+listed unit = record {
+  code = unit.code;
+  name = unit.name;
+  school = unit.school;
+  level = unit.level;
+  offerings = map (λ it. (it.period, it.location)) unit.offerings;
+  reviews = unit.reviews;
+}
+
+abbrev ranks : List types.Entry → List Rank
+ranks units = map (λ (unit : types.Entry). (unit.code, unit.reviews, unit.rating, unit.id)) units
+
 abbrev pub select {𝓁} : select-given {𝓁, _}
 select = record {
-  loop-i = λ now. (now.i ≤ length now.units.now) × (length now.found ≤ now.i) × (all_below (length now.units.now) now.found ≡ true);
+  loop-i = λ now.
+      (now.i ≤ length now.units.now) × (length now.found ≤ now.i)
+      × (all_below (length now.units.now) now.found ≡ true)
+      × (now.found ++ picked (matches (wanted now.filter.now)) now.i (map listed (drop now.i now.units.now))
+          ≡ picked (matches (wanted now.filter.now)) 0 (map listed now.units.now));
   loop-i-measure = λ now. length now.units - now.i;
+}
+
+abbrev pub place {𝓁} : place-given {𝓁, _}
+place = record {
+  loop-at = λ now.
+      (now.at ≤ length now.sorted.now)
+      × (leads (ahead now.sort (ranks now.units.now)) now.unit (drop now.at now.sorted.now) ≡ true);
+  loop-at-measure = λ now. now.at;
 }
 
 abbrev pub arrange {𝓁} : arrange-given {𝓁, _}
 arrange = record {
   loop-unit = λ now.
       Perm now.picked.now (now.sorted ++ now.unit-iterator)
-      × (all_below (length now.units.now) now.sorted ≡ true) × (all_below (length now.units.now) now.unit-iterator ≡ true);
-  loop-at = λ now. now.at ≤ length now.sorted;
-  loop-at-measure = λ now. now.at;
-}
-
-abbrev pub find {𝓁} : find-given {𝓁, _}
-find = record {
-  loop-unit = λ now.
-      (length now.shown + length now.unit-iterator ≤ now.limit)
-      × (length now.shown + length now.unit-iterator ≤ length now.found);
+      × (all_below (length now.units.now) now.sorted ≡ true) × (all_below (length now.units.now) now.unit-iterator ≡ true)
+      × (ordered (ahead now.sort (ranks now.units.now)) now.sorted ≡ true);
 }

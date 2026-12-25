@@ -1,9 +1,13 @@
 -- What the loops of src/ rest on: one step of each.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.catalogue.specs use all_below, allows, among, by, by_text, contains, lower, page, same, starts
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.catalogue.specs use
+    Listed, Rank, Wanted, ahead, all_below, allows, allows_level, allows_offerings, allows_reviews, allows_school,
+    alphabetic, among, by, by_text, contains, highest, item, leads, lower, lowest, matches, most_reviews, ordered, page,
+    precedes, rank_at, same, starts
+from Rattle.catalogue.specs.Laws use precedes-total
 from native.Bool use eqb, ltb, ltb-eq-true_iff
-from native.List use drop, get_elem?, length, length-drop, length-take, take, take-append-drop
-from std.Bool use Bool, and-eq-true_iff, false, true, ◌&&◌, ◌||◌
+from native.List use drop, get_elem?, length, take, take-append-drop
+from std.Bool use Bool, and-eq-true_iff, cond, false, true, ◌&&◌, ◌||◌
 use std.List as L
 from std.List use List, Perm, [], append_assoc, map, perm_middle, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -168,7 +172,79 @@ insert-perm picked sorted ahead x i h =
     subst (λ s. Perm picked s) (sym (append_assoc (take i sorted) (x ∷ drop i sorted) ahead))
       (L.Perm.trans h (L.Perm.trans (perm_middle sorted ahead) (L.Perm.symm inserted)))
 
--- ---- Pages
+-- ---- What the loops don't look into
 
-pub page-length : (offset limit : ℕ) (items : List ℕ) → length (page offset limit items) ≤ length items
-page-length offset limit items = omega (length-take limit (drop offset items), length-drop offset items)
+pub matches-is : (wanted : Wanted) (unit : Listed)
+    → matches wanted unit
+      ≡ ((contains unit.code wanted.search || contains unit.name wanted.search)
+        && allows_school wanted.faculties unit.school
+        && allows_level wanted.levels unit.level
+        && allows_offerings wanted.semesters wanted.campuses wanted.hide_no_offerings unit.offerings
+        && allows_reviews wanted.show_reviewed wanted.show_unreviewed unit.reviews)
+unfolding matches
+matches-is wanted unit = refl
+
+pub precedes-is : (sort : ℕ) (a b : Rank)
+    → precedes sort a b
+      ≡ cond (eqb sort 0) (alphabetic (a.0, a.3) (b.0, b.3))
+          (cond (eqb sort 1) (most_reviews (a.1, a.3) (b.1, b.3))
+            (cond (eqb sort 2) (highest (a.1, a.2, a.3) (b.1, b.2, b.3)) (lowest (a.1, a.2, a.3) (b.1, b.2, b.3))))
+unfolding precedes
+precedes-is sort a b = refl
+
+-- ---- The order
+
+pub rank_at-map : {A : Type 0} (rank : A → Rank) (units : List A) (i : ℕ) {unit : A}
+    → get_elem? units i ≡ some unit → rank_at (map rank units) i ≡ rank unit
+rank_at-map rank [] i h = absurd (grind only (h))
+rank_at-map rank (x ∷ xs) zero h = grind only (h)
+rank_at-map rank (x ∷ xs) (suc i) h = rank_at-map rank xs i h
+
+pub item-at : (xs : List ℕ) (i : ℕ) {x : ℕ} → get_elem? xs i ≡ some x → item xs i ≡ x
+item-at [] i h = absurd (grind only (h))
+item-at (y ∷ ys) zero h = grind only (h)
+item-at (y ∷ ys) (suc i) h = item-at ys i h
+
+pub leads-item : (before : ℕ → ℕ → Bool) (x : ℕ) (xs : List ℕ) (i : ℕ)
+    → i < length xs → before x (item xs i) ≡ true → leads before x (drop i xs) ≡ true
+leads-item before x [] i h e = refl
+leads-item before x (y ∷ ys) zero h e = e
+leads-item before x (y ∷ ys) (suc i) h e = leads-item before x ys i (omega h) e
+
+both : {a b : Bool} → a ≡ true → b ≡ true → (a && b) ≡ true
+both {a} {b} h k = (and-eq-true_iff a b).1 (h, k)
+
+parts : {a b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+parts {a} {b} h = (and-eq-true_iff a b).0 h
+
+-- The new one goes right behind the one at `i`.
+insert-behind : (before : ℕ → ℕ → Bool) (x : ℕ) (xs : List ℕ) (i : ℕ)
+    → i < length xs
+    → ordered before xs ≡ true
+    → before (item xs i) x ≡ true
+    → leads before x (drop (suc i) xs) ≡ true
+    → ordered before (take (suc i) xs ++ (x ∷ drop (suc i) xs)) ≡ true
+insert-behind before x [] i h o p q = absurd (omega h)
+insert-behind before x (y ∷ ys) zero h o p q = both p (both q (parts {leads before y ys} o).1)
+insert-behind before x (y ∷ []) (suc i) h o p q = absurd (omega h)
+insert-behind before x (y ∷ z ∷ zs) (suc i) h o p q =
+    let rest = parts {before y z} o in
+    both rest.0 (insert-behind before x (z ∷ zs) i (omega h) rest.1 p q)
+
+pub place-first : (sort : ℕ) (ranks : List Rank) (x : ℕ) (xs : List ℕ)
+    → ordered (ahead sort ranks) xs ≡ true
+    → leads (ahead sort ranks) x (drop 0 xs) ≡ true
+    → ordered (ahead sort ranks) (take 0 xs ++ (x ∷ drop 0 xs)) ≡ true
+place-first sort ranks x xs o q = both q o
+
+pub place-behind : (sort : ℕ) (ranks : List Rank) (x : ℕ) (xs : List ℕ) (at : ℕ)
+    → 0 < at
+    → at ≤ length xs
+    → ordered (ahead sort ranks) xs ≡ true
+    → ahead sort ranks x (item xs (at - 1)) ≡ false
+    → leads (ahead sort ranks) x (drop at xs) ≡ true
+    → ordered (ahead sort ranks) (take at xs ++ (x ∷ drop at xs)) ≡ true
+place-behind sort ranks x xs zero h k o p q = absurd (omega h)
+place-behind sort ranks x xs (suc i) h k o p q =
+    insert-behind (ahead sort ranks) x xs i (omega k) o
+      (precedes-total sort (rank_at ranks x) (rank_at ranks (item xs i)) p) q

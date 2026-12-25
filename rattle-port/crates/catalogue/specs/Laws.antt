@@ -1,10 +1,8 @@
--- Not checked by any tool yet.
 -- What a reader of the unit list can rely on.
--- Not proved: that sorting keeps every unit. `arrange` claims it by a contract, which nothing here checks.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.catalogue.specs use
-    Listed, Wanted, allows_offerings, allows_reviews, alphabetic, by, by_text, contains, digits_within,
-    has_offering, highest, is_empty, lower, lowest, matches, most_reviews, page, starts
+    Listed, Rank, Wanted, allows_offerings, allows_reviews, alphabetic, by, by_text, contains, digits_within,
+    has_offering, highest, is_empty, lower, lowest, matches, most_reviews, page, precedes, starts
 from native.Bool use eqb, leb, ltb
 from native.List use
     drop, drop-drop, get_or, get_or-drop, get_or-take, length, length-take, take, take-add
@@ -31,6 +29,7 @@ no_filter = record {
 }
 
 pub no_filter-matches : (unit : Listed) → matches no_filter unit ≡ true
+unfolding matches
 no_filter-matches unit = grind (contains-nothing unit.code)
 
 lower-lower : (b : ℕ) → lower (lower b) ≡ lower b
@@ -132,6 +131,24 @@ lowest-antisym a b h k = grind
 
 pub lowest-trans : (a b c : ℕ × ℕ × ℕ) → lowest a b ≡ true → lowest b c ≡ true → lowest a c ≡ true
 lowest-trans a b c h k = grind
+
+other : {p q : Bool} → (p || q) ≡ true → p ≡ false → q ≡ true
+other {true} {q} h e = absurd grind
+other {false} {q} h e = h
+
+either : (c : Bool) {p q r s : Bool}
+    → (p ≡ false → r ≡ true) → (q ≡ false → s ≡ true) → cond c p q ≡ false → cond c r s ≡ true
+either true f g h = f h
+either false f g h = g h
+
+-- Of two units, one may stand ahead of the other, by any sort.
+pub precedes-total : (sort : ℕ) (a b : Rank) → precedes sort a b ≡ false → precedes sort b a ≡ true
+unfolding precedes
+precedes-total sort a b =
+    either (eqb sort 0) (other (alphabetic-total (a.0, a.3) (b.0, b.3)))
+      (either (eqb sort 1) (other (most_reviews-total (a.1, a.3) (b.1, b.3)))
+        (either (eqb sort 2) (other (highest-total (a.1, a.2, a.3) (b.1, b.2, b.3)))
+          (other (lowest-total (a.1, a.2, a.3) (b.1, b.2, b.3)))))
 
 -- A unit without reviews never stands ahead of one with reviews, in either order.
 pub highest-empty-last : (a b : ℕ × ℕ × ℕ) → a.0 ≡ 0 → 0 < b.0 → highest a b ≡ false

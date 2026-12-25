@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! The unit list: filter, sort, pages and card labels, from `unit.filterHelpers.ts`,
 //! `unit.sortOptions.ts`, `unit.repository.ts` (`findWithPagination`) and `unit-card.component.ts`.
 //!
@@ -27,7 +26,8 @@ pub struct Entry {
     /// Empty where the handbook sync stores null.
     pub offerings: Vec<Offering>,
     pub reviews: u64,
-    /// The average overall rating, in thousandths of a star.
+    /// The average overall rating, in any unit: only its order counts. The store passes a double's bits, whose order is
+    /// that of the doubles from 0 up.
     pub rating: u64,
 }
 
@@ -45,19 +45,12 @@ pub struct Filter {
     pub hide_no_offerings: bool,
 }
 
-#[derive(Clone, Copy)]
-pub enum Sort {
-    Alphabetic,
-    MostReviews,
-    HighestOverall,
-    LowestOverall,
-}
-
-#[derive(Drop)]
-pub struct Page {
-    pub units: Vec<usize>,
-    pub total: usize,
-}
+/// One of the four below. Any other number sorts as `LOWEST_OVERALL`.
+pub type Sort = u8;
+pub const ALPHABETIC: Sort = 0;
+pub const MOST_REVIEWS: Sort = 1;
+pub const HIGHEST_OVERALL: Sort = 2;
+pub const LOWEST_OVERALL: Sort = 3;
 
 // ---- Filter
 
@@ -214,10 +207,33 @@ pub fn matches(filter: &Filter, unit: &Entry) -> bool
 /// The indices of the units that match, in the order of the store.
 #[total]
 pub fn select(filter: &Filter, units: &[Entry]) -> Vec<usize>
+    ensures matching {
+        result
+        ≡ specs.picked
+            (specs.matches
+            (record {
+              search = filter.now.search;
+              faculties = filter.now.faculties;
+              levels = filter.now.levels;
+              semesters = filter.now.semesters;
+              campuses = filter.now.campuses;
+              show_reviewed = filter.now.show_reviewed;
+              show_unreviewed = filter.now.show_unreviewed;
+              hide_no_offerings = filter.now.hide_no_offerings;
+            }))
+            0
+            (map (λ (unit : types.Entry). record {
+              code = unit.code;
+              name = unit.name;
+              school = unit.school;
+              level = unit.level;
+              offerings = map (λ it. (it.period, it.location)) unit.offerings;
+              reviews = unit.reviews;
+            }) units.now)
+    }
     ensures inside { specs.all_below (length units.now) result ≡ true }
     ensures no_longer { length result ≤ length units.now }
 {
-    // TODO: contract, that these are the units that `matches` accepts
     let mut found = Vec::new();
     let mut i = 0;
     while i < units.len() {
@@ -234,16 +250,16 @@ pub fn select(filter: &Filter, units: &[Entry]) -> Vec<usize>
 /// `None` is the original's 400 (`isValidSortOption`).
 #[total]
 pub fn parse_sort(name: &[u8]) -> Option<Sort>
-    ensures { (result ≡ None) ↔ (specs.is_sort name.now ≡ false) }
+    ensures { result ≡ specs.parse_sort name.now }
 {
     if name == b"Alphabetic".as_slice() {
-        Some(Sort::Alphabetic)
+        Some(ALPHABETIC)
     } else if name == b"Most Reviews".as_slice() {
-        Some(Sort::MostReviews)
+        Some(MOST_REVIEWS)
     } else if name == b"Highest Overall".as_slice() {
-        Some(Sort::HighestOverall)
+        Some(HIGHEST_OVERALL)
     } else if name == b"Lowest Overall".as_slice() {
-        Some(Sort::LowestOverall)
+        Some(LOWEST_OVERALL)
     } else {
         None
     }
@@ -275,47 +291,78 @@ fn by_text(a: &[u8], b: &[u8], rest: bool) -> bool
 /// Whether `a` may stand ahead of `b` (`getSortCriteria`, with the id as the last key).
 #[total]
 pub fn precedes(sort: Sort, a: &Entry, b: &Entry) -> bool
-    ensures alphabetic {
-        sort ≡ types.Alphabetic → result ≡ specs.alphabetic (a.now.code, a.now.id) (b.now.code, b.now.id)
-    }
-    ensures most_reviews {
-        sort ≡ types.MostReviews → result ≡ specs.most_reviews (a.now.reviews, a.now.id) (b.now.reviews, b.now.id)
-    }
-    ensures highest {
-        sort ≡ types.HighestOverall
-          → result
-            ≡ specs.highest (a.now.reviews, a.now.rating, a.now.id) (b.now.reviews, b.now.rating, b.now.id)
-    }
-    ensures lowest {
-        sort ≡ types.LowestOverall
-          → result
-            ≡ specs.lowest (a.now.reviews, a.now.rating, a.now.id) (b.now.reviews, b.now.rating, b.now.id)
+    ensures {
+        result
+        ≡ specs.precedes sort (a.now.code, a.now.reviews, a.now.rating, a.now.id)
+            (b.now.code, b.now.reviews, b.now.rating, b.now.id)
     }
 {
     let by_id = a.id <= b.id;
     // Units without reviews come last either way.
     let (a_empty, b_empty) = ((a.reviews == 0) as u64, (b.reviews == 0) as u64);
-    match sort {
-        Sort::Alphabetic => by_text(a.code.as_slice(), b.code.as_slice(), by_id),
-        Sort::MostReviews => by(b.reviews, a.reviews, by_id),
-        Sort::HighestOverall => by(a_empty, b_empty, by(b.rating, a.rating, by_id)),
-        Sort::LowestOverall => by(a_empty, b_empty, by(a.rating, b.rating, by_id)),
+    if sort == ALPHABETIC {
+        by_text(a.code.as_slice(), b.code.as_slice(), by_id)
+    } else if sort == MOST_REVIEWS {
+        by(b.reviews, a.reviews, by_id)
+    } else if sort == HIGHEST_OVERALL {
+        by(a_empty, b_empty, by(b.rating, a.rating, by_id))
+    } else {
+        by(a_empty, b_empty, by(a.rating, b.rating, by_id))
     }
 }
 
-/// An insertion sort of indices into `units`.
+/// Whether `unit` may stand ahead of the unit at `at` of `sorted`.
+#[total]
+fn goes_ahead(sort: Sort, units: &[Entry], sorted: &[usize], unit: usize, at: usize) -> bool
+    requires inside { specs.all_below (length units.now) sorted.now ≡ true }
+    requires unit { unit < length units.now }
+    requires place { at < length sorted.now }
+    ensures {
+        result
+        ≡ specs.ahead sort (map (λ (unit : types.Entry). (unit.code, unit.reviews, unit.rating, unit.id)) units.now) unit
+            (specs.item sorted.now at)
+    }
+{
+    let other = sorted[at];
+    precedes(sort, &units[unit], &units[other])
+}
+
+/// Where `unit` goes among the sorted ones. It looks from the end, so a store that is in order already takes one step each.
+#[total]
+fn place(sort: Sort, units: &[Entry], sorted: &[usize], unit: usize) -> usize
+    requires inside { specs.all_below (length units.now) sorted.now ≡ true }
+    requires unit { unit < length units.now }
+    requires ordered {
+        specs.ordered (specs.ahead sort (map (λ (unit : types.Entry). (unit.code, unit.reviews, unit.rating, unit.id)) units.now)) sorted.now
+        ≡ true
+    }
+    ensures bound { result ≤ length sorted.now }
+    ensures ordered {
+        specs.ordered (specs.ahead sort (map (λ (unit : types.Entry). (unit.code, unit.reviews, unit.rating, unit.id)) units.now))
+          (take result sorted.now ++ (unit ∷ drop result sorted.now))
+        ≡ true
+    }
+{
+    let mut at = sorted.len();
+    while at > 0 && goes_ahead(sort, units, sorted, unit, at - 1) {
+        at -= 1;
+    }
+    at
+}
+
+/// An insertion sort of indices into `units`. Each order is total, so this is the only sorted form (`specs.Laws`).
 #[total]
 pub fn arrange(sort: Sort, units: &[Entry], picked: &[usize]) -> Vec<usize>
     requires inside { specs.all_below (length units.now) picked.now ≡ true }
-    ensures { Perm picked.now result }
+    ensures same_units { Perm picked.now result }
+    ensures ordered {
+        specs.ordered (specs.ahead sort (map (λ (unit : types.Entry). (unit.code, unit.reviews, unit.rating, unit.id)) units.now)) result
+        ≡ true
+    }
 {
-    // TODO: contract, that the result is in the order of `precedes`
     let mut sorted: Vec<usize> = Vec::new();
     for &unit in picked {
-        let mut at = sorted.len();
-        while at > 0 && precedes(sort, &units[unit], &units[sorted[at - 1]]) {
-            at -= 1;
-        }
+        let at = place(sort, units, sorted.as_slice(), unit);
         sorted.insert(at, unit);
     }
     sorted
@@ -333,21 +380,6 @@ pub fn page(items: &[usize], offset: usize, limit: usize) -> &[usize]
     let rest = &items[start..];
     let size = if limit < rest.len() { limit } else { rest.len() };
     &rest[..size]
-}
-
-/// `findWithPagination`. The total counts every match and not just the page.
-#[total]
-pub fn find(filter: &Filter, sort: Sort, offset: usize, limit: usize, units: &[Entry]) -> Page
-    ensures bound { length result.units ≤ limit }
-    ensures total { length result.units ≤ result.total × result.total ≤ length units.now }
-{
-    let found = select(filter, units);
-    let sorted = arrange(sort, units, found.as_slice());
-    let mut shown = Vec::new();
-    for &unit in page(sorted.as_slice(), offset, limit) {
-        shown.push(unit);
-    }
-    Page { units: shown, total: found.len() }
 }
 
 // ---- Card labels
@@ -485,24 +517,20 @@ mod tests {
     fn sorts() {
         let units = store();
         let sorted = |sort| arrange(sort, units.as_slice(), &[3, 2, 1, 0]);
-        assert!(sorted(Sort::Alphabetic) == [2, 1, 0, 3]);
+        assert!(sorted(ALPHABETIC) == [2, 1, 0, 3]);
         // Units 1 and 4 have as many reviews, so the id decides.
-        assert!(sorted(Sort::MostReviews) == [2, 0, 3, 1]);
-        assert!(sorted(Sort::HighestOverall) == [3, 0, 2, 1]);
-        assert!(sorted(Sort::LowestOverall) == [2, 0, 3, 1]);
+        assert!(sorted(MOST_REVIEWS) == [2, 0, 3, 1]);
+        assert!(sorted(HIGHEST_OVERALL) == [3, 0, 2, 1]);
+        assert!(sorted(LOWEST_OVERALL) == [2, 0, 3, 1]);
         assert!(parse_sort(b"Bogus").is_none());
-        assert!(matches!(parse_sort(b"Lowest Overall"), Some(Sort::LowestOverall)));
+        assert!(parse_sort(b"Lowest Overall") == Some(LOWEST_OVERALL));
     }
 
     #[test]
     fn pages() {
-        let units = store();
-        let first = find(&none(), Sort::Alphabetic, 0, 3, units.as_slice());
-        assert!(first.units == [2, 1, 0] && first.total == 4);
-        let second = find(&none(), Sort::Alphabetic, 3, 3, units.as_slice());
-        assert!(second.units == [3] && second.total == 4);
-        let past = find(&none(), Sort::Alphabetic, 9, 3, units.as_slice());
-        assert!(past.units.len() == 0 && past.total == 4);
+        assert!(page(&[2, 1, 0, 3], 0, 3) == [2, 1, 0]);
+        assert!(page(&[2, 1, 0, 3], 3, 3) == [3]);
+        assert!(page(&[2, 1, 0, 3], 9, 3).len() == 0);
     }
 
     #[test]

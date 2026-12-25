@@ -4,20 +4,19 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.catalogue.crate.needs use
-    allows_school-returns-goal, allows_school-returns-then-not-eq-goal, arrange-in_bounds-units-2-goal,
-    arrange-loop-unit-init-goal, arrange-loop-unit-preserved-goal, arrange-returns-goal, by_text-returns-goal,
-    find-loop-unit-init-goal, page-returns-goal
+    allows_school-returns-goal, allows_school-returns-then-not-eq-goal, arrange-loop-unit-init-goal,
+    arrange-loop-unit-preserved-goal, by_text-returns-goal, page-returns-goal
 from Rattle.catalogue.specs use all_below, among, allows as allowed, same
 from Rattle.catalogue.specs.Laws use page-bound
 from Rattle.catalogue.specs.Steps use
-    all_below-at, all_below-insert, allows-prefix, contains-next, insert-perm, left-end, page-length, prefix-short,
-    right-end, starts-short
+    all_below-at, all_below-insert, allows-prefix, contains-next, insert-perm, item-at, leads-item, left-end,
+    matches-is, place-behind, place-first, precedes-is, prefix-short, rank_at-map, right-end, starts-short
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
     ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
-from native.List use Perm-length-eq, drop_of_length-le, length-append, take_of_length-le
+from native.List use drop_of_length-le, length-append, take_of_length-le
 from text.TextBytes use bytes
 use std.List as L
 from std.List use append-nil, append_assoc, map
@@ -39,7 +38,8 @@ allowed-some [] value h = absurd (omega h)
 allowed-some (x ∷ xs) value h = refl
 
 pub ruleset default_tactic = (auto, all_below-append, allowed-some, append-nil, append_assoc, contains-next,
-    drop_next, drop_of_length-le, eq-is-same, length-append, page-bound, starts-short)
+    drop_next, drop_of_length-le, eq-is-same, item-at, leads-item, length-append, matches-is, page-bound, place-behind,
+    place-first, precedes-is, rank_at-map, starts-short)
 
 -- ---- Filter
 
@@ -62,20 +62,12 @@ by_text-returns known =
 pub arrange-loop-unit-init {𝓁} : arrange-loop-unit-init-goal {𝓁}
 arrange-loop-unit-init known = grind_qf (L.Perm.refl known.args.picked.now)
 
-pub arrange-in_bounds-units-2 {𝓁} : arrange-in_bounds-units-2-goal {𝓁}
-arrange-in_bounds-units-2 known =
-    grind_qf (all_below-at (length known.args.units.now) known.loop-unit.sorted (known.loop-at.at - 1)
-        {x = known.element-value.value})
-
 pub arrange-loop-unit-preserved {𝓁} : arrange-loop-unit-preserved-goal {𝓁}
 arrange-loop-unit-preserved known =
     grind_qf (
       insert-perm known.args.picked.now known.loop-unit.sorted known.borrow-next.new known.in-Some.field-0.now
-        known.loop-at.at,
-      all_below-insert (length known.args.units.now) known.loop-unit.sorted known.loop-at.at known.in-Some.field-0.now)
-
-pub arrange-returns {𝓁} : arrange-returns-goal {𝓁}
-arrange-returns known = grind_qf (append-nil known.loop-unit.sorted)
+        known.place-at.result,
+      all_below-insert (length known.args.units.now) known.loop-unit.sorted known.place-at.result known.in-Some.field-0.now)
 
 -- ---- Pages
 
@@ -83,9 +75,3 @@ pub page-returns {𝓁} : page-returns-goal {𝓁}
 page-returns known =
     grind (drop_of_length-le, take_of_length-le (drop known.args.offset known.args.items.now) {i = known.args.limit},
       take_of_length-le (drop known.args.offset known.args.items.now) {i = known.if-limit-len.size})
-
-pub find-loop-unit-init {𝓁} : find-loop-unit-init-goal {𝓁}
-find-loop-unit-init known =
-    grind_qf (Perm-length-eq known.arrange-sorted.ensures.value,
-      page-bound known.args.offset known.args.limit known.arrange-sorted.result,
-      page-length known.args.offset known.args.limit known.arrange-sorted.result)

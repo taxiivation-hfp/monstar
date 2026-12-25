@@ -1,10 +1,10 @@
--- Not checked by any tool yet.
 -- What `catalogue` promises. A text is the list of its bytes.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
 from native.Bool use eqb, leb, ltb
 from native.List use drop, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
 from text.TextBytes use bytes
 
 pub mod Laws
@@ -85,7 +85,8 @@ allows_offerings semesters campuses hide offerings =
 abbrev pub allows_reviews : Bool → Bool → ℕ → Bool
 allows_reviews reviewed unreviewed count = cond unreviewed (eqb count 0) (not reviewed || ltb 0 count)
 
-abbrev pub matches : Wanted → Listed → Bool
+-- Not an `abbrev`, so that a proof about a list doesn't look into it.
+pub matches : Wanted → Listed → Bool
 matches wanted unit =
     (contains unit.code wanted.search || contains unit.name wanted.search)
     && allows_school wanted.faculties unit.school
@@ -93,16 +94,22 @@ matches wanted unit =
     && allows_offerings wanted.semesters wanted.campuses wanted.hide_no_offerings unit.offerings
     && allows_reviews wanted.show_reviewed wanted.show_unreviewed unit.reviews
 
+-- The places of the items that pass, from the one at `at` on.
+abbrev pub picked : {A : Type 0} → (A → Bool) → ℕ → List A → List ℕ
+picked test at [] = []
+picked test at (x ∷ xs) = cond (test x) (at ∷ picked test (at + 1) xs) (picked test (at + 1) xs)
+
 abbrev pub all_below : ℕ → List ℕ → Bool
 all_below bound [] = true
 all_below bound (x ∷ xs) = ltb x bound && all_below bound xs
 
 -- ---- Sort. Each order compares its keys in turn, and the id is the last one.
 
-abbrev pub is_sort : List ℕ → Bool
-is_sort name =
-    same name (bytes "Alphabetic") || same name (bytes "Most Reviews")
-    || same name (bytes "Highest Overall") || same name (bytes "Lowest Overall")
+abbrev pub parse_sort : List ℕ → Option ℕ
+parse_sort name =
+    cond (same name (bytes "Alphabetic")) (some 0)
+      (cond (same name (bytes "Most Reviews")) (some 1)
+        (cond (same name (bytes "Highest Overall")) (some 2) (cond (same name (bytes "Lowest Overall")) (some 3) none)))
 
 abbrev pub by : ℕ → ℕ → Bool → Bool
 by a b rest = ltb a b || (eqb a b && rest)
@@ -130,6 +137,40 @@ highest a b = by (empty_last a.0) (empty_last b.0) (by b.1 a.1 (leb a.2 b.2))
 
 abbrev pub lowest : (ℕ × ℕ × ℕ) → (ℕ × ℕ × ℕ) → Bool
 lowest a b = by (empty_last a.0) (empty_last b.0) (by a.1 b.1 (leb a.2 b.2))
+
+-- The code, the number of reviews, the rating and the id.
+abbrev pub Rank : Type 0
+Rank = List ℕ × ℕ × ℕ × ℕ
+
+-- Not an `abbrev`, as `matches`
+pub precedes : ℕ → Rank → Rank → Bool
+precedes sort a b =
+    cond (eqb sort 0) (alphabetic (a.0, a.3) (b.0, b.3))
+      (cond (eqb sort 1) (most_reviews (a.1, a.3) (b.1, b.3))
+        (cond (eqb sort 2) (highest (a.1, a.2, a.3) (b.1, b.2, b.3)) (lowest (a.1, a.2, a.3) (b.1, b.2, b.3))))
+
+abbrev pub rank_at : List Rank → ℕ → Rank
+rank_at [] at = ([], 0, 0, 0)
+rank_at (x ∷ xs) zero = x
+rank_at (x ∷ xs) (suc at) = rank_at xs at
+
+abbrev pub item : List ℕ → ℕ → ℕ
+item [] at = 0
+item (x ∷ xs) zero = x
+item (x ∷ xs) (suc at) = item xs at
+
+-- The same for units by their places.
+abbrev pub ahead : ℕ → List Rank → ℕ → ℕ → Bool
+ahead sort ranks a b = precedes sort (rank_at ranks a) (rank_at ranks b)
+
+abbrev pub leads : (ℕ → ℕ → Bool) → ℕ → List ℕ → Bool
+leads before x [] = true
+leads before x (y ∷ ys) = before x y
+
+-- Each stands ahead of the next.
+abbrev pub ordered : (ℕ → ℕ → Bool) → List ℕ → Bool
+ordered before [] = true
+ordered before (x ∷ xs) = leads before x xs && ordered before xs
 
 -- ---- Pages
 
