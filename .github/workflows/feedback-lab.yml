@@ -1,0 +1,29 @@
+name: Feedback lab
+on:
+  push:
+    branches: [fix/feedback-lab]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit
+        working-directory: frontend
+      - run: npx ng build --configuration preview
+        working-directory: frontend
+        env:
+          NG_CLI_ANALYTICS: 'false'
+      - run: mkdir -p out && node lab/check.mjs "$PWD/frontend/dist/frontend/browser" "$PWD/out"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: out/*.png
