@@ -1,8 +1,6 @@
 //! `unit.repository.ts`, `unit.filterHelpers.ts` and `unit.sortOptions.ts`.
 //!
-//! The filter and the order are those of `crates/catalogue`, which has them with a contract.
-
-use std::cmp::Ordering;
+//! The filter, the order and the pages are `crates/catalogue`'s, which has them with a contract.
 
 use crate::Db;
 use crate::model::{Averages, Id, Unit, UnitTag};
@@ -101,99 +99,100 @@ pub fn with_reviews(db: &Db, unit: &Unit, with_authors: bool) -> UnitWithReviews
     UnitWithReviews { unit: unit.clone(), reviews: found }
 }
 
-/// `buildFilterQuery`, as a predicate.
+/// `$options: 'i'` for one character: MongoDB takes characters as equal whose lower case is the same single one, and also
+/// both forms of sigma and the long s.
+fn fold(text: &str) -> Vec<u8> {
+    let mut folded = String::new();
+    for c in text.chars() {
+        let mut lower = c.to_lowercase();
+        let single = match (lower.next(), lower.next()) {
+            (Some(it), None) => it,
+            _ => c,
+        };
+        folded.push(match single {
+            '\u{17f}' => 's',
+            '\u{3c2}' => '\u{3c3}',
+            it => it,
+        });
+    }
+    folded.into_bytes()
+}
+
+fn all_bytes(texts: &[String]) -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    for text in texts {
+        all.push(text.as_bytes().to_vec());
+    }
+    all
+}
+
+/// `buildFilterQuery`, for `catalogue::matches`.
+fn wanted(filter: &UnitFilter) -> catalogue::Filter {
+    let mut levels = Vec::new();
+    for level in &filter.levels {
+        // No unit has the last one, so it stands for all that aren't a level.
+        let is_level = *level >= 0.0 && *level < 1000000.0 && level.floor() == *level;
+        levels.push(if is_level { *level as u64 } else { u64::MAX });
+    }
+    catalogue::Filter {
+        search: fold(&filter.search),
+        faculties: all_bytes(&filter.faculties),
+        levels,
+        semesters: all_bytes(&filter.semesters),
+        campuses: all_bytes(&filter.campuses),
+        show_reviewed: filter.show_reviewed,
+        show_unreviewed: filter.show_unreviewed,
+        hide_no_offerings: filter.hide_no_offerings,
+    }
+}
+
+/// What the list reads of a unit.
 ///
 /// A unit with no offerings stands for the original's null. There an empty list, which the sync
 /// writes only if the scrape has one, isn't null and so isn't hidden.
-pub fn matches(filter: &UnitFilter, unit: &Unit) -> bool {
-    let search = filter.search.to_ascii_lowercase();
-    let is_found = unit.unit_code.to_ascii_lowercase().contains(search.as_str())
-        || unit.name.to_ascii_lowercase().contains(search.as_str());
-
-    // With both flags set, `showUnreviewed` overwrites `showReviewed` in the original's query.
-    let fits_reviews = if filter.show_unreviewed {
-        unit.reviews.is_empty()
-    } else {
-        !filter.show_reviewed || !unit.reviews.is_empty()
-    };
-
-    is_found
-        && fits_reviews
-        && allows_school(&filter.faculties, &unit.school)
-        && (filter.levels.is_empty() || filter.levels.contains(&(unit.level as f64)))
-        && allows_offerings(filter, unit)
-}
-
-/// `anyOf`: nothing given allows everything.
-fn allows(wanted: &Vec<String>, value: &String) -> bool {
-    wanted.is_empty() || wanted.contains(value)
-}
-
-fn allows_school(faculties: &Vec<String>, school: &String) -> bool {
-    if faculties.is_empty() {
-        return true;
-    }
-    for faculty in faculties {
-        if format!("Faculty of {}", faculty) == *school {
-            return true;
-        }
-    }
-    false
-}
-
-/// Semester and campus have to hold for the same offering (`$elemMatch`).
-fn allows_offerings(filter: &UnitFilter, unit: &Unit) -> bool {
-    if filter.semesters.is_empty() && filter.campuses.is_empty() {
-        return !filter.hide_no_offerings || !unit.offerings.is_empty();
-    }
+fn entry(unit: &Unit) -> catalogue::Entry {
+    let mut offerings = Vec::new();
     for offering in &unit.offerings {
-        if allows(&filter.semesters, &offering.period) && allows(&filter.campuses, &offering.location) {
-            return true;
-        }
+        offerings.push(catalogue::Offering {
+            period: offering.period.as_bytes().to_vec(),
+            location: offering.location.as_bytes().to_vec(),
+        });
     }
-    false
+    catalogue::Entry {
+        id: unit.id,
+        code: fold(&unit.unit_code),
+        name: fold(&unit.name),
+        school: unit.school.as_bytes().to_vec(),
+        level: unit.level as u64,
+        offerings,
+        reviews: unit.reviews.len() as u64,
+        rating: unit.averages.overall.to_bits(),
+    }
 }
 
-/// `getSortCriteria`, with the id as the last key.
-fn compare(sort: UnitSort, a: &Unit, b: &Unit) -> Ordering {
-    let by_id = a.id.cmp(&b.id);
-    // `false` is the lesser, so units without reviews come last either way.
-    let reviewed_first = a.reviews.is_empty().cmp(&b.reviews.is_empty());
-    let by_rating = a.averages.overall.partial_cmp(&b.averages.overall).unwrap_or(Ordering::Equal);
+fn sort_of(sort: UnitSort) -> catalogue::Sort {
     match sort {
-        UnitSort::Alphabetic => a.unit_code.cmp(&b.unit_code).then(by_id),
-        UnitSort::MostReviews => b.reviews.len().cmp(&a.reviews.len()).then(by_id),
-        UnitSort::HighestOverall => reviewed_first.then(by_rating.reverse()).then(by_id),
-        UnitSort::LowestOverall => reviewed_first.then(by_rating).then(by_id),
+        UnitSort::Alphabetic => catalogue::ALPHABETIC,
+        UnitSort::MostReviews => catalogue::MOST_REVIEWS,
+        UnitSort::HighestOverall => catalogue::HIGHEST_OVERALL,
+        UnitSort::LowestOverall => catalogue::LOWEST_OVERALL,
     }
 }
 
-/// `findWithPagination`
+/// `findWithPagination`. Which units match, their order and the page are all `crates/catalogue`'s, which has a contract
+/// for each.
 pub fn find_page(db: &Db, filter: &UnitFilter, sort: UnitSort, offset: usize, limit: usize) -> UnitPage {
-    let mut found: Vec<&Unit> = Vec::new();
+    let mut entries = Vec::new();
     for unit in &db.units {
-        if matches(filter, unit) {
-            found.push(unit);
-        }
+        entries.push(entry(unit));
     }
-    found.sort_by(|a, b| compare(sort, a, b));
-
-    let total = found.len();
+    let found = catalogue::select(&wanted(filter), entries.as_slice());
+    let sorted = catalogue::arrange(sort_of(sort), entries.as_slice(), found.as_slice());
     let mut units = Vec::new();
-    for unit in found {
-        units.push(unit.clone());
+    for at in catalogue::page(sorted.as_slice(), offset, limit) {
+        units.push(db.units[*at].clone());
     }
-    UnitPage { units: page(units, offset, limit), total }
-}
-
-fn page(units: Vec<Unit>, offset: usize, limit: usize) -> Vec<Unit> {
-    let mut shown = Vec::new();
-    for (i, unit) in units.into_iter().enumerate() {
-        if i >= offset && shown.len() < limit {
-            shown.push(unit);
-        }
-    }
-    shown
+    UnitPage { units, total: found.len() }
 }
 
 /// `findMostReviewedUnits`. The original gives only some fields of each review, and this all.

@@ -158,6 +158,15 @@ fn add(count: u32, delta: i32) -> u32 {
     if sum < 0 { 0 } else { sum as u32 }
 }
 
+pub fn set_reactions(db: &mut Db, id: Id, likes: u32, dislikes: u32) {
+    let now = db.now;
+    if let Some(review) = find_by_id_mut(db, id) {
+        review.likes = likes;
+        review.dislikes = dislikes;
+        review.updated_at = now;
+    }
+}
+
 // ---- Removal
 
 pub fn delete(db: &mut Db, id: Id) {
