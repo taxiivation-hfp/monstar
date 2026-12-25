@@ -98,6 +98,7 @@ class UnitSyncService {
         corequisites: [],
         prerequisites: [],
         cpRequired: 0,
+        written: [],
         ...unit.requisites,
       },
     };
