@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { dropDraftsOf } from '@features/reviews/review-form/review-draft';
 import { MAX_SESSION_WAIT } from './session-lock.interceptor';
 import { AuthState, IUser } from './user.schema';
 import { environment } from 'environments/environment';
@@ -419,7 +420,10 @@ export class UserService {
       .pipe(
         // The account's reviews go with it
         finalize(markReviewed),
-        tap(() => this.changeSession(null))
+        tap(() => {
+          dropDraftsOf(userId);
+          this.changeSession(null);
+        })
       );
   }
 

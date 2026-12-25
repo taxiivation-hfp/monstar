@@ -1,161 +1,48 @@
-import { CommonModule } from '@angular/common';
-import {
-  Component,
-  ElementRef,
-  EventEmitter,
-  Input,
-  Output,
-  ViewChild,
-} from '@angular/core';
+import { Component, EventEmitter, Input, Output } from '@angular/core';
 
+/**
+ * Five stars to rate with, in half stars. A range input behind them takes the
+ * keys and speaks to screen readers. Label it through `inputId`.
+ */
 @Component({
   selector: 'app-rating',
   standalone: true,
-  imports: [CommonModule],
   templateUrl: './rating.component.html',
   styleUrl: './rating.component.scss',
 })
 export class RatingComponent {
-  // The current rating value, e.g 3.5
-  @Input() rating: number = 0;
-  // Id of the element with the question
-  @Input() labelledBy?: string;
-  // Emit rating change
+  @Input({ required: true }) inputId!: string;
+  @Input() rating = 0;
   @Output() ratingChange = new EventEmitter<number>();
-  // Rating on hover
-  hoverRating: number = 0;
 
-  @ViewChild('slider') private slider!: ElementRef<HTMLElement>;
+  /** The rating under the mouse. */
+  hovered = 0;
 
-  focus() {
-    this.slider.nativeElement.focus();
+  starType(star: number) {
+    const rating = this.hovered || this.rating;
+    if (rating >= star) return 'bi-star-fill';
+    return rating >= star - 0.5 ? 'bi-star-half' : 'bi-star';
   }
 
-  /** Moves by half a star with the arrow keys, like any slider */
-  onKeydown(event: KeyboardEvent) {
-    const next = {
-      ArrowRight: this.rating + 0.5,
-      ArrowUp: this.rating + 0.5,
-      ArrowLeft: this.rating - 0.5,
-      ArrowDown: this.rating - 0.5,
-      Home: 0,
-      End: 5,
-    }[event.key];
-    if (next === undefined) return;
-
-    event.preventDefault();
-    this.rating = Math.min(Math.max(next, 0), 5);
-    this.ratingChange.emit(this.rating);
+  /** The second click on the same rating takes it away. */
+  onClick(event: MouseEvent) {
+    const rating = this.ratingAt(event);
+    this.hovered = 0;
+    this.rate(rating === this.rating ? 0 : rating);
   }
 
-  /**
-   * * Get the type of star to display
-   *
-   * Determine whether the star at index i should be "full", "half" or "empty"
-   */
-  getStarType(index: number): 'full' | 'half' | 'empty' {
-    const starNumber = index + 1;
-    const currentRating = this.hoverRating || this.rating;
-
-    if (currentRating >= starNumber) {
-      return 'full';
-    } else if (currentRating >= starNumber - 0.5) {
-      return 'half';
-    } else {
-      return 'empty';
-    }
+  onHover(event: PointerEvent) {
+    if (event.pointerType === 'mouse') this.hovered = this.ratingAt(event);
   }
 
-  /**
-   * * Handle touch end event
-   *
-   * Determines the horizontal touch position within the star element to decide
-   * if the touch is in the left half (set rating to index + 0.5) or right half.
-   */
-  onTouchEnd(event: TouchEvent, index: number): void {
-    event.preventDefault();
-    event.stopPropagation();
-
-    const touch = event.changedTouches[0];
-    const starElem = event.currentTarget as HTMLElement;
-    const rect = starElem.getBoundingClientRect();
-    const touchX = touch.clientX - rect.left;
-    const starWidth = rect.width;
-    const newRating = touchX < starWidth / 2 ? index + 0.5 : index + 1;
-
-    // Reset rating if tapping the same value
-    if (Math.abs(this.rating - newRating) < 0.1) {
-      this.resetRating(event);
-      return;
-    }
-
-    this.rating = newRating;
-    this.ratingChange.emit(newRating);
+  rate(rating: number) {
+    this.rating = rating;
+    this.ratingChange.emit(rating);
   }
 
-  /**
-   * * Handle click event (for desktop only)
-   *
-   * Determines the horizontal mouse position within the star element to decide
-   * whether the click is in the left half (set rating to index + 0.5) or right half.
-   */
-  onStarClick(event: MouseEvent, index: number): void {
-    event.preventDefault();
-    event.stopPropagation();
-
-    const starElem = event.currentTarget as HTMLElement;
-    const rect = starElem.getBoundingClientRect();
-    const clickX = event.clientX - rect.left;
-
-    const starWidth = rect.width;
-    const newRating = clickX < starWidth / 2 ? index + 0.5 : index + 1;
-
-    if (Math.abs(this.rating - newRating) < 0.1) {
-      this.resetRating(event);
-      return;
-    }
-
-    this.rating = newRating;
-    this.ratingChange.emit(newRating);
-  }
-
-  /**
-   * * Reset the rating to 0
-   *
-   * Resets the rating to zero, emitting the change to the parent component.
-   * This is used for the reset button.
-   */
-  resetRating(event: MouseEvent | TouchEvent): void {
-    event.stopPropagation();
-    this.rating = 0;
-    this.ratingChange.emit(this.rating);
-  }
-
-  /**
-   * * Handle hover over the rating container
-   *
-   * Determine the horizontal mouse position within the container to decide
-   * if the hover is in the left half (set hoverRating to index + 0.5) or right half
-   * (index + 1)
-   */
-  onContainerHover(event: MouseEvent): void {
-    const containerElem = event.currentTarget as HTMLElement;
-    const rect = containerElem.getBoundingClientRect();
-    const mouseX = event.clientX - rect.left;
-    const starWidth = rect.width / 5;
-    const starIndex = Math.floor(mouseX / starWidth);
-    const positionInStar = mouseX % starWidth;
-
-    this.hoverRating =
-      positionInStar < starWidth / 2 ? starIndex + 0.5 : starIndex + 1;
-  }
-
-  /**
-   * * Handle leaving the rating container
-   *
-   * Reset the hover rating to 0 when the mouse leaves the container
-   */
-  onContainerLeave(): void {
-    this.hoverRating = 0;
+  private ratingAt({ currentTarget, clientX }: MouseEvent) {
+    const { left, width } = (currentTarget as Element).getBoundingClientRect();
+    const halves = Math.ceil(((clientX - left) / width) * 10);
+    return Math.min(Math.max(halves, 1), 10) / 2;
   }
 }

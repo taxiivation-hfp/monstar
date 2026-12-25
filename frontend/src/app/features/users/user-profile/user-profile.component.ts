@@ -14,7 +14,6 @@ import { ReviewService } from '@features/reviews/review.service';
 import { StudentSaves } from '@features/saves/student-saves.service';
 import { UserService } from '../user.service';
 import { DEFAULT_PROFILE_IMG } from '@shared/constants';
-import { IUpdateReview } from '@features/reviews/review.schema';
 import { MessageService } from 'primeng/api';
 import { SkeletonModule } from 'primeng/skeleton';
 import { ToastModule } from 'primeng/toast';
@@ -127,30 +126,6 @@ export class UserProfileComponent {
     })),
     shareReplay(1)
   );
-
-  onEditReview(review: IUpdateReview) {
-    this.reviewService
-      .editReview(review)
-      .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        tap(() => {
-          this.messageService.add({
-            severity: 'success',
-            summary: 'Review updated!',
-            detail: 'Your changes have been saved',
-          });
-          this.refreshReviews$.next();
-        })
-      )
-      .subscribe({
-        error: () =>
-          this.messageService.add({
-            severity: 'error',
-            summary: 'Review not saved',
-            detail: 'Something went wrong. Please try again',
-          }),
-      });
-  }
 
   onDeleteReview(reviewId: string) {
     this.reviewService
