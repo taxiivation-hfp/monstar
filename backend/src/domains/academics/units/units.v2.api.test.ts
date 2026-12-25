@@ -53,43 +53,45 @@ describe('GET /api/v2/units/popular', () => {
   });
 
   // The CDN hands one stored response to every visitor
-  it('sends the same cacheable response, without cookies, to everyone', async () => {
-    const userId = new mongoose.Types.ObjectId();
-    const refreshToken = 'plain-refresh-token';
-    await mongoose.connection.collection('users').insertOne({
-      _id: userId,
-      username: 'visitor',
-      email: 'v@example.com',
-      admin: true,
-      refreshToken: TokenProvider.hashRefreshToken(refreshToken),
-      refreshTokenExpires: new Date(Date.now() + 60 * 60 * 1000),
-    });
-    const visitors = [
-      '', // First visit: csurf wants to set its cookie
-      '_csrf=secret',
-      accessTokenCookie(userId),
-      `_csrf=secret; refresh_token=${refreshToken}`,
-      `_csrf=secret; refresh_token=${refreshToken}; ${accessTokenCookie(userId, true)}`,
-    ];
+  it.each(['/api/v2/units/popular', '/api/v2/units/filter?limit=5'])(
+    'sends the same cacheable %s, without cookies, to everyone',
+    async (url) => {
+      const userId = new mongoose.Types.ObjectId();
+      const refreshToken = 'plain-refresh-token';
+      await mongoose.connection.collection('users').insertOne({
+        _id: userId,
+        username: 'visitor',
+        email: 'v@example.com',
+        admin: true,
+        refreshToken: TokenProvider.hashRefreshToken(refreshToken),
+        refreshTokenExpires: new Date(Date.now() + 60 * 60 * 1000),
+      });
+      const visitors = [
+        '', // First visit: csurf wants to set its cookie
+        '_csrf=secret',
+        accessTokenCookie(userId),
+        `_csrf=secret; refresh_token=${refreshToken}`,
+        `_csrf=secret; refresh_token=${refreshToken}; ${accessTokenCookie(userId, true)}`,
+      ];
 
-    const responses = [];
-    for (const cookie of visitors)
-      responses.push(
-        await request(global.app)
-          .get('/api/v2/units/popular')
-          .set('Cookie', cookie)
-      );
+      const responses = [];
+      for (const cookie of visitors)
+        responses.push(
+          await request(global.app).get(url).set('Cookie', cookie)
+        );
 
-    for (const res of responses) {
-      expect(res.status).toBe(200);
-      expect(res.headers['cache-control']).toBe(
-        'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400'
-      );
-      expect(res.headers.vary ?? '').not.toMatch(/cookie|authorization|\*/i);
-      expect(res.headers).not.toHaveProperty('set-cookie');
-      expect(res.body).toEqual(responses[0].body);
+      for (const res of responses) {
+        expect(res.status).toBe(200);
+        expect(res.headers['cache-control']).toBe(
+          'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400'
+        );
+        expect(res.headers['vercel-cache-tag']).toBe('unit-lists');
+        expect(res.headers.vary ?? '').not.toMatch(/cookie|authorization|\*/i);
+        expect(res.headers).not.toHaveProperty('set-cookie');
+        expect(res.body).toEqual(responses[0].body);
+      }
     }
-  });
+  );
 
   it('keeps a failure out of the CDN', async () => {
     vi.spyOn(UnitService, 'fetchMostReviewed').mockRejectedValueOnce(

@@ -1,0 +1,153 @@
+import mongoose from 'mongoose';
+import request from 'supertest';
+
+import {
+  accessTokenCookie,
+  getCsrf,
+  seedUserWithReview,
+} from '@shared/testing/helpers';
+
+// What Vercel puts here for each request (get-context.js in @vercel/functions)
+const CONTEXT = Symbol.for('@vercel/request-context');
+const context = globalThis as unknown as Record<symbol, unknown>;
+
+/**
+ * Stand in for the CDN: keeps what the API marks as cacheable, by URL and tag,
+ * and drops a tag when the API asks for it.
+ */
+const cdn = {
+  stored: new Map<string, { tag: string; body: any }>(),
+  purge: vi.fn(async (tag: string) => {
+    for (const [url, entry] of cdn.stored)
+      if (entry.tag === tag) cdn.stored.delete(url);
+  }),
+  async get(url: string) {
+    const hit = cdn.stored.get(url);
+    if (hit) return { cache: 'HIT', body: hit.body };
+    const { headers, body } = await request(global.app).get(url);
+    if (
+      headers['cache-control']?.includes('s-maxage') &&
+      !headers['set-cookie']
+    )
+      cdn.stored.set(url, { tag: headers['vercel-cache-tag'], body });
+    return { cache: 'MISS', body };
+  },
+};
+
+describe('unit lists on the CDN', () => {
+  const list = '/api/v2/units/filter?limit=100';
+  const popular = '/api/v2/units/popular';
+
+  beforeEach(() => {
+    cdn.stored.clear();
+    cdn.purge.mockClear();
+    context[CONTEXT] = {
+      get: () => ({ purge: { dangerouslyDeleteByTag: cdn.purge } }),
+    };
+  });
+  afterEach(() => delete context[CONTEXT]);
+
+  const send = async (
+    userId: string,
+    method: 'post' | 'put' | 'delete' | 'patch',
+    url: string,
+    body = {}
+  ) => {
+    const { token, cookies } = await getCsrf(global.app);
+    return request(global.app)
+      [method](url)
+      .set('Cookie', [...cookies, accessTokenCookie(userId)].join('; '))
+      .set('x-csrf-token', token)
+      .send(body);
+  };
+
+  const review = {
+    title: 'Solid unit',
+    semester: 'First semester',
+    year: 2026,
+    overallRating: 1,
+    relevancyRating: 1,
+    facultyRating: 1,
+    contentRating: 1,
+    description: 'Worth taking',
+  };
+
+  const reviewCount = async (unitCode: string) =>
+    (await cdn.get(list)).body.units.find((u: any) => u.unitCode === unitCode)
+      .reviews.length;
+
+  it('answers repeat visits from the CDN', async () => {
+    for (const url of [list, popular]) {
+      expect((await cdn.get(url)).cache).toBe('MISS');
+      expect((await cdn.get(url)).cache).toBe('HIT');
+    }
+  });
+
+  it('shows a reviewer their own review in the list right away', async () => {
+    const { userId } = await seedUserWithReview();
+    const before = await reviewCount('fit2095');
+    await cdn.get(popular);
+
+    const res = await send(
+      userId,
+      'post',
+      '/api/v2/reviews/fit2095/create',
+      review
+    );
+
+    expect(res.status).toBe(201);
+    expect((await cdn.get(popular)).cache).toBe('MISS');
+    expect(await reviewCount('fit2095')).toBe(before + 1);
+  });
+
+  it('forgets the lists when a review is edited or deleted', async () => {
+    const { userId, reviewId } = await seedUserWithReview();
+
+    await cdn.get(list);
+    await send(userId, 'put', `/api/v2/reviews/update/${reviewId}`, {
+      overallRating: 1,
+    });
+    expect((await cdn.get(list)).cache).toBe('MISS');
+
+    await send(userId, 'delete', `/api/v2/reviews/delete/${reviewId}`);
+    expect((await cdn.get(list)).cache).toBe('MISS');
+  });
+
+  it('forgets the lists when an account and its reviews are deleted', async () => {
+    const { userId } = await seedUserWithReview();
+    await cdn.get(list);
+
+    await send(userId, 'delete', `/api/v2/users/delete/${userId}`);
+
+    expect((await cdn.get(list)).cache).toBe('MISS');
+  });
+
+  it('keeps the lists when someone reacts to a review', async () => {
+    const { userId, reviewId } = await seedUserWithReview();
+    await cdn.get(list);
+
+    await send(userId, 'patch', `/api/v2/reviews/toggle-reaction/${reviewId}`, {
+      reactionType: 'dislike',
+    });
+
+    expect((await cdn.get(list)).cache).toBe('HIT');
+  });
+
+  it('saves the review even if the purge fails', async () => {
+    const userId = new mongoose.Types.ObjectId().toString();
+    await mongoose.connection
+      .collection('users')
+      .insertOne({ _id: new mongoose.Types.ObjectId(userId), reviews: [] });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    cdn.purge.mockRejectedValueOnce(new Error('429'));
+
+    const res = await send(
+      userId,
+      'post',
+      '/api/v2/reviews/fit2095/create',
+      review
+    );
+
+    expect(res.status).toBe(201);
+  });
+});
