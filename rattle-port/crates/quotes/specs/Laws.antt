@@ -28,8 +28,10 @@ Back out rest x = run 0 out (escaped x ++ rest) ≡ run 0 (out ++ [ x ]) rest
 control : (out rest : List ℕ) (x : ℕ) → x < 32 → Back out rest x
 control out rest x h =
     each (Back out rest) 32 x
-      (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl,
-       refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, tt)
+      (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl,
+      (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl,
+      (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl,
+      (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))))))))))))))))))))
       h
 
 plain : (x : ℕ) → 32 ≤ x → eqb x 34 ≡ false → eqb x 92 ≡ false → escaped x ≡ [ x ]
