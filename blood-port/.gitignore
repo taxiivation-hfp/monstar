@@ -1,0 +1,7 @@
+.blood/
+*.exe
+*.pdb
+*.ilk
+*.db
+*.db-wal
+*.db-shm

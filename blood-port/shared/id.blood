@@ -1,0 +1,31 @@
+/// Document ids. Mongo's ObjectId is 4 bytes of unix seconds and 8 more bytes, written as 24 hex
+/// digits; the port keeps that shape so ids from the fixtures still work.
+namespace monstar
+
+/// A new 24-digit id: seconds first, then 8 random bytes.
+pub fn new_id() -> str needs { std.sys.Clock, std.sys.Random } fails { Fail } {
+    let secs: u64 = (std.time.wall_ns() / 1_000_000_000).to_u64()
+    let raw: Vec<u8> = []
+    for i in 0u64..4 {
+        raw.push(((secs >> ((3 - i) * 8)) & 255).to_u8())
+    }
+    let tail: Vec<u8> = std.sys.Random.bytes(8) catch {
+        _ => fail Fail { status: 500, message: "no random bytes" },
+    }
+    for b in tail { raw.push(b) }
+    std.enc.hex_str(raw)
+}
+
+/// Milliseconds since the Unix epoch.
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000 }
+
+/// `ms` as `2026-01-02T03:04:05.678Z`, the shape `Date.toJSON` writes.
+pub fn iso_ms(ms: i64) -> str {
+    let t = std.time.utc(std.time.Timestamp { ns: ms * 1_000_000 })
+    let out = std.time.format_civil(t, "%Y-%m-%dT%H:%M:%S")
+    let frac: u64 = (ms % 1000).to_u64()
+    out.push(if frac < 10 { ".00" } else if frac < 100 { ".0" } else { "." })
+    out.push_u64(frac)
+    out.push("Z")
+    out
+}

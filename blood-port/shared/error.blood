@@ -1,0 +1,41 @@
+/// Failures that become HTTP answers. Ported from backend/src/shared/errors/errors.ts and
+/// error.middleware.ts.
+namespace monstar
+
+/// An expected failure with the status it answers. One type replaces the Error4xx classes.
+@derive(Eq, Show)
+pub struct Fail {
+    pub status: u16,
+    pub message: str,
+}
+
+pub fn bad_request(message: str) -> Fail { Fail { status: 400, message: message.clone() } }
+pub fn not_authorized(message: str) -> Fail { Fail { status: 401, message: message.clone() } }
+pub fn forbidden(message: str) -> Fail { Fail { status: 403, message: message.clone() } }
+pub fn not_found(message: str) -> Fail { Fail { status: 404, message: message.clone() } }
+pub fn conflict(message: str) -> Fail { Fail { status: 409, message: message.clone() } }
+pub fn unprocessable(message: str) -> Fail { Fail { status: 422, message: message.clone() } }
+
+@derive(std.Json)
+priv struct FailBody { success: bool, message: str }
+
+@derive(std.Json)
+priv struct ErrorBody { error: str }
+
+@derive(std.Json)
+priv struct MessageBody { message: str }
+
+/// The error middleware's body: `{"success":false,"message":".."}`.
+pub fn fail_response(f: Fail) -> http.Response {
+    http.Response.json(f.status, FailBody { success: false, message: f.message.clone() })
+}
+
+/// The controllers' own error body: `{"error":".."}`.
+pub fn error_response(status: u16, message: str) -> http.Response {
+    http.Response.json(status, ErrorBody { error: message.clone() })
+}
+
+/// `{"message":".."}`.
+pub fn message_response(status: u16, message: str) -> http.Response {
+    http.Response.json(status, MessageBody { message: message.clone() })
+}

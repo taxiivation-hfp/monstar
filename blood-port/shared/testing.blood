@@ -1,0 +1,5 @@
+/// Helpers for tests that call the app in memory.
+namespace monstar.testing
+
+/// `r`'s body as text.
+pub fn body(r: http.Response) -> str { std.bytes.to_str(r.body.as_bytes()) ?? "" }
