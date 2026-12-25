@@ -2,7 +2,7 @@ export type PrimeNgSeverity =
   | 'success'
   | 'secondary'
   | 'info'
-  | 'warning'
+  | 'warn'
   | 'danger'
   | 'contrast'
   | undefined;

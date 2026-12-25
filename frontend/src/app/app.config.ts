@@ -14,7 +14,9 @@ import {
   withPreloading,
 } from '@angular/router';
 import { catchError, of } from 'rxjs';
+import { providePrimeNG } from 'primeng/config';
 import { routes } from './app.routes';
+import { theme } from './primeng-theme';
 import { authInterceptor } from '@features/users/auth.interceptor';
 import { csrfInterceptor } from '@shared/csrf.interceptor';
 import { navigationErrorHandler } from '@shared/navigation-error.handler';
@@ -44,6 +46,16 @@ export const appConfig: ApplicationConfig = {
     ),
     provideHttpClient(withInterceptors([csrfInterceptor, authInterceptor])),
     provideAnimations(),
+    providePrimeNG({
+      ripple: true,
+      theme: {
+        preset: theme,
+        options: {
+          darkModeSelector: '.dark',
+          cssLayer: { name: 'primeng', order: 'bootstrap, primeng, primeflex' },
+        },
+      },
+    }),
     {
       provide: APP_INITIALIZER,
       useFactory: initializeAuth,

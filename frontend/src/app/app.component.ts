@@ -5,7 +5,7 @@ import {
   Router,
   RouterOutlet,
 } from '@angular/router';
-import { MessageService, PrimeNGConfig } from 'primeng/api';
+import { MessageService } from 'primeng/api';
 import { ClickBurstComponent } from '@layout/click-burst/click-burst.component';
 import { FooterComponent } from '@layout/footer/footer.component';
 import { NavbarComponent } from '@layout/navbar/navbar.component';
@@ -40,7 +40,6 @@ export class AppComponent implements OnInit {
   showFooter: boolean = true;
 
   constructor(
-    private primengConfig: PrimeNGConfig,
     private router: Router,
     private route: ActivatedRoute
   ) {
@@ -55,8 +54,5 @@ export class AppComponent implements OnInit {
       .subscribe(() => {
         this.showFooter = !this.route.firstChild?.snapshot.data['hideFooter'];
       });
-
-    // Enable PrimeNG ripple effect globally
-    this.primengConfig.ripple = true;
   }
 }

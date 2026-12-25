@@ -8,10 +8,8 @@
 @import '../node_modules/bootstrap-icons/font/bootstrap-icons.css'
   layer(bootstrap);
 @import '../node_modules/primeicons/primeicons.css' layer(primeng);
-@import '../node_modules/primeng-sass-theme/themes/aura/aura-dark/noir/theme.scss'
-  layer(primeng);
-@import '../node_modules/primeng/resources/primeng.css' layer(primeng);
-@import '../node_modules/primeflex/primeflex.css' layer(primeng);
+// PrimeNG adds its own styles to the primeng layer at run time, see primeng-theme.ts
+@import '../node_modules/primeflex/primeflex.css' layer(primeflex);
 @import './app/styles/variables.scss';
 
 /** 
@@ -81,6 +79,43 @@ body {
   --primary-color: #e288e2;
   --bg-dark-color: #1e1e1e;
   --fg-dark-color: #2c2c2c;
+
+  // Read by PrimeFlex 3's colour classes
+  --text-color: #fff;
+  --text-color-secondary: #a1a1aa;
+  --border-radius: 6px;
+  --surface-0: #18181b;
+  --surface-50: #27272a;
+  --surface-100: #3f3f46;
+  --surface-200: #52525b;
+  --surface-300: #71717a;
+  --surface-400: #a1a1aa;
+  --surface-500: #d4d4d8;
+  --surface-600: #e4e4e7;
+  --surface-700: #f4f4f5;
+  --surface-800: #fafafa;
+  --surface-900: #fff;
+  --surface-ground: #09090b;
+  --surface-section: #18181b;
+  --surface-card: #18181b;
+  --surface-overlay: #18181b;
+  --surface-border: #27272a;
+  --surface-hover: rgba(255, 255, 255, 0.03);
+
+  color-scheme: dark;
+}
+
+@layer primeng {
+  :root,
+  .p-component {
+    font-family: 'Inter var', sans-serif;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  .p-component {
+    font-size: 1rem;
+    font-weight: 400;
+  }
 }
 
 /** 
@@ -94,6 +129,13 @@ body {
   src: url('../public/fonts/Ryzes.ttf') format('opentype');
   font-weight: normal;
   font-style: normal;
+}
+
+@font-face {
+  font-family: 'Inter var';
+  src: url('../public/fonts/Inter-roman.var.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
 }
 
 /** 
