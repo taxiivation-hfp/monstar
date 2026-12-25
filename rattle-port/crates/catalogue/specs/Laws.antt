@@ -133,8 +133,8 @@ pub lowest-trans : (a b c : ℕ × ℕ × ℕ) → lowest a b ≡ true → lowes
 lowest-trans a b c h k = grind
 
 other : {p q : Bool} → (p || q) ≡ true → p ≡ false → q ≡ true
-other {true} {q} h e = absurd grind
-other {false} {q} h e = h
+other {p = true} h e = absurd grind
+other {p = false} h e = h
 
 either : (c : Bool) {p q r s : Bool}
     → (p ≡ false → r ≡ true) → (q ≡ false → s ≡ true) → cond c p q ≡ false → cond c r s ≡ true

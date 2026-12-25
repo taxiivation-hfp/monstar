@@ -225,10 +225,10 @@ insert-behind : (before : ℕ → ℕ → Bool) (x : ℕ) (xs : List ℕ) (i : �
     → leads before x (drop (suc i) xs) ≡ true
     → ordered before (take (suc i) xs ++ (x ∷ drop (suc i) xs)) ≡ true
 insert-behind before x [] i h o p q = absurd (omega h)
-insert-behind before x (y ∷ ys) zero h o p q = both p (both q (parts {leads before y ys} o).1)
+insert-behind before x (y ∷ ys) zero h o p q = both p (both q (parts {a = leads before y ys} o).1)
 insert-behind before x (y ∷ []) (suc i) h o p q = absurd (omega h)
 insert-behind before x (y ∷ z ∷ zs) (suc i) h o p q =
-    let rest = parts {before y z} o in
+    let rest = parts {a = before y z} o in
     both rest.0 (insert-behind before x (z ∷ zs) i (omega h) rest.1 p q)
 
 pub place-first : (sort : ℕ) (ranks : List Rank) (x : ℕ) (xs : List ℕ)
