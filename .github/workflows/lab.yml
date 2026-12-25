@@ -1,0 +1,88 @@
+name: lab demo-video
+on: { push: { branches: [lab/demo-video] } }
+concurrency: { group: lab-demo-video, cancel-in-progress: true }
+permissions: { contents: read }
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: lab }
+      - uses: actions/checkout@v7
+        with: { path: app, ref: feat/faculty-tile-codes }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: bash lab/.github/lab/setup.sh app
+      - name: Follow the skill
+        env: { NG_CLI_ANALYTICS: 'false' }
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
+          bash lab/.agents/skills/preview-worktree/preview-up.sh app
+          bash lab/.agents/skills/preview-worktree/ensure-playwright.sh
+          ~/.venvs/playwright/bin/pip list | grep -i playwright
+          mkdir -p app/.preview/demo
+          cp lab/.github/lab/steps-621.py app/.preview/demo/steps.py
+          PYTHONPATH=lab/.agents/skills/demo-video ~/.venvs/playwright/bin/python app/.preview/demo/steps.py
+      - name: Harder cases
+        if: always()
+        run: |
+          set -uxo pipefail
+          export PYTHONPATH=lab/.agents/skills/demo-video; py=~/.venvs/playwright/bin/python; d=app/.preview/demo
+          fail=0
+          for s in 1 2; do S=$s $py lab/.github/lab/steps-desktop.py || fail=1; done
+          for v in demo desk1 desk2; do ffprobe -v error -show_entries stream=codec_name,pix_fmt,width,height,avg_frame_rate,nb_frames -of csv $d/$v.mp4 || fail=1
+            ffmpeg -i $d/$v.mp4 -vf mpdecimate -fps_mode vfr -f null - 2>&1 | grep -o 'frame= *[0-9]*' | tail -1
+            ffmpeg -v error -y -i $d/$v.mp4 -vf "fps=1,scale=iw/3:-2,tile=6x5" -frames:v 1 $d/$v-sheet.png; done
+          for b in many short; do if $py lab/.github/lab/steps-bad.py $b; then echo "UNEXPECTED PASS $b"; fail=1; fi; done
+          exit $fail
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: demo, path: app/.preview/demo, include-hidden-files: true }
+  login:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ref: main, want: drop }
+          - { ref: fix/dev-login-credentials, want: keep }
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: lab }
+      - uses: actions/checkout@v7
+        if: matrix.want == 'keep'
+        with: { path: app, ref: '${{ matrix.ref }}' }
+      - uses: actions/checkout@v7
+        if: matrix.want == 'drop'
+        with: { path: app, repository: wiredmonash/monstar, ref: 86cfb2b348e965ff5e96db2b721eac292416d594 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: bash lab/.github/lab/setup.sh app
+      - env: { NG_CLI_ANALYTICS: 'false' }
+        run: |
+          set -euo pipefail
+          (cd app && setsid make dev > ../dev.log 2>&1 &)
+          python3 -m venv v && v/bin/pip install -q playwright && v/bin/playwright install chromium >/dev/null
+          for i in $(seq 180); do curl -sf localhost:4200 >/dev/null && curl -sf localhost:8080/api/v1/csrf-token >/dev/null && break; sleep 1; done
+          v/bin/python lab/.github/lab/probe.py ${{ matrix.want }} || { tail -40 dev.log; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'login-${{ matrix.want }}', path: probe-*.png }
+  specs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: fix/dev-login-credentials, fetch-depth: 3 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: |
+          set -uo pipefail
+          cd frontend; npm ci --no-audit >/dev/null
+          t() { npm test -- --watch=false --browsers=ChromeHeadless 2>&1 | tee $1.log | grep -E "FAILED|Expected|TOTAL|SUCCESS" | tail -12; }
+          git checkout -q HEAD~1; echo "--- tests only"; t red
+          git checkout -q -; echo "--- with the fix"; t green
+          grep -q "2 FAILED" red.log && ! grep -q FAILED green.log && grep -q "SUCCESS" green.log
