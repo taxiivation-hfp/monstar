@@ -1,0 +1,587 @@
+From 4a69465882e928b73bfe54087892a7be7467f2a1 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 18:39:35 +1100
+Subject: [PATCH 03/18] refactor(frontend): match the old look on primeng 21
+
+---
+ .../features/jobs/jobs-board.component.html   |   2 +
+ .../features/jobs/jobs-board.component.scss   |   4 +
+ .../write-review-unit.component.html          |   2 +
+ .../write-review-unit.component.ts            |  12 +-
+ .../units/unit-list/unit-list.component.html  |  11 +-
+ .../units/unit-list/unit-list.component.scss  |  33 +++--
+ .../units/unit-list/unit-list.component.ts    |   4 +-
+ .../ai-overview/ai-overview.component.scss    |   6 +-
+ .../auth-google-button.component.scss         |   1 +
+ frontend/src/app/primeng-aura.ts              |  72 +++++++++++
+ frontend/src/app/primeng-theme.ts             |  30 ++++-
+ frontend/src/app/styles/_primeng.scss         | 116 ++++++++++++++++++
+ frontend/src/styles.scss                      |  14 +--
+ 13 files changed, 252 insertions(+), 55 deletions(-)
+ create mode 100644 frontend/src/app/primeng-aura.ts
+ create mode 100644 frontend/src/app/styles/_primeng.scss
+
+diff --git a/frontend/src/app/features/jobs/jobs-board.component.html b/frontend/src/app/features/jobs/jobs-board.component.html
+index 59260c0b..652f99d8 100644
+--- a/frontend/src/app/features/jobs/jobs-board.component.html
++++ b/frontend/src/app/features/jobs/jobs-board.component.html
+@@ -30,6 +30,7 @@
+         [(ngModel)]="statusFilter"
+         optionLabel="label"
+         optionValue="value"
++        [autoOptionFocus]="true"
+         (onChange)="applyFilters()"
+         styleClass="filter-dropdown"
+       ></p-select>
+@@ -38,6 +39,7 @@
+         [(ngModel)]="roleTypeFilter"
+         optionLabel="label"
+         optionValue="value"
++        [autoOptionFocus]="true"
+         (onChange)="applyFilters()"
+         styleClass="filter-dropdown"
+       ></p-select>
+diff --git a/frontend/src/app/features/jobs/jobs-board.component.scss b/frontend/src/app/features/jobs/jobs-board.component.scss
+index a0240b7d..18e14233 100644
+--- a/frontend/src/app/features/jobs/jobs-board.component.scss
++++ b/frontend/src/app/features/jobs/jobs-board.component.scss
+@@ -215,6 +215,10 @@
+   margin-top: 0.5rem;
+ }
+ 
++:host ::ng-deep :is(.job-card, .right-panel) :is(.p-tag, .p-chip) {
++  margin-top: 1px;
++}
++
+ :host ::ng-deep .role-chip {
+   background-color: rgba($primary-color, 0.15);
+   color: $primary-color;
+diff --git a/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.html b/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.html
+index 7dce9a0f..c8c00583 100644
+--- a/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.html
++++ b/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.html
+@@ -144,6 +144,7 @@
+                   appendTo="body"
+                   optionLabel="label"
+                   optionValue="value"
++                  [autoOptionFocus]="true"
+                   placeholder="Select a semester"
+                 ></p-select>
+               </div>
+@@ -163,6 +164,7 @@
+                   appendTo="body"
+                   optionLabel="label"
+                   optionValue="value"
++                  [autoOptionFocus]="true"
+                   placeholder="Select a year"
+                 ></p-select>
+               </div>
+diff --git a/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.ts b/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.ts
+index 81a0db1e..d649c4b9 100644
+--- a/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.ts
++++ b/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.ts
+@@ -1,4 +1,3 @@
+-import { animate, style, transition, trigger } from '@angular/animations';
+ import { CommonModule } from '@angular/common';
+ import {
+   Component,
+@@ -40,15 +39,6 @@ import { RatingComponent } from '../rating/rating.component';
+   providers: [MessageService],
+   templateUrl: './write-review-unit.component.html',
+   styleUrl: './write-review-unit.component.scss',
+-  animations: [
+-    trigger('fadeAnimation', [
+-      transition(':enter', [
+-        style({ opacity: 0 }),
+-        animate('300ms ease-in', style({ opacity: 1 })),
+-      ]),
+-      transition(':leave', [animate('300ms ease-out', style({ opacity: 0 }))]),
+-    ]),
+-  ],
+ })
+ export class WriteReviewUnitComponent {
+   // View children for the input fields and buttons
+@@ -113,7 +103,6 @@ export class WriteReviewUnitComponent {
+   openDialog() {
+     this.stateIndex = 0;
+     this.visible = true;
+-    this.focusCurrentInput();
+ 
+     // Only show the keyboard shortcut helper toast on desktop and laptop viewports
+     if (this.viewportType === 'desktop' || this.viewportType === 'laptop') {
+@@ -132,6 +121,7 @@ export class WriteReviewUnitComponent {
+     if (this.viewportType !== 'desktop' && this.viewportType !== 'laptop') {
+       dialog.maximize();
+     }
++    this.focusCurrentInput();
+   }
+   closeDialog() {
+     this.visible = false;
+diff --git a/frontend/src/app/features/units/unit-list/unit-list.component.html b/frontend/src/app/features/units/unit-list/unit-list.component.html
+index 52932c79..9f533b83 100644
+--- a/frontend/src/app/features/units/unit-list/unit-list.component.html
++++ b/frontend/src/app/features/units/unit-list/unit-list.component.html
+@@ -87,9 +87,12 @@
+       scrollHeight="40vh"
+       appendTo="body"
+       ariaLabel="Semester"
++      placeholder="Any semester"
++      [autoOptionFocus]="true"
++      [highlightOnSelect]="false"
+     >
+       <ng-template pTemplate="selectedItems" let-value>{{
+-        phrase(value, 'Any semester')
++        phrase(value)
+       }}</ng-template>
+     </p-multiselect>
+     <p-multiselect
+@@ -102,9 +105,12 @@
+       scrollHeight="40vh"
+       appendTo="body"
+       ariaLabel="Campus"
++      placeholder="Any campus"
++      [autoOptionFocus]="true"
++      [highlightOnSelect]="false"
+     >
+       <ng-template pTemplate="selectedItems" let-value>{{
+-        phrase(value, 'Any campus')
++        phrase(value)
+       }}</ng-template>
+     </p-multiselect>
+ 
+@@ -160,6 +166,7 @@
+           id="sortByDropdown"
+           [options]="sortOptions"
+           [(ngModel)]="filterData.sort"
++          [autoOptionFocus]="true"
+           placeholder="Sort By"
+           ariaLabel="Sort units by"
+           variant="filled"
+diff --git a/frontend/src/app/features/units/unit-list/unit-list.component.scss b/frontend/src/app/features/units/unit-list/unit-list.component.scss
+index 2aa2f2c6..1c4d00b1 100644
+--- a/frontend/src/app/features/units/unit-list/unit-list.component.scss
++++ b/frontend/src/app/features/units/unit-list/unit-list.component.scss
+@@ -184,6 +184,10 @@ $padding: 40px;
+   flex-basis: 100%;
+   flex-wrap: wrap;
+   gap: 0.75rem 1.4rem;
++
++  p-toggleswitch {
++    margin-bottom: 5.7px;
++  }
+ }
+ 
+ .segments {
+@@ -214,32 +218,25 @@ $padding: 40px;
+   }
+ }
+ 
+-.pill ::ng-deep {
+-  .p-multiselect {
+-    border: 0;
+-    border-radius: 999px;
+-    background: $bg-dark-color;
+-    box-shadow: 0 0 0 1px #3d3d3d;
+-    font-family: $poppins;
++.pill {
++  border: 0;
++  border-radius: 999px;
++  background: $bg-dark-color;
++  box-shadow: 0 0 0 1px #3d3d3d;
++  font-family: $poppins;
++
++  &.set {
++    box-shadow: 0 0 0 1.5px #fff;
+   }
+ 
+-  .p-multiselect-label {
++  ::ng-deep .p-multiselect-label {
+     padding: 0.55rem 0.4rem 0.55rem 1rem;
+     color: #eee;
+     font-size: 0.85rem;
+     font-weight: 500;
+-
+-    // PrimeNG hides the label of an unset picker; ours says "Any …"
+-    &.p-multiselect-label-empty {
+-      visibility: visible;
+-    }
+   }
+ }
+ 
+-.pill.set ::ng-deep .p-multiselect {
+-  box-shadow: 0 0 0 1.5px #fff;
+-}
+-
+ .results {
+   display: flex;
+   flex-wrap: wrap;
+@@ -316,7 +313,7 @@ $padding: 40px;
+     }
+ 
+     .p-paginator-pages {
+-      gap: 2px;
++      gap: 0;
+     }
+ 
+     .p-paginator-page,
+diff --git a/frontend/src/app/features/units/unit-list/unit-list.component.ts b/frontend/src/app/features/units/unit-list/unit-list.component.ts
+index 03a48acd..160f4755 100644
+--- a/frontend/src/app/features/units/unit-list/unit-list.component.ts
++++ b/frontend/src/app/features/units/unit-list/unit-list.component.ts
+@@ -153,8 +153,8 @@ export class UnitListComponent implements OnInit, OnDestroy {
+   }
+ 
+   /** A picker's words in the sentence: the first pick, then how many more. */
+-  phrase(picked: string[] | null, none: string) {
+-    if (!picked?.length) return none;
++  phrase(picked: string[] | null) {
++    if (!picked?.length) return '';
+     return picked.length > 1 ? `${picked[0]} +${picked.length - 1}` : picked[0];
+   }
+ 
+diff --git a/frontend/src/app/features/units/unit-overview/ai-overview/ai-overview.component.scss b/frontend/src/app/features/units/unit-overview/ai-overview/ai-overview.component.scss
+index a8e92d65..7fd5c8ac 100644
+--- a/frontend/src/app/features/units/unit-overview/ai-overview/ai-overview.component.scss
++++ b/frontend/src/app/features/units/unit-overview/ai-overview/ai-overview.component.scss
+@@ -27,6 +27,7 @@
+ 
+ .ai-overview-card {
+   border-radius: 12px;
++  background-color: $fg-dark-color;
+ 
+   ::ng-deep .p-card-header {
+     padding: 1rem 1.5rem 0.5rem 1.5rem;
+@@ -36,11 +37,6 @@
+   ::ng-deep .p-card-body {
+     padding: 0.5rem 1.5rem 1.5rem 1.5rem;
+   }
+-
+-  ::ng-deep .p-card {
+-    background-color: $fg-dark-color;
+-    border-radius: inherit;
+-  }
+ }
+ 
+ // Header section
+diff --git a/frontend/src/app/features/users/auth/auth-google-button/auth-google-button.component.scss b/frontend/src/app/features/users/auth/auth-google-button/auth-google-button.component.scss
+index 45775b07..be2c68cf 100644
+--- a/frontend/src/app/features/users/auth/auth-google-button/auth-google-button.component.scss
++++ b/frontend/src/app/features/users/auth/auth-google-button/auth-google-button.component.scss
+@@ -2,6 +2,7 @@
+ 
+ // The primeng modified google button
+ :host ::ng-deep .google-custom-btn {
++  gap: 0;
+   background: $bg-dark-color;
+   color: white;
+   border: 1px solid #747775;
+diff --git a/frontend/src/app/primeng-aura.ts b/frontend/src/app/primeng-aura.ts
+new file mode 100644
+index 00000000..3364dd6a
+--- /dev/null
++++ b/frontend/src/app/primeng-aura.ts
+@@ -0,0 +1,72 @@
++import accordion from '@primeuix/themes/aura/accordion';
++import avatar from '@primeuix/themes/aura/avatar';
++import badge from '@primeuix/themes/aura/badge';
++import base from '@primeuix/themes/aura/base';
++import button from '@primeuix/themes/aura/button';
++import card from '@primeuix/themes/aura/card';
++import carousel from '@primeuix/themes/aura/carousel';
++import checkbox from '@primeuix/themes/aura/checkbox';
++import chip from '@primeuix/themes/aura/chip';
++import confirmpopup from '@primeuix/themes/aura/confirmpopup';
++import css from '@primeuix/themes/aura/css';
++import dialog from '@primeuix/themes/aura/dialog';
++import divider from '@primeuix/themes/aura/divider';
++import iconfield from '@primeuix/themes/aura/iconfield';
++import inputnumber from '@primeuix/themes/aura/inputnumber';
++import inputtext from '@primeuix/themes/aura/inputtext';
++import knob from '@primeuix/themes/aura/knob';
++import menu from '@primeuix/themes/aura/menu';
++import multiselect from '@primeuix/themes/aura/multiselect';
++import paginator from '@primeuix/themes/aura/paginator';
++import popover from '@primeuix/themes/aura/popover';
++import ripple from '@primeuix/themes/aura/ripple';
++import scrollpanel from '@primeuix/themes/aura/scrollpanel';
++import select from '@primeuix/themes/aura/select';
++import skeleton from '@primeuix/themes/aura/skeleton';
++import tag from '@primeuix/themes/aura/tag';
++import textarea from '@primeuix/themes/aura/textarea';
++import toast from '@primeuix/themes/aura/toast';
++import toggleswitch from '@primeuix/themes/aura/toggleswitch';
++import toolbar from '@primeuix/themes/aura/toolbar';
++import tooltip from '@primeuix/themes/aura/tooltip';
++
++/**
++ * Aura with only the PrimeNG parts this app uses, half the size of the whole.
++ * A part missing here shows up unstyled: add it when you first use one.
++ */
++export const aura = {
++  ...base,
++  // A string, but its type file says otherwise
++  css: css as unknown as string,
++  components: {
++    accordion,
++    avatar,
++    badge,
++    button,
++    card,
++    carousel,
++    checkbox,
++    chip,
++    confirmpopup,
++    dialog,
++    divider,
++    iconfield,
++    inputnumber,
++    inputtext,
++    knob,
++    menu,
++    multiselect,
++    paginator,
++    popover,
++    ripple,
++    scrollpanel,
++    select,
++    skeleton,
++    tag,
++    textarea,
++    toast,
++    toggleswitch,
++    toolbar,
++    tooltip,
++  },
++};
+diff --git a/frontend/src/app/primeng-theme.ts b/frontend/src/app/primeng-theme.ts
+index 57c04240..27b1c796 100644
+--- a/frontend/src/app/primeng-theme.ts
++++ b/frontend/src/app/primeng-theme.ts
+@@ -1,5 +1,5 @@
+ import { definePreset } from '@primeuix/themes';
+-import Aura from '@primeuix/themes/aura';
++import { aura } from './primeng-aura';
+ 
+ // Soft message colours, shared by tags and toasts
+ const tint = (rgb: string) => `rgba(${rgb}, 0.16)`;
+@@ -18,7 +18,7 @@ const focusRing = {
+ };
+ 
+ /** Aura with a white primary on zinc. The site only has a dark theme. */
+-export const theme = definePreset(Aura, {
++export const theme = definePreset(aura, {
+   semantic: {
+     focusRing: { color: 'var(--primary-color)' },
+     formField: { focusRing },
+@@ -54,13 +54,27 @@ export const theme = definePreset(Aura, {
+     },
+   },
+   components: {
+-    accordion: { panel: { borderColor: '{surface.800}' } },
++    accordion: {
++      panel: { borderColor: '{surface.800}' },
++      header: {
++        borderRadius: '{content.border.radius}',
++        last: { activeBottomBorderRadius: '{content.border.radius}' },
++      },
++    },
+     badge: { root: { borderRadius: '10px' } },
++    button: {
++      root: {
++        paddingX: '1rem',
++        sm: { paddingX: '0.875rem', paddingY: '0.4375rem' },
++      },
++    },
+     card: {
+       body: { padding: '1.5rem', gap: '1rem' },
+       title: { fontWeight: '600' },
+     },
+     carousel: {
++      content: { gap: '0' },
++      indicatorList: { padding: '1rem 1.5rem 1.5rem 1rem' },
+       colorScheme: {
+         dark: { indicator: { hoverBackground: '{surface.700}' } },
+       },
+@@ -69,9 +83,16 @@ export const theme = definePreset(Aura, {
+       root: { paddingY: '0.25rem' },
+       colorScheme: { dark: { root: { background: '{surface.700}' } } },
+     },
++    menu: { list: { gap: '0' } },
++    multiselect: {
++      list: { padding: '0' },
++      option: { focusBackground: '{content.hover.background}' },
++    },
+     scrollpanel: {
+-      colorScheme: { dark: { bar: { background: '{surface.700}' } } },
++      bar: { borderRadius: '3px' },
++      colorScheme: { dark: { bar: { background: '#c1c1c1' } } },
+     },
++    select: { list: { padding: '0' } },
+     tag: {
+       root: { fontSize: '0.75rem', padding: '0.25rem 0.4rem' },
+       colorScheme: {
+@@ -84,6 +105,7 @@ export const theme = definePreset(Aura, {
+       },
+     },
+     toast: {
++      detail: { fontWeight: '400' },
+       colorScheme: {
+         dark: {
+           info: toast('59, 130, 246', '29, 78, 216', '{blue.500}'),
+diff --git a/frontend/src/app/styles/_primeng.scss b/frontend/src/app/styles/_primeng.scss
+new file mode 100644
+index 00000000..b417f52e
+--- /dev/null
++++ b/frontend/src/app/styles/_primeng.scss
+@@ -0,0 +1,116 @@
++// What the theme tokens can't say. PrimeNG adds its own rules to this layer at
++// run time, after these, so `:root` lifts the ones that must win.
++@layer primeng {
++  :root,
++  :root .p-component {
++    font-family: 'Inter var', sans-serif;
++    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
++  }
++
++  .p-component {
++    font-size: 1rem;
++    font-weight: 400;
++  }
++
++  .p-tag,
++  .p-tag-icon {
++    line-height: 1.5 !important;
++  }
++
++  :root .p-tag-icon {
++    height: auto;
++  }
++
++  .p-toggleswitch-handle {
++    margin-left: 1px;
++  }
++
++  // PrimeNG keeps these on their own layer for good, which greys their text
++  :root
++    :is(
++      .p-dialog,
++      .p-overlay-content,
++      .p-popover,
++      .p-confirmpopup,
++      .p-menu-overlay,
++      .p-select-overlay,
++      .p-multiselect-overlay
++    ) {
++    will-change: auto;
++  }
++
++  .p-card-title {
++    margin-bottom: 0.5rem;
++  }
++
++  // Else a toast inside the panel ends up under a dialog's dark backdrop
++  :root .p-scrollpanel-content-container {
++    z-index: auto;
++  }
++
++  .p-menu-overlay,
++  .p-select-overlay,
++  .p-multiselect-overlay {
++    margin-top: 2px;
++  }
++
++  .p-select-list-container {
++    padding-bottom: 2px;
++  }
++
++  .p-accordionheader {
++    line-height: 1 !important;
++  }
++
++  :root .p-accordionheader > svg {
++    margin-right: 0.5rem;
++  }
++
++  :root .p-accordionpanel:last-child {
++    border-bottom: 0;
++  }
++
++  :root .p-paginator-rpp-dropdown {
++    margin-right: 0.5rem;
++  }
++
++  :root .p-paginator .p-select-label {
++    padding-right: 0;
++  }
++
++  :root .p-dialog-header-actions .p-button,
++  :root .p-carousel-prev-button .p-button,
++  :root .p-carousel-next-button .p-button {
++    width: 1.75rem;
++    height: 1.75rem;
++  }
++
++  :root .p-carousel-prev-button,
++  :root .p-carousel-next-button {
++    margin: 0.5rem;
++  }
++
++  :root .p-scrolltop.p-button.p-component {
++    width: 3rem;
++    height: 3rem;
++    border-color: transparent;
++    background: #3f3f46;
++    color: #fff;
++
++    .p-icon {
++      width: 2.25rem;
++      height: 2.25rem;
++    }
++  }
++
++  // The keyboard hint is text only
++  :root .p-toast-message-contrast {
++    .p-toast-message-icon {
++      display: none !important;
++    }
++
++    .p-toast-message-text {
++      margin-left: 0.5rem;
++    }
++  }
++}
+diff --git a/frontend/src/styles.scss b/frontend/src/styles.scss
+index 2ada2cec..bf3d2949 100644
+--- a/frontend/src/styles.scss
++++ b/frontend/src/styles.scss
+@@ -11,6 +11,7 @@
+ // PrimeNG adds its own styles to the primeng layer at run time, see primeng-theme.ts
+ @import '../node_modules/primeflex/primeflex.css' layer(primeflex);
+ @import './app/styles/variables.scss';
++@import './app/styles/primeng';
+ 
+ /** 
+ *  ! |======================================================================|
+@@ -105,19 +106,6 @@ body {
+   color-scheme: dark;
+ }
+ 
+-@layer primeng {
+-  :root,
+-  .p-component {
+-    font-family: 'Inter var', sans-serif;
+-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+-  }
+-
+-  .p-component {
+-    font-size: 1rem;
+-    font-weight: 400;
+-  }
+-}
+-
+ /** 
+ *  ! |======================================================================|
+ *  ! | FONT FACES
+-- 
+2.51.0.windows.1
+

@@ -1,0 +1,42 @@
+From 692043ecc81f28e1968abf1226c31e9bc2440be0 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 19:27:43 +1100
+Subject: [PATCH 10/18] build(frontend): ask for node 24, which vercel reads
+ from here
+
+---
+ frontend/package-lock.json | 3 +++
+ frontend/package.json      | 3 +++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+index 6201d09a..42a2657a 100644
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -53,6 +53,9 @@
+         "prettier": "^3.7.4",
+         "typescript": "5.9.3",
+         "typescript-eslint": "^8.50.1"
++      },
++      "engines": {
++        "node": "24.x"
+       }
+     },
+     "node_modules/@algolia/abtesting": {
+diff --git a/frontend/package.json b/frontend/package.json
+index 12e2ab8f..94405350 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -60,6 +60,9 @@
+     "typescript": "5.9.3",
+     "typescript-eslint": "^8.50.1"
+   },
++  "engines": {
++    "node": "24.x"
++  },
+   "overrides": {
+     "tmp": "0.2.4"
+   }
+-- 
+2.51.0.windows.1
+

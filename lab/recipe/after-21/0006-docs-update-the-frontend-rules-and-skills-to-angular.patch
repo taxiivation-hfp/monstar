@@ -1,0 +1,435 @@
+From abba090141288458eb1797e21dd9f6f412758d20 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 18:34:44 +1100
+Subject: [PATCH 06/18] docs: update the frontend rules and skills to angular
+ 21
+
+---
+ .agents/skills/angular-component/SKILL.md     | 13 +++-----
+ .../references/component-patterns.md          | 14 +-------
+ .agents/skills/angular-routing/SKILL.md       |  4 +--
+ .../references/routing-patterns.md            |  5 ---
+ .agents/skills/angular-signals/SKILL.md       | 33 +++++++------------
+ .../references/signal-patterns.md             |  8 ++---
+ AGENTS.md                                     | 11 ++++---
+ CONTRIBUTING.md                               |  2 +-
+ frontend/README.md                            |  2 +-
+ frontend/src/app/README.md                    |  6 ++--
+ 10 files changed, 33 insertions(+), 65 deletions(-)
+
+diff --git a/.agents/skills/angular-component/SKILL.md b/.agents/skills/angular-component/SKILL.md
+index 891cb7f0..b652842b 100644
+--- a/.agents/skills/angular-component/SKILL.md
++++ b/.agents/skills/angular-component/SKILL.md
+@@ -1,11 +1,11 @@
+ ---
+ name: angular-component
+-description: Create modern Angular standalone components following v18 best practices. Use for building UI components with signal-based inputs/outputs, OnPush change detection, host bindings, content projection, and lifecycle hooks. Triggers on component creation, refactoring class-based inputs to signals, adding host bindings, or implementing accessible interactive components.
++description: Create modern Angular standalone components following v21 best practices. Use for building UI components with signal-based inputs/outputs, OnPush change detection, host bindings, content projection, and lifecycle hooks. Triggers on component creation, refactoring class-based inputs to signals, adding host bindings, or implementing accessible interactive components.
+ ---
+ 
+ # Angular Component
+ 
+-Create standalone components for Angular v18. Always set `standalone: true` explicitly—components are only standalone by default from v19 onward, so omitting it in v18 silently creates an NgModule-style component that breaks when imported. Signal-based `input()`/`output()` are developer preview in v18 but the API is identical to later versions—use them.
++Create standalone components for Angular v21. Components are standalone by default, so leave `standalone: true` out. Use signal-based `input()`/`output()`.
+ 
+ ## Component Structure
+ 
+@@ -14,7 +14,6 @@ import { Component, ChangeDetectionStrategy, input, output, computed } from '@an
+ 
+ @Component({
+   selector: 'app-user-card',
+-  standalone: true,
+   changeDetection: ChangeDetectionStrategy.OnPush,
+   host: {
+     'class': 'user-card',
+@@ -104,7 +103,6 @@ Use the `host` object in `@Component`—do NOT use `@HostBinding` or `@HostListe
+ ```typescript
+ @Component({
+   selector: 'app-button',
+-  standalone: true,
+   host: {
+     // Static attributes
+     'role': 'button',
+@@ -147,7 +145,6 @@ export class Button {
+ ```typescript
+ @Component({
+   selector: 'app-card',
+-  standalone: true,
+   template: `
+     <header>
+       <ng-content select="[card-header]" />
+@@ -173,7 +170,7 @@ export class Card {}
+ ## Lifecycle Hooks
+ 
+ ```typescript
+-import { OnDestroy, OnInit, afterNextRender, afterRender } from '@angular/core';
++import { OnDestroy, OnInit, afterEveryRender, afterNextRender } from '@angular/core';
+ 
+ export class My implements OnInit, OnDestroy {
+   constructor() {
+@@ -182,7 +179,7 @@ export class My implements OnInit, OnDestroy {
+       // Runs once after first render
+     });
+ 
+-    afterRender(() => {
++    afterEveryRender(() => {
+       // Runs after every render
+     });
+   }
+@@ -204,7 +201,6 @@ Components MUST:
+ ```typescript
+ @Component({
+   selector: 'app-toggle',
+-  standalone: true,
+   host: {
+     'role': 'switch',
+     '[attr.aria-checked]': 'checked()',
+@@ -278,7 +274,6 @@ Use `NgOptimizedImage` for static images:
+ import { NgOptimizedImage } from '@angular/common';
+ 
+ @Component({
+-  standalone: true,
+   imports: [NgOptimizedImage],
+   template: `
+     <img ngSrc="/assets/hero.jpg" width="800" height="600" priority />
+diff --git a/.agents/skills/angular-component/references/component-patterns.md b/.agents/skills/angular-component/references/component-patterns.md
+index 7ad7d93d..68e4e337 100644
+--- a/.agents/skills/angular-component/references/component-patterns.md
++++ b/.agents/skills/angular-component/references/component-patterns.md
+@@ -16,7 +16,6 @@ For two-way binding with `[(value)]` syntax:
+ import { Component, model } from '@angular/core';
+ 
+ @Component({
+-  standalone: true,
+   selector: 'app-slider',
+   host: {
+     '(input)': 'onInput($event)',
+@@ -60,7 +59,6 @@ Query elements and components in the template:
+ import { Component, viewChild, viewChildren, ElementRef } from '@angular/core';
+ 
+ @Component({
+-  standalone: true,
+   selector: 'app-gallery',
+   template: `
+     <div #container class="gallery">
+@@ -92,7 +90,6 @@ Query projected content:
+ import { Component, contentChild, contentChildren, effect, signal } from '@angular/core';
+ 
+ @Component({
+-  standalone: true,
+   selector: 'app-tabs',
+   template: `
+     <div class="tab-headers">
+@@ -135,7 +132,6 @@ export class Tabs {
+ }
+ 
+ @Component({
+-  standalone: true,
+   selector: 'app-tab',
+   template: `<ng-content />`,
+   host: {
+@@ -158,7 +154,6 @@ import { Component, inject } from '@angular/core';
+ import { Router } from '@angular/router';
+ 
+ @Component({
+-  standalone: true,
+   selector: 'app-dashboard',
+   template: `...`,
+ })
+@@ -186,7 +181,6 @@ export class Dashboard {
+ ```typescript
+ // Parent
+ @Component({
+-  standalone: true,
+   template: `<app-child [data]="parentData()" [config]="config" />`,
+ })
+ export class Parent {
+@@ -195,7 +189,7 @@ export class Parent {
+ }
+ 
+ // Child
+-@Component({ selector: 'app-child', standalone: true })
++@Component({ selector: 'app-child' })
+ export class Child {
+   data = input.required<Data>();
+   config = input<Config>();
+@@ -207,7 +201,6 @@ export class Child {
+ ```typescript
+ // Child
+ @Component({
+-  standalone: true,
+   selector: 'app-child',
+   template: `<button (click)="save()">Save</button>`,
+ })
+@@ -221,7 +214,6 @@ export class Child {
+ 
+ // Parent
+ @Component({
+-  standalone: true,
+   template: `<app-child (saved)="onSaved($event)" />`,
+ })
+ export class Parent {
+@@ -277,7 +269,6 @@ Using `@defer` for lazy loading:
+ 
+ ```typescript
+ @Component({
+-  standalone: true,
+   template: `
+     @defer (on viewport) {
+       <app-heavy-chart [data]="chartData()" />
+@@ -306,7 +297,6 @@ Defer triggers:
+ 
+ ```typescript
+ @Component({
+-  standalone: true,
+   template: `
+     @defer (on interaction; prefetch on idle) {
+       <app-comments [postId]="postId()" />
+@@ -335,7 +325,6 @@ export class Highlight {
+ 
+ // Usage on component
+ @Component({
+-  standalone: true,
+   imports: [Highlight],
+   template: `<app-card appHighlight="lightblue" />`,
+ })
+@@ -346,7 +335,6 @@ export class Page {}
+ 
+ ```typescript
+ @Component({
+-  standalone: true,
+   selector: 'app-error-boundary',
+   template: `
+     @if (hasError()) {
+diff --git a/.agents/skills/angular-routing/SKILL.md b/.agents/skills/angular-routing/SKILL.md
+index 321476f8..666edbb2 100644
+--- a/.agents/skills/angular-routing/SKILL.md
++++ b/.agents/skills/angular-routing/SKILL.md
+@@ -1,11 +1,11 @@
+ ---
+ name: angular-routing
+-description: Implement routing in Angular v18 applications with lazy loading, functional guards, resolvers, and route parameters. Use for navigation setup, protected routes, route-based data loading, and nested routing. Triggers on route configuration, adding authentication guards, implementing lazy loading, or reading route parameters with signals.
++description: Implement routing in Angular v21 applications with lazy loading, functional guards, resolvers, and route parameters. Use for navigation setup, protected routes, route-based data loading, and nested routing. Triggers on route configuration, adding authentication guards, implementing lazy loading, or reading route parameters with signals.
+ ---
+ 
+ # Angular Routing
+ 
+-Configure routing in Angular v18 with lazy loading, functional guards, and signal-based route parameters.
++Configure routing in Angular v21 with lazy loading, functional guards, and signal-based route parameters.
+ 
+ ## Basic Setup
+ 
+diff --git a/.agents/skills/angular-routing/references/routing-patterns.md b/.agents/skills/angular-routing/references/routing-patterns.md
+index 61ad8b52..7ddd6eef 100644
+--- a/.agents/skills/angular-routing/references/routing-patterns.md
++++ b/.agents/skills/angular-routing/references/routing-patterns.md
+@@ -141,7 +141,6 @@ export const authGuard: CanActivateFn = async (route, state) => {
+ 
+ // login.component.ts
+ @Component({
+-  standalone: true,
+   template: `
+     <form (ngSubmit)="login()">
+       <input [(ngModel)]="email" name="email" />
+@@ -239,7 +238,6 @@ export const routes: Routes = [
+ 
+ // breadcrumb.component.ts
+ @Component({
+-  standalone: true,
+   selector: 'app-breadcrumb',
+   template: `
+     <nav aria-label="Breadcrumb">
+@@ -264,7 +262,6 @@ export class BreadcrumbCmpt {
+ ```typescript
+ // tabs-layout.component.ts
+ @Component({
+-  standalone: true,
+   imports: [RouterOutlet, RouterLink, RouterLinkActive],
+   template: `
+     <div class="tabs">
+@@ -316,7 +313,6 @@ export const routes: Routes = [
+ 
+ // App template
+ @Component({
+-  standalone: true,
+   template: `
+     <router-outlet />
+     <router-outlet name="modal" />
+@@ -418,7 +414,6 @@ export const routes: Routes = [
+ 
+ // app.component.ts
+ @Component({
+-  standalone: true,
+   imports: [RouterOutlet],
+   template: `
+     <div [@routeAnimations]="getRouteAnimationData()">
+diff --git a/.agents/skills/angular-signals/SKILL.md b/.agents/skills/angular-signals/SKILL.md
+index 8611f207..638bb9d6 100644
+--- a/.agents/skills/angular-signals/SKILL.md
++++ b/.agents/skills/angular-signals/SKILL.md
+@@ -1,6 +1,6 @@
+ ---
+ name: angular-signals
+-description: Implement signal-based reactive state management in Angular v18. Use for creating reactive state with signal(), derived state with computed(), and side effects with effect(). Triggers on state management questions, converting from BehaviorSubject/Observable patterns to signals, or implementing reactive data flows.
++description: Implement signal-based reactive state management in Angular v21. Use for creating reactive state with signal(), derived state with computed(), and side effects with effect(). Triggers on state management questions, converting from BehaviorSubject/Observable patterns to signals, or implementing reactive data flows.
+ ---
+ 
+ # Angular Signals
+@@ -62,26 +62,22 @@ const totalPrice = computed(() =>
+ );
+ ```
+ 
+-### Dependent State with Reset
+-
+-`linkedSignal()` does NOT exist in v18 (it arrives in v19). Get the same behavior with a writable selection signal plus a `computed()` fallback:
++### linkedSignal() - Dependent State with Reset
+ 
+ ```typescript
+-import { signal, computed } from '@angular/core';
++import { linkedSignal, signal } from '@angular/core';
+ 
+ const options = signal(['A', 'B', 'C']);
+-const userSelected = signal<string | null>(null);
+-
+-// Falls back to first option whenever the user's choice is no longer valid
+-const selected = computed(() => {
+-  const choice = userSelected();
+-  return choice !== null && options().includes(choice)
+-    ? choice
+-    : options()[0];
++
++// Writable, and keeps the user's choice while it is still valid
++const selected = linkedSignal<string[], string>({
++  source: options,
++  computation: (options, previous) =>
++    previous && options.includes(previous.value) ? previous.value : options[0],
+ });
+ 
+ console.log(selected());   // "A"
+-userSelected.set('B');     // User selects B
++selected.set('B');         // User selects B
+ console.log(selected());   // "B"
+ options.set(['X', 'Y']);   // Options change, "B" no longer valid
+ console.log(selected());   // "X" - falls back to first
+@@ -117,14 +113,7 @@ export class Search {
+ **Effect rules:**
+ - Run in injection context (constructor or with `runInInjectionContext`)
+ - Automatically cleaned up when component destroys
+-- In v18, writing to a signal inside an effect throws unless you pass `{ allowSignalWrites: true }` as the effect's second argument (this restriction is removed in v19). Prefer `computed()` for derived state instead of writing signals from effects.
+-
+-```typescript
+-// v18: signal writes inside effects need explicit opt-in
+-effect(() => {
+-  this.count.set(this.items().length); // avoid if a computed() can do it
+-}, { allowSignalWrites: true });
+-```
++- An effect may write to signals, but prefer `computed()` or `linkedSignal()` for derived state
+ 
+ ## Component State Pattern
+ 
+diff --git a/.agents/skills/angular-signals/references/signal-patterns.md b/.agents/skills/angular-signals/references/signal-patterns.md
+index 416ea18a..2fbb901a 100644
+--- a/.agents/skills/angular-signals/references/signal-patterns.md
++++ b/.agents/skills/angular-signals/references/signal-patterns.md
+@@ -1,6 +1,6 @@
+ # Angular Signal Patterns
+ 
+-Note: the `resource()` API does not exist in Angular v18 (it arrives in v19). For async data with signals, use `toSignal()` over HttpClient observables — see [Async Operations](#async-operations).
++Note: `resource()` and `httpResource()` are still experimental in Angular v21. For async data with signals, use `toSignal()` over HttpClient observables — see [Async Operations](#async-operations).
+ 
+ ## Table of Contents
+ - [Signal Store Pattern](#signal-store-pattern)
+@@ -190,18 +190,18 @@ export class Search {
+   readonly isSearching = this.searching.asReadonly();
+ 
+   constructor() {
+-    // Track loading state (v18: signal writes in effects need allowSignalWrites)
++    // Track loading state
+     effect(() => {
+       const q = this.query();
+       if (q.length >= 2) {
+         this.searching.set(true);
+       }
+-    }, { allowSignalWrites: true });
++    });
+ 
+     effect(() => {
+       this.results(); // Subscribe to results
+       this.searching.set(false);
+-    }, { allowSignalWrites: true });
++    });
+   }
+ }
+ ```
+diff --git a/AGENTS.md b/AGENTS.md
+index 4962224e..3c203f2a 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -73,10 +73,11 @@ The compose environment (compose.yaml) exists for human development. Agents run
+ 
+ compose.yaml hardcodes ports 4200/8080, so an agent-launched compose project collides with the developer's own running stack, and image builds burn minutes per worktree that the host method does not. Touch Docker only when the task is about the Docker setup itself or the user asks for it.
+ 
+-## Frontend Is Angular 18
++## Frontend Is Angular 21
+ 
+-Rules for `frontend/` (don't apply newer-Angular idioms):
++Rules for `frontend/`:
+ 
+-- Always set `standalone: true` explicitly on components, directives, and pipes — implicit standalone starts in v19 and omitting it here breaks the build.
+-- `linkedSignal()`, `resource()`, `httpResource()`, and Signal Forms (`@angular/forms/signals`) do not exist in v18. Use `computed()`, `toSignal()`, and classic `HttpClient`/Reactive Forms instead.
+-- Writing to a signal inside `effect()` requires `{ allowSignalWrites: true }` in v18.
+\ No newline at end of file
++- Leave `standalone: true` out. Components, directives, and pipes are standalone by default.
++- Don't use `resource()`, `httpResource()`, or Signal Forms (`@angular/forms/signals`) yet, they are experimental in v21. Use `toSignal()` and classic `HttpClient`/Reactive Forms instead.
++- Keep `primeng` below 22 and `@primeuix/themes` below 3. Newer ones need a licence key ([ADR 0017](.docs/adr/0017-stay-on-primeng-21.md)).
++- Set PrimeNG's look with theme tokens in `src/app/primeng-theme.ts`. Put what tokens can't say in `src/app/styles/_primeng.scss`. A PrimeNG part you use for the first time also needs its tokens in `src/app/primeng-aura.ts`.
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 64892564..8061964a 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -64,7 +64,7 @@ git clone https://github.com/your-username/monstar.git
+ cd monstar
+ 
+ # 2. Install dependencies
+-npm install -g @angular/cli@18
++npm install -g @angular/cli@21
+ cd frontend && npm install
+ cd ../backend && npm install
+ 
+diff --git a/frontend/README.md b/frontend/README.md
+index 24b06c9a..a8397dfb 100644
+--- a/frontend/README.md
++++ b/frontend/README.md
+@@ -1,6 +1,6 @@
+ # Frontend
+ 
+-This project was generated with [Angular CLI](https://github.com/angular/angular-cli) version 18.2.3.
++This project was generated with [Angular CLI](https://github.com/angular/angular-cli) version 18.2.3 and now runs on Angular 21.
+ 
+ ## Development server
+ 
+diff --git a/frontend/src/app/README.md b/frontend/src/app/README.md
+index 20b8cd8b..43e65923 100644
+--- a/frontend/src/app/README.md
++++ b/frontend/src/app/README.md
+@@ -1,6 +1,6 @@
+ # App structure
+ 
+-Angular 18, standalone components only (no NgModules). Code is grouped by feature, and each page lives inside its feature.
++Angular 21, standalone components only (no NgModules). Code is grouped by feature, and each page lives inside its feature.
+ 
+ - [features/](features/): one folder per topic, holding its pages, components, services, models and pipes.
+   - [units/](features/units/): the unit list, unit page, unit map and unit card.
+@@ -30,6 +30,6 @@ Angular 18, standalone components only (no NgModules). Code is grouped by featur
+ ## Conventions
+ 
+ - New page: add a folder to its feature and register it in [app.routes.ts](app.routes.ts) with `loadComponent`, so its code stays out of the first download.
+-- Set `standalone: true` explicitly on components, directives, and pipes. Implicit standalone starts in Angular 19 and omitting it here breaks the build.
++- Leave `standalone: true` out: components, directives, and pipes are standalone by default.
+ - Take API URLs from the [environments/](../environments/) constants (`apiUrl`, `apiV2Url`); don't hardcode `/api/v1` in services.
+-- The Angular 18 rules in [AGENTS.md](../../../AGENTS.md) cover which newer-Angular APIs don't exist here.
++- The Angular 21 rules in [AGENTS.md](../../../AGENTS.md) cover which newer APIs to avoid.
+-- 
+2.51.0.windows.1
+

@@ -1,0 +1,443 @@
+From 95308d8d4e42c908dede75c19e3b8de75f228bff Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 18:39:33 +1100
+Subject: [PATCH 02/18] refactor(units): swap the sort listbox for a small one,
+ drops cdk drag and drop
+
+---
+ .../sort-list/sort-list.component.scss        |  35 ++++++
+ .../sort-list/sort-list.component.spec.ts     | 106 ++++++++++++++++++
+ .../sort-list/sort-list.component.ts          |  96 ++++++++++++++++
+ .../unit-review-header.component.html         |  10 +-
+ .../unit-review-header.component.spec.ts      |  87 ++++++++++++++
+ .../unit-review-header.component.ts           |  11 +-
+ 6 files changed, 334 insertions(+), 11 deletions(-)
+ create mode 100644 frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.scss
+ create mode 100644 frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.spec.ts
+ create mode 100644 frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.ts
+ create mode 100644 frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.spec.ts
+
+diff --git a/frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.scss b/frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.scss
+new file mode 100644
+index 00000000..326e4751
+--- /dev/null
++++ b/frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.scss
+@@ -0,0 +1,35 @@
++ul {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  margin: 0;
++  padding: 0;
++  overflow: hidden;
++  border: 1px solid #3f3f46;
++  border-radius: 6px;
++  list-style: none;
++
++  &:focus {
++    outline: 1px solid var(--primary-color);
++    outline-offset: -1px;
++  }
++}
++
++li {
++  padding: 0.5rem 0.75rem;
++  border-radius: 4px;
++  cursor: pointer;
++
++  &:hover,
++  &.active {
++    background: rgba(255, 255, 255, 0.03);
++  }
++
++  &[aria-selected='true'] {
++    background: rgba(250, 250, 250, 0.16);
++
++    &.active {
++      background: rgba(250, 250, 250, 0.24);
++    }
++  }
++}
+diff --git a/frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.spec.ts b/frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.spec.ts
+new file mode 100644
+index 00000000..10e4e026
+--- /dev/null
++++ b/frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.spec.ts
+@@ -0,0 +1,106 @@
++import { ComponentFixture, TestBed } from '@angular/core/testing';
++import { SortListComponent } from './sort-list.component';
++
++describe('SortListComponent', () => {
++  let fixture: ComponentFixture<SortListComponent>;
++  let list: HTMLElement;
++  let picked: string[];
++
++  const options = ['Recent', 'Oldest', 'Lowest Rating', 'Most Likes'].map(
++    (name) => ({ name, value: name.toLowerCase().replace(' ', '-') })
++  );
++  const press = (...keys: string[]) => {
++    const events = keys.map(
++      (key) => new KeyboardEvent('keydown', { key, cancelable: true })
++    );
++    events.forEach((event) => list.dispatchEvent(event));
++    fixture.detectChanges();
++    return events[events.length - 1];
++  };
++  const focus = () => {
++    list.dispatchEvent(new Event('focus'));
++    fixture.detectChanges();
++  };
++  const active = () =>
++    list
++      .querySelector(`#${list.getAttribute('aria-activedescendant')}`)
++      ?.textContent?.trim();
++
++  beforeEach(() => {
++    fixture = TestBed.createComponent(SortListComponent);
++    fixture.componentRef.setInput('options', options);
++    picked = [];
++    fixture.componentInstance.picked.subscribe((value) => picked.push(value));
++    fixture.detectChanges();
++    list = fixture.nativeElement.querySelector('[role=listbox]');
++  });
++
++  it('is one tab stop', () => {
++    const stops = fixture.nativeElement.querySelectorAll('[tabindex], button');
++    expect([...stops]).toEqual([list]);
++    expect(list.tabIndex).toBe(0);
++  });
++
++  it('tells screen readers which option is selected', () => {
++    const selected = () =>
++      [...list.querySelectorAll('[role=option]')].map((option) =>
++        option.getAttribute('aria-selected')
++      );
++    expect(selected()).toEqual(['false', 'false', 'false', 'false']);
++
++    fixture.componentRef.setInput('selected', 'oldest');
++    fixture.detectChanges();
++    expect(selected()).toEqual(['false', 'true', 'false', 'false']);
++  });
++
++  it('starts on the selected option, or else the first', () => {
++    expect(list.hasAttribute('aria-activedescendant')).toBeFalse();
++    focus();
++    expect(active()).toBe('Recent');
++
++    list.dispatchEvent(new Event('blur'));
++    fixture.componentRef.setInput('selected', 'lowest-rating');
++    fixture.detectChanges();
++    focus();
++    expect(active()).toBe('Lowest Rating');
++  });
++
++  it('moves with the arrows and stops at both ends', () => {
++    focus();
++    press('ArrowDown');
++    expect(active()).toBe('Oldest');
++    press('ArrowUp', 'ArrowUp');
++    expect(active()).toBe('Recent');
++    press('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown');
++    expect(active()).toBe('Most Likes');
++    expect(picked).toEqual([]);
++  });
++
++  it('jumps with Home and End', () => {
++    focus();
++    expect(press('End').defaultPrevented).toBeTrue();
++    expect(active()).toBe('Most Likes');
++    press('Home');
++    expect(active()).toBe('Recent');
++  });
++
++  it('jumps to an option by typing its name', () => {
++    focus();
++    press('l', 'o');
++    expect(active()).toBe('Lowest Rating');
++  });
++
++  it('picks with Enter, Space and a click', () => {
++    focus();
++    press('ArrowDown', 'Enter');
++    press('ArrowDown', ' ');
++    list.querySelector<HTMLElement>('[role=option]')!.click();
++    expect(picked).toEqual(['oldest', 'lowest-rating', 'recent']);
++  });
++
++  it('leaves Tab and shortcuts alone', () => {
++    focus();
++    expect(press('Tab').defaultPrevented).toBeFalse();
++    expect(press('Escape').defaultPrevented).toBeFalse();
++  });
++});
+diff --git a/frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.ts b/frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.ts
+new file mode 100644
+index 00000000..4db119a1
+--- /dev/null
++++ b/frontend/src/app/features/units/unit-overview/unit-review-header/sort-list/sort-list.component.ts
+@@ -0,0 +1,96 @@
++import { Component, computed, input, output, signal } from '@angular/core';
++
++export interface SortOption {
++  name: string;
++  value: string;
++}
++
++/**
++ * The review sort options, with the keys and roles of PrimeNG's listbox:
++ * one Tab stop, arrows, Home, End and typing move, Enter and Space pick.
++ */
++@Component({
++  selector: 'app-sort-list',
++  template: `
++    <ul
++      role="listbox"
++      tabindex="0"
++      aria-label="Sort reviews by"
++      [attr.aria-activedescendant]="active() < 0 ? null : id(active())"
++      (focus)="onFocus()"
++      (blur)="active.set(-1)"
++      (keydown)="onKey($event)"
++    >
++      @for (option of options(); track option.value; let i = $index) {
++        <li
++          role="option"
++          [id]="id(i)"
++          [attr.aria-selected]="i === selectedIndex()"
++          [class.active]="i === active()"
++          (mousedown)="active.set(i)"
++          (click)="picked.emit(option.value)"
++        >
++          {{ option.name }}
++        </li>
++      }
++    </ul>
++  `,
++  styleUrl: './sort-list.component.scss',
++})
++export class SortListComponent {
++  readonly options = input.required<SortOption[]>();
++  readonly selected = input('');
++  readonly picked = output<string>();
++
++  /** The option the keys are on, -1 while the list has no focus */
++  readonly active = signal(-1);
++  readonly selectedIndex = computed(() =>
++    this.options().findIndex((o) => o.value === this.selected())
++  );
++
++  private typed = '';
++  private typedAt = 0;
++
++  id(index: number) {
++    return `sort-${this.options()[index].value}`;
++  }
++
++  onFocus() {
++    if (this.active() < 0) this.active.set(Math.max(0, this.selectedIndex()));
++  }
++
++  onKey(event: KeyboardEvent) {
++    const last = this.options().length - 1;
++    const at = this.active();
++    const moves: Record<string, number> = {
++      ArrowDown: Math.min(at + 1, last),
++      ArrowUp: Math.max(at - 1, 0),
++      Home: 0,
++      End: last,
++    };
++
++    if (event.key in moves) this.active.set(moves[event.key]);
++    else if (event.key === 'Enter' || event.key === ' ')
++      this.picked.emit(this.options()[at].value);
++    else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey)
++      this.search(event);
++    else return;
++    event.preventDefault();
++  }
++
++  /** Jumps to the next option that starts with what was typed */
++  private search(event: KeyboardEvent) {
++    const pause = event.timeStamp - this.typedAt > 500;
++    this.typed = (pause ? '' : this.typed) + event.key.toLowerCase();
++    this.typedAt = event.timeStamp;
++
++    const count = this.options().length;
++    for (let step = 0; step < count; step++) {
++      const i = (this.active() + step) % count;
++      if (this.options()[i].name.toLowerCase().startsWith(this.typed)) {
++        this.active.set(i);
++        return;
++      }
++    }
++  }
++}
+diff --git a/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.html b/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.html
+index a7fec0e3..83abe3e1 100644
+--- a/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.html
++++ b/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.html
+@@ -172,13 +172,11 @@
+ 
+         <!-- Dropdown Menu -->
+         <p-popover #sortMenu appendTo="body">
+-          <p-listbox
++          <app-sort-list
+             [options]="sortOptions"
+-            [(ngModel)]="selectedSort"
+-            optionLabel="name"
+-            (onChange)="onSort($event.value)"
+-          >
+-          </p-listbox>
++            [selected]="selectedSort"
++            (picked)="onSort($event)"
++          />
+         </p-popover>
+ 
+         <!-- Unit Map Button -->
+diff --git a/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.spec.ts b/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.spec.ts
+new file mode 100644
+index 00000000..65def213
+--- /dev/null
++++ b/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.spec.ts
+@@ -0,0 +1,87 @@
++import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
++import { ComponentFixture, TestBed } from '@angular/core/testing';
++import { provideRouter } from '@angular/router';
++import { WriteReviewUnitComponent } from '@features/reviews/write-review-unit/write-review-unit.component';
++import { UserService } from '@features/users/user.service';
++import { of } from 'rxjs';
++import { GetUnitService } from '../../get-unit.service';
++import { IUnitDeeplyPopulated } from '../../unit.schema';
++import { UnitReviewHeaderComponent } from './unit-review-header.component';
++
++describe('UnitReviewHeaderComponent sort list', () => {
++  let fixture: ComponentFixture<UnitReviewHeaderComponent>;
++  let sorts: string[];
++
++  const settle = async () => {
++    fixture.detectChanges();
++    await fixture.whenStable();
++    fixture.detectChanges();
++  };
++
++  const openSortList = async () => {
++    const buttons: HTMLElement[] = Array.from(
++      fixture.nativeElement.querySelectorAll('p-button')
++    );
++    buttons.find((b) => b.textContent?.trim() === 'Sort')!.click();
++    await settle();
++  };
++
++  const options = () =>
++    Array.from(
++      document.querySelectorAll<HTMLElement>('app-sort-list [role=option]')
++    );
++
++  const selected = () =>
++    options()
++      .filter((o) => o.getAttribute('aria-selected') === 'true')
++      .map((o) => o.textContent?.trim());
++
++  const pick = async (name: string) => {
++    options()
++      .find((o) => o.textContent?.trim() === name)!
++      .click();
++    await settle();
++  };
++
++  beforeEach(async () => {
++    TestBed.configureTestingModule({
++      imports: [UnitReviewHeaderComponent],
++      providers: [
++        provideRouter([]),
++        { provide: UserService, useValue: { currentUser$: of(null) } },
++        { provide: GetUnitService, useValue: { hasMapData: () => of(true) } },
++      ],
++    });
++    TestBed.overrideComponent(UnitReviewHeaderComponent, {
++      remove: { imports: [WriteReviewUnitComponent] },
++      add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
++    });
++    fixture = TestBed.createComponent(UnitReviewHeaderComponent);
++    fixture.componentRef.setInput('unit', {
++      unitCode: 'fit1045',
++      name: 'Introduction to programming',
++      avgOverallRating: 4,
++      avgContentRating: 4,
++      avgFacultyRating: 4,
++      avgRelevancyRating: 4,
++      reviews: [],
++    } as unknown as IUnitDeeplyPopulated);
++    sorts = [];
++    fixture.componentInstance.sortBy.subscribe((sort) => sorts.push(sort));
++    await settle();
++  });
++
++  it('opens on the order the page starts in', async () => {
++    await openSortList();
++
++    expect(selected()).toEqual(['Most Likes']);
++  });
++
++  it('sorts by the picked option and marks it', async () => {
++    await openSortList();
++    await pick('Recent');
++
++    expect(sorts).toEqual(['recent']);
++    expect(fixture.componentInstance.selectedSort).toBe('recent');
++  });
++});
+diff --git a/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.ts b/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.ts
+index f9665d5a..45bf5ec6 100644
+--- a/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.ts
++++ b/frontend/src/app/features/units/unit-overview/unit-review-header/unit-review-header.component.ts
+@@ -19,7 +19,6 @@ import { IUser } from '@features/users/user.schema';
+ import { MessageService } from 'primeng/api';
+ import { ButtonModule } from 'primeng/button';
+ import { KnobModule } from 'primeng/knob';
+-import { ListboxModule } from 'primeng/listbox';
+ import { Popover, PopoverModule } from 'primeng/popover';
+ import { RippleModule } from 'primeng/ripple';
+ import { SkeletonModule } from 'primeng/skeleton';
+@@ -30,6 +29,7 @@ import { DecimalPipe } from '@angular/common';
+ import { GetUnitService } from '../../get-unit.service';
+ import { ViewportService } from '@shared/viewport.service';
+ import { WriteReviewUnitComponent } from '@features/reviews/write-review-unit/write-review-unit.component';
++import { SortListComponent } from './sort-list/sort-list.component';
+ 
+ @Component({
+   selector: 'app-unit-review-header',
+@@ -44,8 +44,8 @@ import { WriteReviewUnitComponent } from '@features/reviews/write-review-unit/wr
+     KnobModule,
+     RippleModule,
+     PopoverModule,
+-    ListboxModule,
+     SkeletonModule,
++    SortListComponent,
+   ],
+   providers: [MessageService],
+   templateUrl: './unit-review-header.component.html',
+@@ -73,7 +73,7 @@ export class UnitReviewHeaderComponent implements OnDestroy, OnChanges {
+ 
+   isUnitMapButtonEnabled: boolean = true;
+ 
+-  selectedSort: string = 'highest-rating';
++  selectedSort = 'most-likes';
+   sortOptions = [
+     { name: 'Recent', value: 'recent' },
+     { name: 'Oldest', value: 'oldest' },
+@@ -217,8 +217,9 @@ export class UnitReviewHeaderComponent implements OnDestroy, OnChanges {
+     this.sortMenu.toggle(event);
+   }
+ 
+-  onSort(event: any) {
+-    this.sortBy.emit(event.value);
++  onSort(value: string) {
++    this.selectedSort = value;
++    this.sortBy.emit(value);
+ 
+     // Closes the dropdown menu after selection
+     this.sortMenu.hide();
+-- 
+2.51.0.windows.1
+

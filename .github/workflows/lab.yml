@@ -21,6 +21,16 @@ jobs:
           bash -ex "$GITHUB_WORKSPACE/lab/lab/recipe/upgrade.sh" > "$OUT/step.log" 2>&1; code=$?
           git format-patch --binary -o "$OUT/patches" $MAIN > /dev/null; git log --oneline $MAIN.. ; cat "$OUT/majors.txt"; tail -40 "$OUT/step.log"
           [ $code = 0 ] && ! grep -E 'build [1-9]|lint [1-9]|test [1-9]' "$OUT/majors.txt"
+      - name: the hand-written patches on top
+        working-directory: app/frontend
+        run: |
+          git fetch -q https://github.com/taxiivation-hfp/monstar feat/angular-21
+          git am -3 "$GITHUB_WORKSPACE"/lab/lab/recipe/after-21/*.patch
+          bash "$GITHUB_WORKSPACE/lab/lab/recipe/check-theme.sh"
+          git diff --stat FETCH_HEAD | tee "$OUT/against-branch.txt"
+          npm ci --no-audit --no-fund; npx ng build > "$OUT/build-all.log" 2>&1 || { cat "$OUT/build-all.log"; exit 1; }
+          npm test -- --watch=false --browsers=ChromeHeadless > "$OUT/test-all.log" 2>&1 || { tail -60 "$OUT/test-all.log"; exit 1; }
+          tail -5 "$OUT/test-all.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: recipe, path: "${{ runner.temp }}/out" }

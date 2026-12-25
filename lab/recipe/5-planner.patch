@@ -55,3 +55,24 @@ index 7f3f1e85..696e5563 100644
    }
  }
  
+diff --git a/frontend/src/app/features/planner/planner.component.html b/frontend/src/app/features/planner/planner.component.html
+index 6cac8173..67a9dfa0 100644
+--- a/frontend/src/app/features/planner/planner.component.html
++++ b/frontend/src/app/features/planner/planner.component.html
+@@ -149,6 +149,8 @@
+         placeholder="Any campus"
+         ariaLabel="Campuses"
+         appendTo="body"
++        [autoOptionFocus]="true"
++        [focusOnHover]="false"
+         [maxSelectedLabels]="2"
+         selectedItemsLabel="{0} campuses"
+       ></p-multiSelect>
+@@ -176,6 +178,7 @@
+         placeholder="Add units"
+         ariaLabel="Add units by code or name, or paste a list"
+         [autoOptionFocus]="true"
++        [focusOnHover]="false"
+         [delay]="80"
+         [disabled]="!store.catalogue()"
+         appendTo="body"

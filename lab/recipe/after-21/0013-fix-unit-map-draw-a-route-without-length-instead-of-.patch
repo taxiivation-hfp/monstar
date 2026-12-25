@@ -1,0 +1,41 @@
+From 081457207aa79d5968d1c64c96b863fcaaf0d1f9 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 19:32:03 +1100
+Subject: [PATCH 13/18] fix(unit-map): draw a route without length instead of
+ an invalid path
+
+---
+ frontend/src/app/features/units/unit-map/route-curve.spec.ts | 5 +++++
+ frontend/src/app/features/units/unit-map/route-curve.ts      | 2 +-
+ 2 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/frontend/src/app/features/units/unit-map/route-curve.spec.ts b/frontend/src/app/features/units/unit-map/route-curve.spec.ts
+index eed14605..750f7f85 100644
+--- a/frontend/src/app/features/units/unit-map/route-curve.spec.ts
++++ b/frontend/src/app/features/units/unit-map/route-curve.spec.ts
+@@ -54,4 +54,9 @@ describe('routeCurve', () => {
+       cut.forEach((n, i) => expect(n).toBeCloseTo(plain[i], 1));
+     });
+   }
++
++  it('draws a route without length', () => {
++    const still = Array.from({ length: 48 }, (): Point => [5, 5]);
++    expect(line().curve(routeCurve)(still)).not.toContain('NaN');
++  });
+ });
+diff --git a/frontend/src/app/features/units/unit-map/route-curve.ts b/frontend/src/app/features/units/unit-map/route-curve.ts
+index 136110c3..1567d542 100644
+--- a/frontend/src/app/features/units/unit-map/route-curve.ts
++++ b/frontend/src/app/features/units/unit-map/route-curve.ts
+@@ -9,7 +9,7 @@ function corners(steps: Point[]): Point[] {
+     const [ux, uy] = [b[0] - a[0], b[1] - a[1]];
+     const [vx, vy] = [d[0] - c[0], d[1] - c[1]];
+     const cross = ux * vy - uy * vx;
+-    if (Math.abs(cross) < 1e-3 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) {
++    if (Math.abs(cross) <= 1e-3 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) {
+       return null;
+     }
+     const t = ((c[0] - a[0]) * vy - (c[1] - a[1]) * vx) / cross;
+-- 
+2.51.0.windows.1
+

@@ -1,0 +1,40 @@
+From 7aa82c6c0b2bc279d96dffdbe9f6b5c2e8e9c325 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 19:32:07 +1100
+Subject: [PATCH 18/18] build(frontend): pin the primeng themes like the other
+ packages
+
+---
+ frontend/package-lock.json | 2 +-
+ frontend/package.json      | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+index bdf848c6..19122630 100644
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -16,7 +16,7 @@
+         "@angular/forms": "21.2.28",
+         "@angular/platform-browser": "21.2.28",
+         "@angular/router": "21.2.28",
+-        "@primeuix/themes": "~2.0.3",
++        "@primeuix/themes": "2.0.3",
+         "@swimlane/ngx-graph": "13.0.0",
+         "@vercel/analytics": "1.5.0",
+         "bootstrap": "5.3.8",
+diff --git a/frontend/package.json b/frontend/package.json
+index aa4d1c69..85f6cd75 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -22,7 +22,7 @@
+     "@angular/forms": "21.2.28",
+     "@angular/platform-browser": "21.2.28",
+     "@angular/router": "21.2.28",
+-    "@primeuix/themes": "~2.0.3",
++    "@primeuix/themes": "2.0.3",
+     "@swimlane/ngx-graph": "13.0.0",
+     "@vercel/analytics": "1.5.0",
+     "bootstrap": "5.3.8",
+-- 
+2.51.0.windows.1
+

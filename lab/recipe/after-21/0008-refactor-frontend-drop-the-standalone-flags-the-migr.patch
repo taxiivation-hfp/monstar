@@ -1,0 +1,125 @@
+From a5b5bb2582e722d451bc60e6b63d6f622740ed21 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 18:57:37 +1100
+Subject: [PATCH 08/18] refactor(frontend): drop the standalone flags the
+ migration left behind
+
+---
+ frontend/src/app/features/home/sponsors/sponsors.component.ts  | 1 -
+ .../notification-card/notification-card.component.ts           | 1 -
+ frontend/src/app/features/reviews/highlight-unit.pipe.ts       | 1 -
+ .../reviews/rating-circles/rating-circles.component.ts         | 1 -
+ frontend/src/app/features/units/unit-card/truncate.pipe.ts     | 1 -
+ .../features/units/unit-list/unit-discovery.service.spec.ts    | 3 +--
+ .../delete-account-button/delete-account-button.component.ts   | 1 -
+ frontend/src/app/layout/click-burst/click-burst.component.ts   | 1 -
+ 8 files changed, 1 insertion(+), 9 deletions(-)
+
+diff --git a/frontend/src/app/features/home/sponsors/sponsors.component.ts b/frontend/src/app/features/home/sponsors/sponsors.component.ts
+index 9ac7f3d4..81a67267 100644
+--- a/frontend/src/app/features/home/sponsors/sponsors.component.ts
++++ b/frontend/src/app/features/home/sponsors/sponsors.component.ts
+@@ -8,7 +8,6 @@ import {
+ 
+ @Component({
+   selector: 'app-sponsors',
+-  standalone: true,
+   templateUrl: './sponsors.component.html',
+   styleUrl: './sponsors.component.scss',
+ })
+diff --git a/frontend/src/app/features/notifications/notification-card/notification-card.component.ts b/frontend/src/app/features/notifications/notification-card/notification-card.component.ts
+index 2a3b8e28..308a46cf 100644
+--- a/frontend/src/app/features/notifications/notification-card/notification-card.component.ts
++++ b/frontend/src/app/features/notifications/notification-card/notification-card.component.ts
+@@ -12,7 +12,6 @@ const UNITS: [number, Intl.RelativeTimeFormatUnit][] = [
+ 
+ @Component({
+   selector: 'app-notification-card',
+-  standalone: true,
+   templateUrl: './notification-card.component.html',
+   styleUrl: './notification-card.component.scss',
+ })
+diff --git a/frontend/src/app/features/reviews/highlight-unit.pipe.ts b/frontend/src/app/features/reviews/highlight-unit.pipe.ts
+index 1289f5c7..9045b364 100644
+--- a/frontend/src/app/features/reviews/highlight-unit.pipe.ts
++++ b/frontend/src/app/features/reviews/highlight-unit.pipe.ts
+@@ -16,7 +16,6 @@ const UNIT_CODE_REGEX = /\b[a-zA-Z]{3}\d{4}\b/gi;
+  */
+ @Pipe({
+   name: 'HighlightUnitPipe',
+-  standalone: true,
+ })
+ export class HighlightUnitPipe implements PipeTransform {
+   constructor(private sanitizer: DomSanitizer) {}
+diff --git a/frontend/src/app/features/reviews/rating-circles/rating-circles.component.ts b/frontend/src/app/features/reviews/rating-circles/rating-circles.component.ts
+index d6a04f05..029b13c8 100644
+--- a/frontend/src/app/features/reviews/rating-circles/rating-circles.component.ts
++++ b/frontend/src/app/features/reviews/rating-circles/rating-circles.component.ts
+@@ -3,7 +3,6 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+ // A rating out of five, drawn as a row of circles.
+ @Component({
+   selector: 'app-rating-circles',
+-  standalone: true,
+   changeDetection: ChangeDetectionStrategy.OnPush,
+   templateUrl: './rating-circles.component.html',
+   styleUrl: './rating-circles.component.scss',
+diff --git a/frontend/src/app/features/units/unit-card/truncate.pipe.ts b/frontend/src/app/features/units/unit-card/truncate.pipe.ts
+index 173da525..894eced1 100644
+--- a/frontend/src/app/features/units/unit-card/truncate.pipe.ts
++++ b/frontend/src/app/features/units/unit-card/truncate.pipe.ts
+@@ -2,7 +2,6 @@ import { Pipe, PipeTransform } from '@angular/core';
+ 
+ @Pipe({
+   name: 'truncate',
+-  standalone: true,
+ })
+ export class TruncatePipe implements PipeTransform {
+   transform(value: string, limit: number = 10, trail: string = '...'): string {
+diff --git a/frontend/src/app/features/units/unit-list/unit-discovery.service.spec.ts b/frontend/src/app/features/units/unit-list/unit-discovery.service.spec.ts
+index 2960ffd5..4fb60de2 100644
+--- a/frontend/src/app/features/units/unit-list/unit-discovery.service.spec.ts
++++ b/frontend/src/app/features/units/unit-list/unit-discovery.service.spec.ts
+@@ -11,7 +11,6 @@ import { RouterTestingHarness } from '@angular/router/testing';
+ import { UnitDiscoveryService } from './unit-discovery.service';
+ 
+ @Component({
+-  standalone: true,
+   template: '',
+   providers: [UnitDiscoveryService],
+ })
+@@ -19,7 +18,7 @@ class ListPage {
+   discovery = inject(UnitDiscoveryService);
+ }
+ 
+-@Component({ standalone: true, template: '' })
++@Component({ template: '' })
+ class OtherPage {}
+ 
+ const toFilter = (req: HttpRequest<unknown>) =>
+diff --git a/frontend/src/app/features/users/user-profile/delete-account-button/delete-account-button.component.ts b/frontend/src/app/features/users/user-profile/delete-account-button/delete-account-button.component.ts
+index 42f509b8..17238b9e 100644
+--- a/frontend/src/app/features/users/user-profile/delete-account-button/delete-account-button.component.ts
++++ b/frontend/src/app/features/users/user-profile/delete-account-button/delete-account-button.component.ts
+@@ -11,7 +11,6 @@ const RESET_DELAY_MS = 3000;
+ 
+ @Component({
+   selector: 'app-delete-account-button',
+-  standalone: true,
+   templateUrl: './delete-account-button.component.html',
+   styleUrl: './delete-account-button.component.scss',
+ })
+diff --git a/frontend/src/app/layout/click-burst/click-burst.component.ts b/frontend/src/app/layout/click-burst/click-burst.component.ts
+index 84274d5d..c399a5cc 100644
+--- a/frontend/src/app/layout/click-burst/click-burst.component.ts
++++ b/frontend/src/app/layout/click-burst/click-burst.component.ts
+@@ -3,7 +3,6 @@ import { Component, HostListener, ViewEncapsulation } from '@angular/core';
+ // Eight pink dots fly out from the pointer and fade on every mouse or touch click.
+ @Component({
+   selector: 'app-click-burst',
+-  standalone: true,
+   template: '',
+   styleUrl: './click-burst.component.scss',
+   // The dots live on <body>, outside this component's view, so its styles must be global
+-- 
+2.51.0.windows.1
+

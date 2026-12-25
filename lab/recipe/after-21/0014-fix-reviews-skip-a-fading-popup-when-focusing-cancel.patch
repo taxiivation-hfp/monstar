@@ -1,0 +1,33 @@
+From 8034106f68acb4bc003901c55870624bfbe84572 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 19:32:04 +1100
+Subject: [PATCH 14/18] fix(reviews): skip a fading popup when focusing cancel
+
+---
+ .../reviews/review-card/review-card.component.ts         | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/frontend/src/app/features/reviews/review-card/review-card.component.ts b/frontend/src/app/features/reviews/review-card/review-card.component.ts
+index 9c52932a..e5e28416 100644
+--- a/frontend/src/app/features/reviews/review-card/review-card.component.ts
++++ b/frontend/src/app/features/reviews/review-card/review-card.component.ts
+@@ -203,9 +203,14 @@ export class ReviewCardComponent implements OnInit {
+       },
+       reject: () => target.focus(),
+     });
+-    // PrimeNG 20 stopped focusing Cancel, as our template replaces its buttons
++    // PrimeNG 20 stopped focusing Cancel, as our template replaces its buttons.
++    // A popup that is still fading out has a Cancel too.
+     setTimeout(() =>
+-      document.querySelector<HTMLElement>('.p-confirm-popup-reject')?.focus()
++      document
++        .querySelector<HTMLElement>(
++          '.p-confirmpopup:not(.p-anchored-overlay-leave-active) .p-confirm-popup-reject'
++        )
++        ?.focus()
+     );
+   }
+ 
+-- 
+2.51.0.windows.1
+

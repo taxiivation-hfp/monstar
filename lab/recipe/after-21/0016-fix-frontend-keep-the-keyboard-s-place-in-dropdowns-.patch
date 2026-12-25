@@ -1,0 +1,88 @@
+From bdb3c254aedaee84ecdce3f2bb7cffff0122f8f8 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 19:32:06 +1100
+Subject: [PATCH 16/18] fix(frontend): keep the keyboard's place in dropdowns
+ when the mouse moves
+
+---
+ frontend/src/app/features/jobs/jobs-board.component.html       | 2 ++
+ .../reviews/write-review-unit/write-review-unit.component.html | 3 ++-
+ .../src/app/features/units/unit-list/unit-list.component.html  | 3 +++
+ 3 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/frontend/src/app/features/jobs/jobs-board.component.html b/frontend/src/app/features/jobs/jobs-board.component.html
+index 652f99d8..85e25835 100644
+--- a/frontend/src/app/features/jobs/jobs-board.component.html
++++ b/frontend/src/app/features/jobs/jobs-board.component.html
+@@ -31,6 +31,7 @@
+         optionLabel="label"
+         optionValue="value"
+         [autoOptionFocus]="true"
++        [focusOnHover]="false"
+         (onChange)="applyFilters()"
+         styleClass="filter-dropdown"
+       ></p-select>
+@@ -40,6 +41,7 @@
+         optionLabel="label"
+         optionValue="value"
+         [autoOptionFocus]="true"
++        [focusOnHover]="false"
+         (onChange)="applyFilters()"
+         styleClass="filter-dropdown"
+       ></p-select>
+diff --git a/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.html b/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.html
+index c8c00583..1df7069a 100644
+--- a/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.html
++++ b/frontend/src/app/features/reviews/write-review-unit/write-review-unit.component.html
+@@ -140,11 +140,11 @@
+                   [(ngModel)]="review.semester"
+                   [style]="{ width: '22rem' }"
+                   (selectOnFocus)="(true)"
+-                  (focusOnHover)="(true)"
+                   appendTo="body"
+                   optionLabel="label"
+                   optionValue="value"
+                   [autoOptionFocus]="true"
++                  [focusOnHover]="false"
+                   placeholder="Select a semester"
+                 ></p-select>
+               </div>
+@@ -165,6 +165,7 @@
+                   optionLabel="label"
+                   optionValue="value"
+                   [autoOptionFocus]="true"
++                  [focusOnHover]="false"
+                   placeholder="Select a year"
+                 ></p-select>
+               </div>
+diff --git a/frontend/src/app/features/units/unit-list/unit-list.component.html b/frontend/src/app/features/units/unit-list/unit-list.component.html
+index 9f533b83..06244046 100644
+--- a/frontend/src/app/features/units/unit-list/unit-list.component.html
++++ b/frontend/src/app/features/units/unit-list/unit-list.component.html
+@@ -89,6 +89,7 @@
+       ariaLabel="Semester"
+       placeholder="Any semester"
+       [autoOptionFocus]="true"
++      [focusOnHover]="false"
+       [highlightOnSelect]="false"
+     >
+       <ng-template pTemplate="selectedItems" let-value>{{
+@@ -107,6 +108,7 @@
+       ariaLabel="Campus"
+       placeholder="Any campus"
+       [autoOptionFocus]="true"
++      [focusOnHover]="false"
+       [highlightOnSelect]="false"
+     >
+       <ng-template pTemplate="selectedItems" let-value>{{
+@@ -167,6 +169,7 @@
+           [options]="sortOptions"
+           [(ngModel)]="filterData.sort"
+           [autoOptionFocus]="true"
++          [focusOnHover]="false"
+           placeholder="Sort By"
+           ariaLabel="Sort units by"
+           variant="filled"
+-- 
+2.51.0.windows.1
+

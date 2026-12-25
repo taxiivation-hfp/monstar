@@ -1,0 +1,207 @@
+From 9d3479dca13bb34c106c5afadbc67e2b564d349f Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 18:39:32 +1100
+Subject: [PATCH 01/18] fix(unit-map): keep edges curved and nodes still on
+ ngx-graph 13
+
+---
+ .../units/unit-map/route-curve.spec.ts        | 57 +++++++++++++++++++
+ .../features/units/unit-map/route-curve.ts    | 51 +++++++++++++++++
+ .../units/unit-map/unit-map.component.ts      | 26 +++++++--
+ 3 files changed, 130 insertions(+), 4 deletions(-)
+ create mode 100644 frontend/src/app/features/units/unit-map/route-curve.spec.ts
+ create mode 100644 frontend/src/app/features/units/unit-map/route-curve.ts
+
+diff --git a/frontend/src/app/features/units/unit-map/route-curve.spec.ts b/frontend/src/app/features/units/unit-map/route-curve.spec.ts
+new file mode 100644
+index 00000000..eed14605
+--- /dev/null
++++ b/frontend/src/app/features/units/unit-map/route-curve.spec.ts
+@@ -0,0 +1,57 @@
++import { curveBasis, line } from 'd3-shape';
++import { routeCurve } from './route-curve';
++
++type Point = [number, number];
++
++/** The 48 even steps ngx-graph 13 makes of a route */
++function steps(route: Point[]): Point[] {
++  const lengths = route
++    .slice(1)
++    .map((p, i) => Math.hypot(p[0] - route[i][0], p[1] - route[i][1]));
++  const total = lengths.reduce((a, b) => a + b, 0);
++  return Array.from({ length: 48 }, (_, k) => {
++    let left = (k / 47) * total;
++    let s = 0;
++    while (s < lengths.length - 1 && left > lengths[s]) left -= lengths[s++];
++    const t = Math.min(1, left / lengths[s]);
++    const [a, b] = [route[s], route[s + 1]];
++    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
++  });
++}
++
++const numbers = (path: string | null) =>
++  (path ?? '').match(/-?[\d.]+(e-?\d+)?/g)!.map(Number);
++
++describe('routeCurve', () => {
++  const routes: Record<string, Point[]> = {
++    straight: [
++      [0, 0],
++      [100, 40],
++    ],
++    'one turn': [
++      [0, 0],
++      [31, 7],
++      [120, 90],
++    ],
++    'turns both ways': [
++      [0, 0],
++      [40, 30],
++      [90, 30],
++      [160, -50],
++    ],
++    'turn on a step': [
++      [0, 0],
++      [47, 0],
++      [47, 47],
++    ],
++  };
++
++  for (const [name, route] of Object.entries(routes)) {
++    it(`draws the same curve as the plain route: ${name}`, () => {
++      const plain = numbers(line().curve(curveBasis)(route));
++      const cut = numbers(line().curve(routeCurve)(steps(route)));
++      expect(cut.length).toBe(plain.length);
++      cut.forEach((n, i) => expect(n).toBeCloseTo(plain[i], 1));
++    });
++  }
++});
+diff --git a/frontend/src/app/features/units/unit-map/route-curve.ts b/frontend/src/app/features/units/unit-map/route-curve.ts
+new file mode 100644
+index 00000000..136110c3
+--- /dev/null
++++ b/frontend/src/app/features/units/unit-map/route-curve.ts
+@@ -0,0 +1,51 @@
++import { CurveFactory, curveBasis } from 'd3-shape';
++
++type Point = [number, number];
++
++/** Where a route of short straight steps turns, plus its two ends. */
++function corners(steps: Point[]): Point[] {
++  const cut = (i: number, j: number) => {
++    const [a, b, c, d] = [steps[i], steps[i + 1], steps[j], steps[j + 1]];
++    const [ux, uy] = [b[0] - a[0], b[1] - a[1]];
++    const [vx, vy] = [d[0] - c[0], d[1] - c[1]];
++    const cross = ux * vy - uy * vx;
++    if (Math.abs(cross) < 1e-3 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) {
++      return null;
++    }
++    const t = ((c[0] - a[0]) * vy - (c[1] - a[1]) * vx) / cross;
++    return [a[0] + t * ux, a[1] + t * uy] as Point;
++  };
++
++  const found = [steps[0]];
++  for (let i = 0; i + 2 < steps.length; i++) {
++    if (!cut(i, i + 1)) continue;
++    // The turn is at point i + 1, or inside the step after it
++    const inside = i + 3 < steps.length && cut(i + 1, i + 2);
++    const corner = inside ? cut(i, i + 2) : steps[i + 1];
++    if (corner) found.push(corner);
++    if (inside) i++;
++  }
++  return [...found, steps[steps.length - 1]];
++}
++
++/**
++ * `curveBasis` for ngx-graph 13, which cuts each route into 48 straight steps
++ * before it draws it. That leaves nothing to curve, so find the corners first.
++ */
++export const routeCurve: CurveFactory = (context) => {
++  const basis = curveBasis(context);
++  let steps: Point[] = [];
++  return {
++    areaStart: () => basis.areaStart(),
++    areaEnd: () => basis.areaEnd(),
++    lineStart: () => {
++      steps = [];
++      basis.lineStart();
++    },
++    point: (x, y) => steps.push([x, y]),
++    lineEnd: () => {
++      if (steps.length) corners(steps).forEach(([x, y]) => basis.point(x, y));
++      basis.lineEnd();
++    },
++  };
++};
+diff --git a/frontend/src/app/features/units/unit-map/unit-map.component.ts b/frontend/src/app/features/units/unit-map/unit-map.component.ts
+index a90f7aea..6c03259e 100644
+--- a/frontend/src/app/features/units/unit-map/unit-map.component.ts
++++ b/frontend/src/app/features/units/unit-map/unit-map.component.ts
+@@ -1,6 +1,7 @@
+ import { Location, UpperCasePipe } from '@angular/common';
+ import { HttpErrorResponse } from '@angular/common/http';
+ import {
++  AfterViewInit,
+   Component,
+   DestroyRef,
+   ElementRef,
+@@ -11,8 +12,11 @@ import {
+ } from '@angular/core';
+ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+ import { Router } from '@angular/router';
+-import { NgxGraphModule, NgxGraphZoomOptions } from '@swimlane/ngx-graph';
+-import * as shape from 'd3-shape';
++import {
++  GraphComponent,
++  NgxGraphModule,
++  NgxGraphZoomOptions,
++} from '@swimlane/ngx-graph';
+ import { ButtonModule } from 'primeng/button';
+ import { CardModule } from 'primeng/card';
+ import { DividerModule } from 'primeng/divider';
+@@ -20,6 +24,7 @@ import { ToolbarModule } from 'primeng/toolbar';
+ import { TooltipModule } from 'primeng/tooltip';
+ import { Subject } from 'rxjs';
+ import { UnitMapEdge, UnitMapNode } from '../unit-map.model';
++import { routeCurve } from './route-curve';
+ import { IUnit } from '../unit.schema';
+ import { GetUnitService } from '../get-unit.service';
+ 
+@@ -37,13 +42,14 @@ import { GetUnitService } from '../get-unit.service';
+   templateUrl: './unit-map.component.html',
+   styleUrl: './unit-map.component.scss',
+ })
+-export class UnitMapComponent implements OnInit, OnDestroy {
++export class UnitMapComponent implements OnInit, AfterViewInit, OnDestroy {
+   @ViewChild('graphContainer') graphContainer!: ElementRef;
++  @ViewChild(GraphComponent) graph?: GraphComponent;
+ 
+   nodes: UnitMapNode[] = [];
+   edges: UnitMapEdge[] = [];
+   layout = 'dagre';
+-  curve = shape.curveBasis;
++  curve = routeCurve;
+ 
+   center$: Subject<boolean> = new Subject();
+   zoomToFit$: Subject<NgxGraphZoomOptions> = new Subject();
+@@ -76,6 +82,18 @@ export class UnitMapComponent implements OnInit, OnDestroy {
+     this.fetchAndBuildUnitGraph();
+   }
+ 
++  /**
++   * * After View Init
++   *
++   * ngx-graph 13 moves each node after measuring its label, so the map would
++   * jump 20px to the left on the first hover. Keep nodes where the layout put
++   * them, which is also where the edges end.
++   */
++  ngAfterViewInit(): void {
++    if (this.graph)
++      this.graph['syncNodeTransformsFromLayoutPositions'] = () => undefined;
++  }
++
+   /**
+    * * On Destory
+    *
+-- 
+2.51.0.windows.1
+

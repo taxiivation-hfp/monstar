@@ -1,0 +1,81 @@
+From c3a8a4d867c19f56a403b5ebf6b56cc36f8a7811 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 19:32:02 +1100
+Subject: [PATCH 11/18] docs(skills): swap the animation triggers that now
+ throw for view transitions
+
+---
+ .../references/routing-patterns.md            | 55 ++++++-------------
+ 1 file changed, 17 insertions(+), 38 deletions(-)
+
+diff --git a/.agents/skills/angular-routing/references/routing-patterns.md b/.agents/skills/angular-routing/references/routing-patterns.md
+index 7ddd6eef..7fd0f967 100644
+--- a/.agents/skills/angular-routing/references/routing-patterns.md
++++ b/.agents/skills/angular-routing/references/routing-patterns.md
+@@ -405,46 +405,25 @@ export class NetworkAwarePreloadStrategy implements PreloadingStrategy {
+ 
+ ## Route Animations
+ 
++The app has no `provideAnimations()`, so `[@trigger]` bindings throw. Use the browser's view transitions (developer preview in Angular 21) and CSS.
++
+ ```typescript
+-// app.routes.ts
+-export const routes: Routes = [
+-  { path: 'home', component: Home, data: { animation: 'HomePage' } },
+-  { path: 'about', component: About, data: { animation: 'AboutPage' } },
+-];
++// app.config.ts
++provideRouter(routes, withViewTransitions());
++```
+ 
+-// app.component.ts
+-@Component({
+-  imports: [RouterOutlet],
+-  template: `
+-    <div [@routeAnimations]="getRouteAnimationData()">
+-      <router-outlet />
+-    </div>
+-  `,
+-  animations: [
+-    trigger('routeAnimations', [
+-      transition('HomePage <=> AboutPage', [
+-        style({ position: 'relative' }),
+-        query(':enter, :leave', [
+-          style({
+-            position: 'absolute',
+-            top: 0,
+-            left: 0,
+-            width: '100%',
+-          }),
+-        ]),
+-        query(':enter', [style({ left: '-100%' })]),
+-        query(':leave', animateChild()),
+-        group([
+-          query(':leave', [animate('300ms ease-out', style({ left: '100%' }))]),
+-          query(':enter', [animate('300ms ease-out', style({ left: '0%' }))]),
+-        ]),
+-      ]),
+-    ]),
+-  ],
+-})
+-export class AppMain {
+-  getRouteAnimationData() {
+-    return this.route.firstChild?.snapshot.data['animation'];
++```scss
++// Global styles, not a component's
++::view-transition-old(root),
++::view-transition-new(root) {
++  animation-duration: 300ms;
++}
++
++@media (prefers-reduced-motion: reduce) {
++  ::view-transition-group(*),
++  ::view-transition-old(*),
++  ::view-transition-new(*) {
++    animation: none;
+   }
+ }
+ ```
+-- 
+2.51.0.windows.1
+

@@ -1,0 +1,65 @@
+From 8f828de80cde46eb67c7d4dabea5c2f9d1630b46 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 19:27:42 +1100
+Subject: [PATCH 09/18] feat(frontend): load the theme of the planner's
+ autocomplete box
+
+---
+ frontend/src/app/primeng-aura.ts      | 2 ++
+ frontend/src/app/primeng-theme.ts     | 1 +
+ frontend/src/app/styles/_primeng.scss | 2 ++
+ 3 files changed, 5 insertions(+)
+
+diff --git a/frontend/src/app/primeng-aura.ts b/frontend/src/app/primeng-aura.ts
+index 3364dd6a..178b65b4 100644
+--- a/frontend/src/app/primeng-aura.ts
++++ b/frontend/src/app/primeng-aura.ts
+@@ -1,4 +1,5 @@
+ import accordion from '@primeuix/themes/aura/accordion';
++import autocomplete from '@primeuix/themes/aura/autocomplete';
+ import avatar from '@primeuix/themes/aura/avatar';
+ import badge from '@primeuix/themes/aura/badge';
+ import base from '@primeuix/themes/aura/base';
+@@ -40,6 +41,7 @@ export const aura = {
+   css: css as unknown as string,
+   components: {
+     accordion,
++    autocomplete,
+     avatar,
+     badge,
+     button,
+diff --git a/frontend/src/app/primeng-theme.ts b/frontend/src/app/primeng-theme.ts
+index 27b1c796..1a9c708d 100644
+--- a/frontend/src/app/primeng-theme.ts
++++ b/frontend/src/app/primeng-theme.ts
+@@ -61,6 +61,7 @@ export const theme = definePreset(aura, {
+         last: { activeBottomBorderRadius: '{content.border.radius}' },
+       },
+     },
++    autocomplete: { list: { padding: '0' } },
+     badge: { root: { borderRadius: '10px' } },
+     button: {
+       root: {
+diff --git a/frontend/src/app/styles/_primeng.scss b/frontend/src/app/styles/_primeng.scss
+index b417f52e..2f48c308 100644
+--- a/frontend/src/app/styles/_primeng.scss
++++ b/frontend/src/app/styles/_primeng.scss
+@@ -33,6 +33,7 @@
+       .p-popover,
+       .p-confirmpopup,
+       .p-menu-overlay,
++      .p-autocomplete-overlay,
+       .p-select-overlay,
+       .p-multiselect-overlay
+     ) {
+@@ -49,6 +50,7 @@
+   }
+ 
+   .p-menu-overlay,
++  .p-autocomplete-overlay,
+   .p-select-overlay,
+   .p-multiselect-overlay {
+     margin-top: 2px;
+-- 
+2.51.0.windows.1
+
