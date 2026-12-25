@@ -19,7 +19,8 @@ describe('AuthGoogleButtonComponent', () => {
     // Catch the script instead of asking Google for it
     spyOn(document.head, 'appendChild').and.callFake(
       <T extends Node>(node: T) => {
-        script = node as unknown as HTMLScriptElement;
+        // PrimeNG adds its styles here too
+        if (node instanceof HTMLScriptElement) script = node;
         return node;
       }
     );
