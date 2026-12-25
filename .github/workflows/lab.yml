@@ -35,6 +35,12 @@ jobs:
           for i in 1 2 3; do rm -rf .angular dist; /usr/bin/time -f "%e s %M KB" -a -o "$OUT/time.txt" npx ng build > "$OUT/build.log" 2>&1 || { cat "$OUT/build.log"; exit 1; }; done
           d=$(dirname "$(find dist -name index.html | head -1)"); cp -r "$d" "$OUT/dist"; node ../../lab/lab/size.mjs "$d" | tee "$OUT/size.json"
           cat "$OUT/time.txt"; jq -c .metadata.vulnerabilities "$OUT/audit.json" "$OUT/audit-prod.json"; du -sm node_modules | tee "$OUT/modules.txt"
+      - name: bundle stats, this and main
+        if: "!cancelled()"
+        run: |
+          (cd app/frontend && npx ng build --stats-json > /dev/null 2>&1; cp "$(find dist -name stats.json | head -1)" "$OUT/stats-after.json")
+          git clone -q https://github.com/wiredmonash/monstar.git main-app; cd main-app; git checkout -q ebade7e739e8bb9e119514bc2b9d72a586e417c9; cd frontend
+          npm ci --no-audit --no-fund > /dev/null; npx ng build --stats-json > /dev/null 2>&1; cp "$(find dist -name stats.json | head -1)" "$OUT/stats-before.json"
       - name: lint and test
         if: "!cancelled()"
         working-directory: app/frontend
@@ -51,6 +57,12 @@ jobs:
           only=$(jq -r '.only // ""' job.json)
           for w in 390 768 1440; do o="$OUT/shots-$w"; mkdir -p "$o"; node shots.mjs "$OUT/dist" "$o/after" $w "$only" > "$o/run.txt" 2>&1 & done; wait
           for w in 390 768 1440; do o="$OUT/shots-$w"; node compare.mjs "$GITHUB_WORKSPACE/base/shots-$w/before" "$o/after" "$o/diff" $w | tee "$o/report.txt"; rm -rf "$o/after/"*.png.tmp; done
+      - name: same shots with the accepted differences undone
+        if: "!cancelled()"
+        working-directory: lab/lab
+        run: |
+          for w in 390 768 1440; do o="$OUT/undo-$w"; mkdir -p "$o"; UNDO=1 node shots.mjs "$OUT/dist" "$o/after" $w 'unit|switch' > "$o/run.txt" 2>&1 & done; wait
+          for w in 390 768 1440; do o="$OUT/undo-$w"; node compare.mjs "$GITHUB_WORKSPACE/base/shots-$w/before" "$o/after" "$o/diff" $w | grep -v MISSING | tee "$o/report.txt"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: lab, path: "${{ runner.temp }}/out" }
