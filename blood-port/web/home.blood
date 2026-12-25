@@ -1,0 +1,142 @@
+/// `/`: hero, sponsors, popular units and FAQ. Ported from features/home/**.
+namespace monstar.web
+
+priv const HOME_TITLE: str = "MonSTAR | Student Unit Reviews for Monash University"
+priv const HOME_DESCRIPTION: str = "MonSTAR is a platform for Monash University students to browse, review, and share feedback on academic units. Find the best units for your degree."
+priv const HOME_KEYWORDS: str = "Monash University, Monash, student reviews, WAM booster, Monash reviews, Monash units, MonSTAR, WIRED Monash, best Monash units"
+priv const HOME_OG_DESCRIPTION: str = "Find honest reviews of Monash University units from fellow students. Discover the best units for your degree path."
+
+/// The hero's subheaders. The stylesheet shows them in turn and counts on there being 32.
+priv const SUBHEADERS: [str; 32] = [
+    "Best reviews for Monash Uni",
+    "Login with your Monash Google account",
+    "Find the best units for you!",
+    "Don't be afraid, just write a review! 💪",
+    "What units should I take next semester?",
+    "Rate and review your favourite units!",
+    "What's a WAM booster?",
+    "What unit should I do bro?",
+    "Yes, we have all the units you need!",
+    "Also check out our unit map!",
+    "Made by students for students!",
+    "Discover units with highest satisfaction",
+    "Find units that align with your interests",
+    "Your one-stop shop for unit reviews",
+    "Learn from others' experiences",
+    "Honest reviews from real students",
+    "Plan your degree path with confidence",
+    "Stay ahead with student recommendations",
+    "Helping you choose better units since 2025",
+    "Did someone say HD? 🎓",
+    "Maximise your learning potential",
+    "Units rated by students like you",
+    "Easy units? Hard units? We got you covered!",
+    "Find the units everyone is raving about",
+    "By WIRED, for Monash students everywhere",
+    "Procrastinating unit selection? We can help!",
+    "Unlock the secrets of unit selection",
+    "Pro tip: check reviews before enrolling",
+    "Make informed choices for your degree",
+    "Time to level up your unit game!",
+    "The units students actually recommend",
+    "Find your next favorite unit here",
+]
+
+/// Each shooting star's left edge and delay.
+priv const SHOOTING_STARS: [str; 12] = [
+    "left:25%", "left:40%;animation-delay:.2s", "left:55%;animation-delay:.4s",
+    "left:70%;animation-delay:.6s", "left:80%;animation-delay:.8s", "left:95%;animation-delay:1s",
+    "left:5%;animation-delay:1.2s", "left:35%;animation-delay:1.4s", "left:60%;animation-delay:1.6s",
+    "left:90%;animation-delay:1.3s", "left:10%;animation-delay:2s", "left:15%;animation-delay:1s",
+]
+
+priv const EMOTES: str = r#"<img class="emote" alt="" style="top:15%" src="https://monstar.wired.org.au/emotes/emote-angry.webp"><img class="emote" alt="" style="top:35%" src="https://monstar.wired.org.au/emotes/emote-cool.webp"><img class="emote" alt="" style="top:60%" src="https://monstar.wired.org.au/emotes/emote-fine.webp"><img class="emote" alt="" style="top:70%" src="https://monstar.wired.org.au/emotes/emote-nerd.webp"><img class="emote" alt="" style="top:45%" src="https://monstar.wired.org.au/emotes/emote-study.webp">"#
+
+priv struct Sponsor {
+    name: str,
+    role: str,
+    url: str,
+    site: str,
+    image: str,
+    style: str,
+}
+
+priv fn sponsor(mut b: http.HtmlBuf, s: Sponsor) {
+    b.raw("<li")
+    let _ = b.attr("style", s.style)
+    b.raw(r#"><a target="_blank" rel="noopener noreferrer""#)
+    let _ = b.attr_url("href", s.url)
+    b.raw("><small>")
+    b.text(s.role)
+    b.raw("</small><b>")
+    b.text(s.name)
+    b.raw("</b><span>")
+    b.text(s.site)
+    icon(mut b, ICON_ARROW_UP_RIGHT)
+    b.raw("</span><img alt=\"\"")
+    let _ = b.attr_url("src", "$SITE_URL/sponsors/${s.image}")
+    b.raw("></a></li>")
+}
+
+priv fn hero(mut b: http.HtmlBuf) {
+    b.raw(r#"<section class="hero"><div class="hero-box"><h1 aria-label="Welcome to MonSTAR">Mon<span>STAR</span></h1><p class="lines">"#)
+    for i in 0..SUBHEADERS.len() {
+        b.raw("<span")
+        let _ = b.attr("style", "--i:$i")
+        if i > 0 { b.raw(r#" aria-hidden="true""#) }
+        b.raw(">")
+        b.text(SUBHEADERS[i])
+        b.raw("</span>")
+    }
+    b.raw("</p>")
+    link_button(mut b, "/list", ICON_COMPASS, "Explore Units")
+    b.raw("</div>")
+    for style in SHOOTING_STARS {
+        b.raw(r#"<i class="star""#)
+        let _ = b.attr("style", style)
+        b.raw("></i>")
+    }
+    b.raw(EMOTES)
+    b.raw("</section>")
+}
+
+priv fn faq(mut b: http.HtmlBuf) {
+    b.raw(r#"<h2>FAQ</h2><section class="faq"><details><summary>What is MonSTAR?</summary><p>MonSTAR is an online platform designed for Monash University students to browse, review, and share feedback on academic units, helping others make informed decisions.</p><div class="center">"#)
+    link_button(mut b, "/terms-and-conditions", ICON_SHIELD, "Terms and Conditions")
+    b.raw(r#"</div></details><details><summary>How do I write a review for a unit?</summary><p>1. To be able to write a review you must first login with your Monash Google Account<br>2. Go to the explore page and find a unit you want to review. <br>3. Click on the 'Review' button.</p></details><details><summary>How do I update or delete a review that I previously submitted?</summary><p>To update your review, go to your profile then go to the reviews tab, you can update or delete it there.</p></details><details><summary>Who made MonSTAR?</summary><p>MonSTAR was developed by a team of students from WIRED Monash.</p><div class="center">"#)
+    link_button(mut b, "/about", ICON_USERS, "Meet the Team")
+    b.raw("</div></details></section>")
+}
+
+/// The home page.
+pub fn home_page(viewer: Option<Viewer>) -> http.Response
+    needs { sql.Db, monstar.cache.Cache }
+    fails { sql.Error }
+{
+    let popular = monstar.units.fetch_popular()?
+    let b = http.HtmlBuf.new()
+    hero(mut b)
+    b.raw(r#"<div class="home-body"><ul class="sponsors" aria-label="Brought to you by">"#)
+    sponsor(mut b, Sponsor {
+        name: "WIRED Monash", role: "Built by", url: "https://wired.org.au/", site: "wired.org.au",
+        image: "wired.svg", style: "--tone:#e3c7ff;--deco:#ce9eff",
+    })
+    sponsor(mut b, Sponsor {
+        name: "Monash Student Association", role: "In partnership with", url: "https://msa.monash.edu/",
+        site: "msa.monash.edu", image: "msa.png", style: "--tone:#ffddc7;--deco:#ffc59e",
+    })
+    b.raw(r#"</ul><hr class="popular"><h2 class="popular">Check out these units!</h2><div class="carousel popular">"#)
+    for u in popular { unit_card(mut b, u) }
+    b.raw(r#"</div><div class="center">"#)
+    link_button(mut b, "/list", ICON_COMPASS, "See more units")
+    b.raw("</div><hr>")
+    faq(mut b)
+    b.raw("</div>")
+    render(200, Page {
+        title: HOME_TITLE,
+        description: HOME_DESCRIPTION,
+        keywords: HOME_KEYWORDS,
+        og_description: HOME_OG_DESCRIPTION,
+        viewer: viewer.clone(),
+    }, b.finish())
+}

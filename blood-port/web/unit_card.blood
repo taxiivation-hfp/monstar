@@ -1,0 +1,227 @@
+/// The unit card of the home page and the unit list. Ported from unit-card.component and
+/// teaching-periods.ts.
+namespace monstar.web
+
+/// The handbook's teaching periods and their short names. Names of the same length show in this
+/// order.
+priv const SHORT_NAMES: [(str, str); 46] = [
+    ("First semester", "Sem 1"),
+    ("Second semester", "Sem 2"),
+    ("First semester (extended)", "Sem 1 Ext"),
+    ("Second semester (extended)", "Sem 2 Ext"),
+    ("First semester - alternate", "Sem 1 Alt"),
+    ("Second semester - alternate", "Sem 2 Alt"),
+    ("First semester (Northern)", "Sem 1 North"),
+    ("Second semester (Northern)", "Sem 2 North"),
+    ("First semester (Northern) - alternate", "Sem 1 North Alt"),
+    ("Summer semester A", "Summer A"),
+    ("Summer semester B", "Summer B"),
+    ("Summer semester A - alternate", "Summer A Alt"),
+    ("Summer semester B - alternate", "Summer B Alt"),
+    ("Winter semester", "Winter"),
+    ("Winter semester - alternate", "Winter Alt"),
+    ("Term 1", "Term 1"),
+    ("Term 2", "Term 2"),
+    ("Term 3", "Term 3"),
+    ("Term 4", "Term 4"),
+    ("Trimester 1", "Tri 1"),
+    ("Trimester 2", "Tri 2"),
+    ("Trimester 3", "Tri 3"),
+    ("Teaching period 1", "TP 1"),
+    ("Teaching period 2", "TP 2"),
+    ("Teaching period 3", "TP 3"),
+    ("Teaching period 4", "TP 4"),
+    ("Teaching period 5", "TP 5"),
+    ("Teaching period 6", "TP 6"),
+    ("MBA teaching period 1", "MBA 1"),
+    ("MBA teaching period 2", "MBA 2"),
+    ("Research quarter 1", "RQ 1"),
+    ("Research quarter 2", "RQ 2"),
+    ("Research quarter 3", "RQ 3"),
+    ("Research quarter 4", "RQ 4"),
+    ("Monash Indonesia term 1", "MI Term 1"),
+    ("Monash Indonesia term 2", "MI Term 2"),
+    ("Monash Indonesia term 3", "MI Term 3"),
+    ("Monash Indonesia term 4", "MI Term 4"),
+    ("Monash Indonesia semester 1", "MI Sem 1"),
+    ("Monash Indonesia semester 2", "MI Sem 2"),
+    ("Full year", "Full Year"),
+    ("Full year extended", "Full Year Ext"),
+    ("Summer semester A to First semester", "Summer A-Sem 1"),
+    ("Second semester to Summer semester A", "Sem 2-Summer A"),
+    ("Second semester to First semester", "Sem 2-Sem 1"),
+    ("October intake teaching period, Malaysia campus", "Oct MY"),
+]
+
+/// Where `short` stands in the table; a name it doesn't have comes last.
+priv fn list_order(short: str) -> u64 {
+    for i in 0..SHORT_NAMES.len() {
+        if SHORT_NAMES[i].1 == short { return i }
+    }
+    std.u64.MAX
+}
+
+priv fn short_name(period: str) -> str {
+    for i in 0..SHORT_NAMES.len() {
+        if SHORT_NAMES[i].0 == period { return SHORT_NAMES[i].1.clone() }
+    }
+    period.clone()
+}
+
+/// The handbook's name for a short name, or the text itself when it is not one.
+pub fn full_period_name(short: str) -> str {
+    for i in 0..SHORT_NAMES.len() {
+        if SHORT_NAMES[i].1 == short { return SHORT_NAMES[i].0.clone() }
+    }
+    short.clone()
+}
+
+/// The short names of the periods `offerings` run in, each once: shortest first, then in table order.
+pub fn short_period_names(offerings: Vec<monstar.units.Offering>) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in offerings {
+        let short = short_name(o.period)
+        if !out.contains(short) { out.push(short) }
+    }
+    out.sort_by { a, b => if a.len() == b.len() { list_order(a).cmp(list_order(b)) } else { a.len().cmp(b.len()) } }
+    out
+}
+
+/// The campuses in `offerings`, each once: shortest first, then alphabetical.
+priv fn locations_of(offerings: Vec<monstar.units.Offering>) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in offerings {
+        if !out.contains(o.location) { out.push(o.location.clone()) }
+    }
+    out.sort_by { a, b => if a.len() == b.len() { a.cmp(b) } else { a.len().cmp(b.len()) } }
+    out
+}
+
+/// Whether chips with these labels fit one row of the card. The original measures the page; this
+/// goes by the width of an average letter.
+priv fn fits_row(labels: Vec<str>, tagged: bool) -> bool {
+    let width: u64 = 0
+    for l in labels { width += l.len() * 7 + 28 }
+    let room: u64 = if tagged { 190 } else { 292 }
+    width <= room
+}
+
+/// `x` with one decimal.
+pub fn one_decimal(x: f64) -> str {
+    let n: i64 = (x * 10.0).round().to_i64()
+    "${n / 10}.${n % 10}"
+}
+
+/// Five stars for `rating`: full up to its floor, then a half one when it has a fraction.
+pub fn stars(mut b: http.HtmlBuf, rating: f64) {
+    let full: i64 = rating.floor().to_i64()
+    let some: i64 = rating.ceil().to_i64()
+    b.raw(r#"<span class="stars""#)
+    let _ = b.attr("title", one_decimal(rating))
+    b.raw(">")
+    for n in 1i64..6 {
+        if n <= full {
+            b.raw(r#"<span class="on">"#)
+            icon(mut b, ICON_STAR_FULL)
+        } else if n <= some {
+            b.raw(r#"<span class="half">"#)
+            icon(mut b, ICON_STAR_HALF)
+        } else {
+            b.raw("<span>")
+            icon(mut b, ICON_STAR)
+        }
+        b.raw("</span>")
+    }
+    b.raw("</span>")
+}
+
+priv fn chip(mut b: http.HtmlBuf, class: str, title: str, label: str) {
+    b.raw("<span")
+    let _ = b.attr("class", class)
+    if title.len() > 0 { let _ = b.attr("title", title) }
+    b.raw(">")
+    b.text(label)
+    b.raw("</span>")
+}
+
+/// The labels from `from` on, one per line.
+priv fn rest_of(labels: Vec<str>, from: u64) -> str {
+    let out = ""
+    for i in from..labels.len() {
+        if out.len() > 0 { out.push("\n") }
+        out.push(full_period_name(labels[i]))
+    }
+    out
+}
+
+/// A row of chips: all of `labels`, or the first `keep` and a `+N` chip when they don't fit.
+priv fn chip_row(mut b: http.HtmlBuf, class: str, labels: Vec<str>, keep: u64, tagged: bool) {
+    let shown = if fits_row(labels, tagged) || labels.len() <= keep { labels.len() } else { keep }
+    b.raw(r#"<span class="chips">"#)
+    for i in 0..shown { chip(mut b, class, full_period_name(labels[i]), labels[i]) }
+    if shown < labels.len() { chip(mut b, "chip", rest_of(labels, shown), "+${labels.len() - shown}") }
+    b.raw("</span>")
+}
+
+priv fn tag(mut b: http.HtmlBuf, name: str) {
+    let (class, shape, label): (str, str, str) = if name == "most-reviews" {
+        ("tag info", ICON_STAR, "Popular")
+    } else if name == "controversial" {
+        ("tag danger", ICON_WARNING, "Controversial")
+    } else if name == "wam-booster" {
+        ("tag success", ICON_BOOST, "WAM Boost")
+    } else { return }
+    b.raw("<span")
+    let _ = b.attr("class", class)
+    b.raw(">")
+    icon(mut b, shape)
+    b.text(label)
+    b.raw("</span>")
+}
+
+/// The path of a unit's page.
+pub fn unit_path(code: str) -> str {
+    let out = "/unit/"
+    std.url.encode_component(mut out, code)
+    out
+}
+
+/// Writes the card of `u`, a link to its page.
+pub fn unit_card(mut b: http.HtmlBuf, u: monstar.units.Unit) {
+    b.raw(r#"<a class="unit-card""#)
+    let _ = b.attr_url("href", unit_path(u.unit_code))
+    b.raw(r#"><span class="unit-top"><b>"#)
+    b.text(std.text.upper(u.unit_code))
+    b.raw("</b>")
+    stars(mut b, u.avg_overall_rating)
+    b.raw(r#"</span><span class="unit-name""#)
+    if u.name.len() > 60 {
+        let _ = b.attr("title", u.name)
+        b.raw(">")
+        b.text(u.name[0..u.name.floor_char_boundary(60)])
+        b.raw("...</span>")
+    } else {
+        b.raw(">")
+        b.text(if u.name.len() > 0 { u.name.clone() } else { "No Title" })
+        b.raw("</span>")
+    }
+    b.raw(r#"<span class="unit-reviews">"#)
+    if u.review_count > 1 {
+        b.i64(u.review_count)
+        b.raw(" reviews")
+    } else {
+        b.raw(if u.review_count == 1 { "1 review" } else { "No reviews" })
+    }
+    b.raw(r#"</span><span class="unit-foot"><span class="unit-chips">"#)
+    let tagged = u.tags.len() > 0
+    if u.offerings.len() == 0 {
+        let year = if u.handbook_year is .Some(y) { " in $y" } else { "" }
+        chip(mut b, "chip none", "", if u.discontinued { "Discontinued" } else { "No Offerings$year" })
+    } else {
+        chip_row(mut b, "chip place", locations_of(u.offerings), 1, tagged)
+        chip_row(mut b, "chip period", short_period_names(u.offerings), 2, tagged)
+    }
+    b.raw(r#"</span><span class="unit-tags">"#)
+    for t in u.tags { tag(mut b, t) }
+    b.raw("</span></span></a>")
+}

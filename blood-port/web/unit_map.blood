@@ -1,0 +1,200 @@
+/// `/map/{unitcode}`: a unit between its prerequisites and the units that need it, as an SVG.
+/// Ported from unit-map/**, unit-map.model.ts and get-unit.service.ts. The dagre layout becomes
+/// one column per kind of node; there is no drag, zoom or force layout.
+namespace monstar.web
+
+/// Also the column a node stands in, left to right.
+@derive(Copy, Eq, Show)
+pub enum NodeKind { Prerequisite, Current, Parent }
+
+priv fn NodeKind.class(k: NodeKind) -> str {
+    match k { .Prerequisite => "prerequisite", .Current => "current", .Parent => "parent" }
+}
+
+@derive(Eq, Show)
+pub struct MapNode {
+    pub code: str,
+    pub name: str,
+    pub kind: NodeKind,
+    /// Top left corner, set by `place`.
+    pub x: i64 = 0,
+    pub y: i64 = 0,
+}
+
+/// An arrow between two nodes, by their index. `kind` is the kind of its outer node.
+@derive(Copy, Eq, Show)
+pub struct MapEdge {
+    pub from: u64,
+    pub to: u64,
+    pub kind: NodeKind,
+}
+
+@derive(Eq, Show)
+pub struct UnitMap {
+    pub nodes: Vec<MapNode>,
+    pub edges: Vec<MapEdge>,
+    pub width: i64 = 0,
+    pub height: i64 = 0,
+}
+
+priv const NODE_W: i64 = 90
+priv const NODE_H: i64 = 30
+priv const COLUMN: i64 = 200
+priv const ROW: i64 = 50
+priv const MARGIN: i64 = 20
+
+/// The codes in every prerequisite rule of `u`, each once.
+priv fn prerequisite_codes(u: monstar.units.Unit) -> Vec<str> {
+    let out: Vec<str> = []
+    for rule in u.requisites.prerequisites {
+        for code in rule.units {
+            if !out.contains(code) { out.push(code.clone()) }
+        }
+    }
+    out
+}
+
+/// The graph around `u`, laid out: `parents` are the units that list it as a prerequisite.
+pub fn build_map(u: monstar.units.Unit, parents: Vec<monstar.units.Unit>) -> UnitMap {
+    let nodes: Vec<MapNode> = [MapNode { code: u.unit_code.clone(), name: u.name.clone(), kind: .Current }]
+    let edges: Vec<MapEdge> = []
+    for code in prerequisite_codes(u) {
+        edges.push(MapEdge { from: nodes.len(), to: 0, kind: .Prerequisite })
+        nodes.push(MapNode { code: code.clone(), name: code.clone(), kind: .Prerequisite })
+    }
+    for p in parents {
+        edges.push(MapEdge { from: 0, to: nodes.len(), kind: .Parent })
+        nodes.push(MapNode { code: p.unit_code.clone(), name: p.name.clone(), kind: .Parent })
+    }
+    let map = UnitMap { nodes, edges }
+    place(mut map)
+    map
+}
+
+priv fn count_of(m: UnitMap, kind: NodeKind) -> i64 {
+    let n: i64 = 0
+    for node in m.nodes {
+        if node.kind == kind { n += 1 }
+    }
+    n
+}
+
+/// Gives every node its corner: a column per kind that has nodes, each centred on the tallest.
+priv fn place(mut m: UnitMap) {
+    let kinds: [NodeKind; 3] = [.Prerequisite, .Current, .Parent]
+    let tallest: i64 = 1
+    for kind in kinds { tallest = std.num.max<i64>(tallest, count_of(m, kind)) }
+    m.height = tallest * ROW + 2 * MARGIN
+    let left = MARGIN
+    for kind in kinds {
+        let count = count_of(m, kind)
+        if count == 0 { continue }
+        let top = MARGIN + (tallest - count) * ROW / 2 + (ROW - NODE_H) / 2
+        for i in 0..m.nodes.len() {
+            if m.nodes[i].kind == kind {
+                m.nodes[i].x = left
+                m.nodes[i].y = top
+                top += ROW
+            }
+        }
+        left += COLUMN
+    }
+    m.width = left - COLUMN + NODE_W + MARGIN
+}
+
+priv fn edge_path(from: MapNode, to: MapNode) -> str {
+    let x1 = from.x + NODE_W
+    let y1 = from.y + NODE_H / 2
+    let x2 = to.x
+    let y2 = to.y + NODE_H / 2
+    let mid = (x1 + x2) / 2
+    "M$x1 ${y1}C$mid $y1 $mid $y2 $x2 $y2"
+}
+
+/// Writes `m` as an SVG whose nodes link to their unit pages.
+pub fn map_svg(mut b: http.HtmlBuf, m: UnitMap) {
+    b.raw("<svg")
+    let _ = b.attr("width", "${m.width}")
+    let _ = b.attr("height", "${m.height}")
+    let _ = b.attr("viewBox", "0 0 ${m.width} ${m.height}")
+    b.raw(r##"><defs><marker id="to-current" viewBox="0 -5 10 10" refX="10" markerWidth="8" markerHeight="8" orient="auto"><path d="M0-5L10 0L0 5" fill="#4caf50"/></marker><marker id="to-parent" viewBox="0 -5 10 10" refX="10" markerWidth="8" markerHeight="8" orient="auto"><path d="M0-5L10 0L0 5" fill="#ff9800"/></marker></defs>"##)
+    for e in m.edges {
+        b.raw("<path")
+        let _ = b.attr("class", "edge ${e.kind.class()}")
+        let _ = b.attr("d", edge_path(m.nodes[e.from], m.nodes[e.to]))
+        b.raw(match e.kind {
+            .Parent => r##" marker-end="url(#to-parent)"/>"##,
+            _ => r##" marker-end="url(#to-current)"/>"##,
+        })
+    }
+    for n in m.nodes {
+        b.raw("<a")
+        let _ = b.attr("class", "node ${n.kind.class()}")
+        let _ = b.attr_url("href", unit_path(n.code))
+        b.raw("><title>")
+        b.text(n.name)
+        b.raw("</title><rect")
+        let _ = b.attr("x", "${n.x}")
+        let _ = b.attr("y", "${n.y}")
+        let _ = b.attr("width", "$NODE_W")
+        let _ = b.attr("height", "$NODE_H")
+        b.raw(r#" rx="8"/><text"#)
+        let _ = b.attr("x", "${n.x + NODE_W / 2}")
+        let _ = b.attr("y", "${n.y + NODE_H / 2}")
+        b.raw(">")
+        b.text(std.text.upper(n.code))
+        b.raw("</text></a>")
+    }
+    b.raw("</svg>")
+}
+
+/// The upper-case codes of the nodes of one kind, or `None`.
+priv fn codes_of(m: UnitMap, kind: NodeKind) -> str {
+    let codes: Vec<str> = []
+    for n in m.nodes {
+        if n.kind == kind { codes.push(std.text.upper(n.code)) }
+    }
+    if codes.len() == 0 { "None" } else { std.text.join(codes, ", ") }
+}
+
+priv fn fact(mut b: http.HtmlBuf, class: str, title: str, name: str, value: str) {
+    b.raw("<dt")
+    let _ = b.attr("class", class)
+    let _ = b.attr("title", title)
+    b.raw(">")
+    b.text(name)
+    b.raw("</dt><dd")
+    let _ = b.attr("class", class)
+    b.raw(">")
+    b.text(value)
+    b.raw("</dd>")
+}
+
+/// The map of the unit `code`, or the 404 of an unknown one.
+pub fn map_page(code: str, viewer: Option<Viewer>) -> http.Response
+    needs { sql.Db }
+    fails { monstar.Fail, sql.Error }
+{
+    let u = monstar.units.fetch_by_code(code)?
+    let m = build_map(u, monstar.units.fetch_required_by(code)?)
+    let shown = std.text.upper(u.unit_code)
+    let required: i64 = if u.requisites.prerequisites.len() > 0 { u.requisites.prerequisites[0].num_req ?? 0 } else { 0 }
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<div class="map"><aside class="map-info"><header><h1>"#)
+    b.text(shown)
+    b.raw(r#"</h1><a title="Go back" aria-label="Go back""#)
+    let _ = b.attr_url("href", unit_path(u.unit_code))
+    b.raw(">")
+    icon(mut b, ICON_ARROW_LEFT)
+    b.raw("</a></header><h2>")
+    b.text(u.name)
+    b.raw("</h2><dl>")
+    fact(mut b, "", "The number of credit points this unit is worth.", "Credit Points", "${u.credit_points}")
+    fact(mut b, "prerequisite", "Prerequisites are units that must be completed before this unit.", "Prerequisites", codes_of(m, .Prerequisite))
+    fact(mut b, "", "The number of prerequisites needed to be completed before this unit.", "No. of Prerequisites", if required > 0 { "$required of the above" } else { "None of the above" })
+    fact(mut b, "parent", "Parent units are units where $shown is a prerequisite.", "Parent Units", codes_of(m, .Parent))
+    b.raw(r#"</dl></aside><div class="map-graph">"#)
+    map_svg(mut b, m)
+    b.raw("</div></div>")
+    render(200, Page { path: "/map/${u.unit_code}", viewer: viewer.clone() }, b.finish())
+}

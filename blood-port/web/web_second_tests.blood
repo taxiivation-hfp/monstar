@@ -1,0 +1,246 @@
+/// The unit, sign-in, profile and jobs pages and their form actions, in memory.
+namespace monstar.web
+
+/// Mounts this folder's routes behind the CSRF guard, as the server does.
+priv layer GuardedPages: http.App
+    needs { sql.Db, monstar.cache.Cache, monstar.Config, std.sys.Clock, std.sys.Random, http.Client }
+{
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let table = monstar.web.routes()
+        for i in 0..table.len() { b.add_endpoint(table[i], i.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        try {
+            // Google's answer is the one POST that checks itself.
+            if req.route_id() != 17 { monstar.csrf_guard(req)? }
+            monstar.web.handle(req.route_id(), req)?
+        } catch {
+            monstar.Fail { status, message } => monstar.fail_response(monstar.Fail { status, message }),
+            _ => http.Response.status(500),
+        }
+    }
+}
+
+priv fn web_settings() -> Vec<(str, str)> {
+    [("JWT_SECRET", SECRET.clone()), ("GOOGLE_CLIENT_ID", "client-1")]
+}
+
+/// Two users, `ada` with a review of fit2004 and `bob` without one, and a second unit.
+priv fn seed_site() needs { sql.Db } fails { sql.Error } {
+    monstar.db.init()?
+    let u = unit("a2", "fit2004", "<b>Algorithms</b>")
+    u.offerings = offered(["First semester"])
+    u.requisites.prerequisites = [monstar.units.Requisite { num_req: .Some(1), units: ["fit1008", "fit1054"] }]
+    u.ai_overview = .Some(monstar.units.AiOverview {
+        summary: "Do FIT1008 first", generated_at: "2026-03-02T00:00:00.000Z", model: "gemini-pro",
+        total_reviews_considered: 1, review_sample_size: 1,
+    })
+    monstar.units.save(u)?
+    monstar.units.save(unit("a1", "fit1008", "Computer science"))?
+    let _ = sql"INSERT INTO users(id, email, username) VALUES('u1', 'adal0001@student.monash.edu', 'ada'), ('u2', 'bobb0002@student.monash.edu', 'bob')".exec()?
+    let _ = sql"INSERT INTO reviews(id, title, semester, year, overall, relevancy, faculty, content, description, unit_id, author_id, created_at, updated_at) VALUES('r1', '</script><script>x', 'First semester', 2024, 4.5, 4.0, 4.0, 4.5, 'Hard <i>but</i> good', 'a2', 'u1', 0, 0)".exec()?
+}
+
+/// Header lines of a signed-in browser posting a form.
+priv fn form_headers(id: str) -> str needs { monstar.Config, std.sys.Clock } fails { monstar.Fail } {
+    let token = monstar.sign_access_token(id, false)?
+    "Cookie: _csrf=s1; access_token=$token\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+}
+
+priv fn written(rating: str) -> str {
+    "title=Fine&description=a%0D%0Ab&semester=First+semester&year=2025&contentRating=$rating&facultyRating=4.0&relevancyRating=0.0"
+}
+
+test "unit codes in text become links and the rest is escaped" {
+    let b = http.HtmlBuf.new()
+    linked_text(mut b, "<i> do Fit1008, not XFIT1008 or FIT10089")
+    let out = monstar.testing.body(render(200, Page {}, b.finish()))
+    assert out.contains("&lt;i&gt; do <a class=\"code\" href=\"/unit/fit1008\">FIT1008</a>, not XFIT1008 or FIT10089")
+}
+
+test "names are compared by their letter pairs" {
+    assert compare_two_strings("Monash ", "monash") == 1.0
+    assert compare_two_strings("a", "b") == 0.0
+    assert compare_two_strings("night", "nacht") == 0.25
+    assert compare_two_strings("aaaa", "aa") == 0.5
+    let logos: Vec<monstar.jobs.OrgLogo> = [monstar.jobs.OrgLogo {
+        id: "l1", organisation: "monash motorsport", logo_url: "https://img/m.png", created_at: "", updated_at: "",
+    }]
+    assert logo_for("Monash Motorsports", logos) == .Some("https://img/m.png")
+    assert logo_for("WIRED", logos) is .None
+}
+
+test "times read as how long ago they were" {
+    let day: i64 = 86_400_000
+    assert time_ago("1970-01-01T00:00:00Z", 59_000) == "just now"
+    assert time_ago("1970-01-01T00:00:00Z", 60_000) == "1 minute ago"
+    assert time_ago("1970-01-01T00:00:00Z", 7_200_000) == "2 hours ago"
+    assert time_ago("1970-01-01T00:00:00Z", day) == "yesterday"
+    assert time_ago("1970-01-01T00:00:00Z", 13 * day) == "last week"
+    assert time_ago("1970-01-01T00:00:00Z", 14 * day) == "2 weeks ago"
+}
+
+test "the unit page shows its reviews and escapes what users wrote" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        monstar.Config.Fixed(web_settings()), http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        seed_site()?
+        provide { GuardedPages } {
+            let guest = http.call(.Get, "/unit/FIT2004")
+            let page = monstar.testing.body(guest)
+            assert guest.status == 200 && guest.header("Set-Cookie") is .None
+            assert page.contains("&lt;b&gt;Algorithms&lt;/b&gt;") && !page.contains("<b>Algorithms</b>")
+            assert page.contains("Hard &lt;i&gt;but&lt;/i&gt; good")
+            assert page.contains("\\u003c/script>") && !page.contains("</script><script>x")
+            assert page.contains("\"@type\":\"Course\"") && page.contains("\"reviewCount\":1")
+            assert page.contains("Generated 2 March 2026 gemini pro") && page.contains("href=\"/map/fit2004\"")
+            assert page.contains("Login to like") && !page.contains("method=\"post\"")
+            assert http.call(.Get, "/unit/zzz9999").status == 404
+
+            let token = monstar.sign_access_token("u2", false)?
+            let member = http.call(.Get, "/unit/fit2004", "Cookie: access_token=$token\r\n")
+            let cookie = member.header("Set-Cookie") ?? ""
+            assert cookie.starts_with("_csrf=") && cookie.contains("SameSite=Strict") && cookie.contains("HttpOnly")
+            let mine = monstar.testing.body(member)
+            assert mine.contains("action=\"/unit/fit2004/review\"") && !mine.contains("/review/r1/edit")
+        }
+    }
+}
+
+test "a review is written, edited, liked and deleted through forms" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        monstar.Config.Fixed(web_settings()), http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        seed_site()?
+        let csrf = monstar.csrf_token("s1")?
+        let ada = form_headers("u1")?
+        let bob = form_headers("u2")?
+        let five = written("5.0")
+        let one = written("1.0")
+        provide { GuardedPages } {
+            assert http.call(.Post, "/unit/fit2004/review", bob, five).status == 403
+            let made = http.call(.Post, "/unit/fit2004/review", bob, "_csrf=$csrf&$five")
+            assert made.status == 303
+            assert (made.header("Location") ?? "").starts_with("/unit/fit2004#r-")
+            assert http.call(.Post, "/unit/fit2004/review", bob, "_csrf=$csrf&$five").status == 409
+
+            assert http.call(.Post, "/unit/fit2004/review/r1/edit", bob, "_csrf=$csrf&$one").status == 401
+            assert http.call(.Post, "/unit/fit2004/review/r1/edit", ada, "_csrf=$csrf&$one").status == 303
+            assert http.call(.Post, "/unit/fit2004/review/r1/react", bob, "_csrf=$csrf&reaction=love").status == 400
+            assert http.call(.Post, "/unit/fit2004/review/r1/react", bob, "_csrf=$csrf&reaction=like").status == 303
+        }
+        let rows = monstar.reviews.find_rows(sql"WHERE r.author_id = 'u2'")?
+        assert rows.len() == 1 && rows[0].overall == 4.5 && rows[0].description == "a\nb"
+        let .Some(edited) = monstar.reviews.find_row("r1")? else {
+            assert false
+            return
+        }
+        assert edited.title == "Fine" && edited.overall == 2.5 && edited.likes == 1
+
+        provide { GuardedPages } {
+            assert http.call(.Post, "/unit/fit2004/review/r1/delete", bob, "_csrf=$csrf").status == 401
+            assert http.call(.Post, "/unit/fit2004/review/r1/delete", ada, "_csrf=$csrf").status == 303
+        }
+        assert monstar.reviews.find_row("r1")? is .None
+    }
+}
+
+test "a profile shows its account only to its owner" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        monstar.Config.Fixed(web_settings()), http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        seed_site()?
+        let _ = sql"INSERT INTO notifications(id, message, from_username, navigate_to, timestamp, review_id, user_id) VALUES('n1', 'bob liked your review on FIT2004', 'bob', '/unit/fit2004', 0, 'r1', 'u1')".exec()?
+        let csrf = monstar.csrf_token("s1")?
+        let ada = form_headers("u1")?
+        let bob = form_headers("u2")?
+        provide { GuardedPages } {
+            let own = monstar.testing.body(http.call(.Get, "/user/ada", ada))
+            assert own.contains("id=\"notifications\"") && own.contains("adal0001") && own.contains("Your amazing contributions")
+            assert own.contains("<b>bob</b> liked your review on <span class=\"chip\">FIT2004</span>")
+            let other = monstar.testing.body(http.call(.Get, "/user/ada", bob))
+            assert !other.contains("id=\"notifications\"") && !other.contains("adal0001") && !other.contains("/user/ada/delete")
+            assert http.call(.Get, "/user/nobody").status == 404
+
+            assert http.call(.Post, "/user/ada/notifications/n1/delete", bob, "_csrf=$csrf").status == 403
+            assert http.call(.Post, "/user/ada/notifications/n1/delete", ada, "_csrf=$csrf").status == 303
+            assert http.call(.Post, "/user/ada/rename", bob, "_csrf=$csrf&username=eve").status == 403
+            assert http.call(.Post, "/user/ada/rename", ada, "_csrf=$csrf&username=bob").status == 409
+            let renamed = http.call(.Post, "/user/ada/rename", ada, "_csrf=$csrf&username=a+b")
+            assert renamed.header("Location") == .Some("/user/a%20b")
+            assert http.call(.Post, "/user/a%20b/delete", bob, "_csrf=$csrf").status == 403
+            let gone = http.call(.Post, "/user/a%20b/delete", ada, "_csrf=$csrf")
+            assert gone.status == 303 && gone.headers.contains("access_token=;")
+            assert http.call(.Get, "/user/a%20b").status == 404
+        }
+    }
+}
+
+test "Google's answer needs the nonce this browser was given" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        monstar.Config.Fixed(web_settings()), http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        seed_site()?
+        http.ClientStubCtrl.on_get("/tokeninfo", 200, r#"{"iss":"https://accounts.google.com","aud":"client-1","sub":"g1","email":"abcd1234@student.monash.edu"}"#)
+        let claims = r#"{"nonce":"n0"}"#
+        let id_token = "aa."
+        std.enc.push_base64(mut id_token, claims, claims.len(), .UrlNoPad)
+        id_token.push(".cc")
+        let form = "Content-Type: application/x-www-form-urlencoded\r\nCookie: g_nonce="
+        provide { GuardedPages } {
+            let page = http.call(.Get, "/auth")
+            assert monstar.testing.body(page).contains("https://accounts.google.com/o/oauth2/v2/auth?")
+            assert (page.header("Set-Cookie") ?? "").starts_with("g_nonce=")
+
+            assert http.call(.Post, "/auth/google", "${form}other\r\n", "id_token=$id_token").status == 403
+            assert http.call(.Post, "/auth/google", "${form}n0\r\n", "error=access_denied").status == 303
+            let signed_in = http.call(.Post, "/auth/google", "${form}n0\r\n", "id_token=$id_token")
+            assert signed_in.status == 200 && signed_in.headers.contains("access_token=")
+        }
+    }
+}
+
+test "an expired session is renewed and the request repeated" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        monstar.Config.Fixed(web_settings()), http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        seed_site()?
+        let tokens = monstar.users.start_session("u1", false)?
+        provide { GuardedPages } {
+            let again = http.call(.Get, "/unit/fit2004?sort=recent", "Cookie: refresh_token=${tokens.refresh}\r\n")
+            assert again.status == 307 && again.header("Location") == .Some("/unit/fit2004?sort=recent")
+            assert again.headers.contains("access_token=")
+            assert http.call(.Get, "/unit/fit2004", "Cookie: refresh_token=wrong\r\n").status == 200
+            assert http.call(.Get, "/styles.css", "Cookie: refresh_token=${tokens.refresh}\r\n").status == 200
+        }
+    }
+}
+
+test "the jobs board filters, picks and lists open roles first" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.Memory,
+        monstar.Config.Fixed(web_settings()), http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        monstar.db.init()?
+        let jobs = r#"[{"notionId":"j1","Status":"CLOSED","Organisation":"Old Club","Opportunity title":"Treasurer","Role Type":["Finance"]},{"notionId":"j2","Status":"OPEN","Organisation":"<WIRED>","Opportunity title":"Developer","Role Type":["IT"],"Close Date":"2026-01-05","Application Link":"javascript:alert(1)"}]"#
+        monstar.cache.Cache.put(monstar.jobs.cache_key("all"), jobs, 900)
+        provide { GuardedPages } {
+            let all = get("/jobs")
+            assert all.contains("&lt;WIRED&gt;") && all.contains("<dd>5 Jan 2026</dd>")
+            assert !all.contains("href=\"javascript:")
+            assert all.contains("\"validThrough\":\"2026-01-05\"") && all.contains("\\u003cWIRED>")
+            let closed = get("/jobs?status=CLOSED&role=Finance")
+            assert closed.contains("Treasurer") && !closed.contains("job=j2")
+            assert get("/jobs?job=j1").contains("<p>Treasurer</p>")
+            assert get("/jobs?search=develop").contains("job=j2")
+            assert get("/jobs?search=nothing+here").contains("No jobs match your filters.")
+        }
+    }
+}

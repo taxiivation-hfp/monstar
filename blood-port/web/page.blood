@@ -1,0 +1,214 @@
+/// The page frame every rendered page shares: head tags, navbar, sidebar rail, footer. Replaces
+/// index.html, app.component, layout/** and seo.service.ts.
+namespace monstar.web
+
+pub const SITE_URL: str = "https://monstar.wired.org.au"
+pub const DEFAULT_TITLE: str = "MonSTAR | Browse and Review Monash University Units"
+pub const DEFAULT_DESCRIPTION: str = "MonSTAR - Browse, Review, and Share Feedback on Monash University Units"
+pub const DEFAULT_KEYWORDS: str = "Monash University, Monash, student reviews, Monash reviews, Monash units, MonSTAR, WIRED Monash"
+
+/// Who is looking at the page, read from the access token.
+pub struct Viewer {
+    pub id: str,
+    pub username: str,
+    pub admin: bool = false,
+    pub profile_img: Option<str> = .None,
+}
+
+@derive(sql.Row)
+priv struct ViewerRow {
+    username: Option<str>,
+    admin: bool,
+    profile_img: Option<str>,
+}
+
+pub struct Page {
+    pub title: str = DEFAULT_TITLE,
+    pub description: str = DEFAULT_DESCRIPTION,
+    pub keywords: str = DEFAULT_KEYWORDS,
+    /// Social preview text; empty means `description`.
+    pub og_description: str = "",
+    /// Path of the canonical link, such as `/list`.
+    pub path: str = "/",
+    pub viewer: Option<Viewer> = .None,
+    /// Hidden form field value for POST forms.
+    pub csrf: str = "",
+    pub hide_footer: bool = false,
+    /// Extra trusted markup for `<head>`, such as JSON-LD.
+    pub head: str = "",
+}
+
+/// The signed-in user, or `None` for a guest, a bad token or a deleted account.
+pub fn viewer_of(req: http.Request) -> Option<Viewer>
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { sql.Error }
+{
+    let .Some(s) = monstar.session_of(req) else { return .None }
+    let found = sql"SELECT username, admin, profile_img FROM users WHERE id = ${s.id}".query_opt<ViewerRow>()?
+    let .Some(r) = found else { return .None }
+    .Some(Viewer {
+        id: s.id.clone(),
+        username: r.username.clone() ?? "",
+        admin: r.admin,
+        profile_img: r.profile_img.clone(),
+    })
+}
+
+/// `body` inside the shared frame, as an HTML answer.
+pub fn render(status: u16, p: Page, body: http.SafeHtml) -> http.Response {
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>"#)
+    b.text(p.title)
+    b.raw("</title>")
+    let url = "$SITE_URL${p.path}"
+    let og = if p.og_description.len() > 0 { p.og_description.clone() } else { p.description.clone() }
+    meta(mut b, "name", "description", p.description)
+    meta(mut b, "name", "keywords", p.keywords)
+    meta(mut b, "property", "og:title", p.title)
+    meta(mut b, "property", "og:description", og)
+    meta(mut b, "property", "og:url", url)
+    b.raw(r#"<link rel="canonical""#)
+    let _ = b.attr("href", url)
+    b.raw(">")
+    b.raw(HEAD)
+    b.raw(p.head)
+    b.raw("</head><body>")
+    navbar(mut b, p)
+    b.raw("<main>")
+    b.safe(body)
+    b.raw("</main>")
+    if !p.hide_footer { footer(mut b) }
+    b.raw("</body></html>")
+    http.Response.html(status, move b.finish())
+}
+
+/// A hidden `_csrf` field: every POST form writes one.
+pub fn csrf_field(mut b: http.HtmlBuf, token: str) {
+    b.raw(r#"<input type="hidden" name="_csrf""#)
+    let _ = b.attr("value", token)
+    b.raw(">")
+}
+
+/// A link styled as the original's rounded button.
+pub fn link_button(mut b: http.HtmlBuf, href: str, shape: str, label: str) {
+    b.raw(r#"<a class="btn""#)
+    let _ = b.attr_url("href", href)
+    b.raw(">")
+    icon(mut b, shape)
+    b.text(label)
+    b.raw("</a>")
+}
+
+priv fn meta(mut b: http.HtmlBuf, kind: str, name: str, content: str) {
+    b.raw("<meta")
+    let _ = b.attr(kind, name)
+    let _ = b.attr("content", content)
+    b.raw(">")
+}
+
+priv fn avatar(mut b: http.HtmlBuf, v: Viewer) {
+    if v.profile_img is .Some(img) {
+        b.raw("<img class=\"avatar\" alt=\"\"")
+        let _ = b.attr_url("src", img)
+        b.raw(">")
+    } else {
+        icon(mut b, ICON_USER)
+    }
+}
+
+/// The path of the viewer's own page, or of the sign-in page for a guest.
+priv fn profile_path(p: Page) -> str {
+    let .Some(v) = p.viewer else { return "/auth" }
+    let out = "/user/"
+    std.url.encode_component(mut out, v.username)
+    out
+}
+
+/// The top bar and the sidebar rail. A checkbox opens the rail, so it needs no script.
+priv fn navbar(mut b: http.HtmlBuf, p: Page) {
+    let profile = profile_path(p)
+    b.raw(r#"<input type="checkbox" id="rail" class="rail-switch" aria-label="Sidebar"><header"#)
+    let _ = b.attr("class", if p.path == "/" { "nav home" } else { "nav" })
+    b.raw(r#"><label for="rail" class="burger" title="Sidebar">"#)
+    icon(mut b, ICON_BARS)
+    b.raw(r#"</label><a class="brand" href="/">MonSTAR</a><div class="nav-end">"#)
+    if p.viewer is .Some(v) {
+        b.raw(r#"<a class="bell" title="Notifications" aria-label="Notifications""#)
+        let _ = b.attr_url("href", "$profile#notifications")
+        b.raw(">")
+        icon(mut b, ICON_BELL)
+        b.raw(r#"</a><a class="me" title="Profile" aria-label="Profile""#)
+        let _ = b.attr_url("href", profile)
+        b.raw(">")
+        avatar(mut b, v)
+        b.raw(r#"<span class="online"></span></a>"#)
+    } else {
+        b.raw(r#"<a class="me" title="Sign In" aria-label="Sign In" href="/auth">"#)
+        icon(mut b, ICON_SIGN_IN)
+        b.raw("</a>")
+    }
+    b.raw(r#"</div></header><label for="rail" class="backdrop"></label><aside class="rail"><label for="rail" class="rail-item rail-toggle" title="Sidebar">"#)
+    icon(mut b, ICON_BARS)
+    b.raw("<b>MonSTAR</b></label><hr>")
+    b.raw(r#"<a class="rail-item""#)
+    let _ = b.attr_url("href", profile)
+    if p.viewer is .Some(v) {
+        let _ = b.attr("title", v.username)
+        b.raw(">")
+        avatar(mut b, v)
+        b.raw("<b>")
+        b.text(v.username)
+        b.raw("</b>")
+    } else {
+        b.raw(r#" title="Login (Guest)">"#)
+        icon(mut b, ICON_USER)
+        b.raw("<b>Login (Guest)</b>")
+    }
+    b.raw("</a><hr><nav>")
+    rail_link(mut b, p, "/", ICON_HOME, "Home")
+    rail_link(mut b, p, "/list", ICON_UNITS, "Units")
+    rail_link(mut b, p, "/jobs", ICON_JOBS, "Student Roles")
+    rail_link(mut b, p, "/changelog", ICON_CHANGELOG, "Changelog")
+    rail_link(mut b, p, "/about", ICON_INFO, "Contributions")
+    rail_link(mut b, p, "/terms-and-conditions", ICON_SHIELD, "Ts & Cs")
+    b.raw("</nav></aside>")
+}
+
+priv fn rail_link(mut b: http.HtmlBuf, p: Page, path: str, shape: str, label: str) {
+    b.raw(r#"<a class="rail-item""#)
+    let _ = b.attr_url("href", path)
+    let _ = b.attr("title", label)
+    if p.path == path { b.raw(r#" aria-current="page""#) }
+    b.raw(">")
+    icon(mut b, shape)
+    b.raw("<span>")
+    b.text(label)
+    b.raw("</span></a>")
+}
+
+/// The head tags that are the same on every page. Images still come from the live site.
+priv const HEAD: str = r##"<meta name="robots" content="index, follow"><meta name="author" content="WIRED Monash"><meta property="og:site_name" content="MonSTAR"><meta property="og:type" content="website"><meta property="og:locale" content="en_AU"><meta property="og:image" content="https://monstar.wired.org.au/social-preview.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="MonSTAR — browse and review Monash University units"><meta name="twitter:card" content="summary_large_image"><meta name="google-site-verification" content="9w5R6SDbK03AeCmWlgDA1_cFrM2XsOXDU6PfWcHFLp8"><link rel="icon" href="https://monstar.wired.org.au/favicon.ico"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&amp;display=swap"><link rel="stylesheet" href="/styles.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"MonSTAR","url":"https://monstar.wired.org.au/","description":"Student Reviews for Monash University Units","potentialAction":{"@type":"SearchAction","target":"https://monstar.wired.org.au/list?search={search_term_string}","query-input":"required name=search_term_string"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"MonSTAR","url":"https://monstar.wired.org.au","logo":{"@type":"ImageObject","url":"https://monstar.wired.org.au/favicon.png","width":"256","height":"256","caption":"MonSTAR Logo"},"sameAs":["https://www.facebook.com/wiredmonash","https://www.instagram.com/wiredmonash","https://twitter.com/wiredmonash","https://www.linkedin.com/company/wired-monash"],"parentOrganization":{"@type":"Organization","name":"WIRED Monash","url":"https://wired.org.au"}}</script>"##
+
+priv fn social(mut b: http.HtmlBuf, href: str, shape: str, name: str) {
+    b.raw(r#"<a target="_blank""#)
+    let _ = b.attr_url("href", href)
+    let _ = b.attr("aria-label", name)
+    b.raw(">")
+    icon(mut b, shape)
+    b.raw("</a>")
+}
+
+priv fn footer(mut b: http.HtmlBuf) {
+    b.raw(r#"<footer><div class="social"><b>CONNECT WITH US</b><div>"#)
+    social(mut b, "https://www.facebook.com/WiredMonash", ICON_FACEBOOK, "Facebook")
+    social(mut b, "https://www.instagram.com/wiredmonash/", ICON_INSTAGRAM, "Instagram")
+    social(mut b, "https://discord.com/invite/FgvmFXeBSS", ICON_DISCORD, "Discord")
+    social(mut b, "https://www.linkedin.com/company/wired-monash/", ICON_LINKEDIN, "LinkedIn")
+    social(mut b, "https://www.youtube.com/@wiredmonash", ICON_YOUTUBE, "YouTube")
+    social(mut b, "https://x.com/WiredMonash", ICON_TWITTER, "Twitter")
+    b.raw(FOOTER_REST)
+}
+
+priv const FOOTER_REST: str = r#"</div><div><a href="https://wired.org.au/" target="_blank">OUR WEBSITE</a> <a href="/privacy">PRIVACY</a></div></div><p>© 2025 <a href="https://www.monash.edu/it" target="_blank">Faculty of Information Technology</a> Society (WIRED). WIRED is both a registered academic club with <a href="https://clubs.msa.monash.edu/" target="_blank">Monash Clubs and Societies</a> and a registered not-for-profit with the <a href="https://www.acnc.gov.au/charity/charities/b56f6294-487b-ed11-81ac-00224893bfad/profile" target="_blank">ACNC</a>. Faculty of Information Technology Students Society <a href="https://abr.business.gov.au/ABN/View?abn=74334022660" target="_blank">ABN: 74 334 022 660</a></p></footer>"#

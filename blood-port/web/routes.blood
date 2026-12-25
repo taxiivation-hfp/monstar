@@ -1,0 +1,105 @@
+/// The rendered pages and their form actions. Replaces app.routes.ts and the static files the pages
+/// need. The server checks the CSRF token of a form before it gets here.
+namespace monstar.web
+
+/// Route table; `handle` takes the index into it.
+pub fn routes() -> Vec<http.Endpoint> {
+    [
+        http.get_route("/styles.css"),
+        http.get_route("/robots.txt"),
+        http.get_route("/"),
+        http.get_route("/list"),
+        http.get_route("/map/{unitcode}"),
+        http.get_route("/about"),
+        http.get_route("/terms-and-conditions"),
+        http.get_route("/privacy"),
+        http.get_route("/changelog"),
+        http.get_route("/unit/{unitcode}"),
+        http.get_route("/auth"),
+        http.get_route("/user/{username}"),
+        http.get_route("/jobs"),
+        http.post_route("/unit/{unitcode}/review"),
+        http.post_route("/unit/{unitcode}/review/{reviewId}/edit"),
+        http.post_route("/unit/{unitcode}/review/{reviewId}/delete"),
+        http.post_route("/unit/{unitcode}/review/{reviewId}/react"),
+        http.post_route("/auth/google"),
+        http.post_route("/auth/logout"),
+        http.post_route("/user/{username}/rename"),
+        http.post_route("/user/{username}/avatar").with_max_body(monstar.users.MAX_UPLOAD_BYTES),
+        http.post_route("/user/{username}/delete"),
+        http.post_route("/user/{username}/notifications/clear"),
+        http.post_route("/user/{username}/notifications/{id}/delete"),
+    ]
+}
+
+priv const ROBOTS: str = """
+User-Agent: *
+Allow: /
+
+User-Agent: OAI-SearchBot
+User-Agent: ChatGPT-User
+User-Agent: PerplexityBot
+User-Agent: Claude-SearchBot
+Allow: /
+
+# Main sitemap index (main entry point for all sitemaps)
+Sitemap: https://monstar.wired.org.au/sitemap-index.xml
+"""
+
+priv fn answer(route: u32, req: http.Request) -> http.Response
+    needs { sql.Db, monstar.cache.Cache, monstar.Config, std.sys.Clock, std.sys.Random, http.Client }
+    fails { monstar.Fail, sql.Error }
+{
+    match route {
+        0 => http.Response.text(200, STYLES.clone())
+            .with_content_type("text/css; charset=utf-8")
+            .with_header("Cache-Control", "public, max-age=3600"),
+        1 => http.Response.text(200, ROBOTS.clone()),
+        2 => home_page(viewer_of(req)?)?,
+        3 => list_page(req, viewer_of(req)?)?,
+        4 => map_page(monstar.path_param(req, 0), viewer_of(req)?)?,
+        5 => about_page(viewer_of(req)?),
+        6 => terms_page(viewer_of(req)?),
+        7 => privacy_page(viewer_of(req)?),
+        8 => changelog_page(viewer_of(req)?),
+        9 => unit_page(req, monstar.path_param(req, 0), viewer_of(req)?)?,
+        10 => auth_page(viewer_of(req)?)?,
+        11 => profile_page(req, monstar.path_param(req, 0), viewer_of(req)?)?,
+        12 => jobs_page(req, viewer_of(req)?)?,
+        13 => post_review(req)?,
+        14 => post_edit(req)?,
+        15 => post_delete(req)?,
+        16 => post_reaction(req)?,
+        17 => post_google(req)?,
+        18 => post_logout(req)?,
+        19 => post_rename(req)?,
+        20 => post_avatar(req)?,
+        21 => post_delete_account(req)?,
+        22 => post_clear_notifications(req)?,
+        23 => post_dismiss(req)?,
+        _ => fail monstar.not_found("Not found"),
+    }
+}
+
+/// Answers page `route`. An expected failure becomes an error page instead of the API's JSON.
+pub fn handle(route: u32, req: http.Request) -> http.Response
+    needs { sql.Db, monstar.cache.Cache, monstar.Config, std.sys.Clock, std.sys.Random, http.Client }
+    fails { monstar.Fail, sql.Error }
+{
+    // The stylesheet and robots.txt, 0 and 1, need no session.
+    if route > 1 {
+        if renewed(req) is .Some(again) { return again }
+    }
+    try { answer(route, req)? } catch {
+        monstar.Fail { status, message } => error_page(status, message, viewer_of(req)?),
+        _ => ?,
+    }
+}
+
+/// The 404 page, for any path outside `/api` that no route takes.
+pub fn not_found_page(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { sql.Error }
+{
+    error_page(404, "", viewer_of(req)?)
+}

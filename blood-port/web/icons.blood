@@ -1,0 +1,39 @@
+/// Line icons on a 24 by 24 grid, standing in for PrimeIcons and Bootstrap Icons.
+namespace monstar.web
+
+/// Writes `shape`, one of the constants below, as an inline SVG that follows the text colour.
+pub fn icon(mut b: http.HtmlBuf, shape: str) {
+    b.raw(r#"<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">"#)
+    b.raw(shape)
+    b.raw("</svg>")
+}
+
+pub const ICON_BARS: str = r#"<path d="M4 6h16M4 12h16M4 18h16"/>"#
+pub const ICON_USER: str = r#"<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>"#
+pub const ICON_SIGN_IN: str = r#"<circle cx="10" cy="8" r="4"/><path d="M2 21c0-4.4 3.6-7 8-7 1.5 0 2.9.3 4 .8M19 14v6M16 17h6"/>"#
+pub const ICON_BELL: str = r#"<path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>"#
+pub const ICON_HOME: str = r#"<path d="M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5"/>"#
+pub const ICON_UNITS: str = r#"<path d="M12 4L1 9.5 12 15l11-5.5zM5 12v5c2 2 4.5 3 7 3s5-1 7-3v-5M23 9.5V16"/>"#
+pub const ICON_JOBS: str = r#"<rect x="2" y="7" width="20" height="13" rx="2"/><path d="M8 7V4h8v3M2 13h20"/>"#
+pub const ICON_CHANGELOG: str = r#"<rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v5M5 17v-5h14v5"/>"#
+pub const ICON_INFO: str = r#"<circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7h.01"/>"#
+pub const ICON_SHIELD: str = r#"<path d="M12 2l9 3.5V12c0 5-3.5 8.5-9 10-5.5-1.5-9-5-9-10V5.5z"/>"#
+pub const ICON_COMPASS: str = r#"<circle cx="12" cy="12" r="10"/><path d="M16.2 7.8l-2 6.4-6.4 2 2-6.4z"/>"#
+pub const ICON_USERS: str = r#"<circle cx="9" cy="8" r="4"/><path d="M1 21c0-4.4 3.6-7 8-7s8 2.6 8 7M16 4.2a4 4 0 0 1 0 7.6M19 14.8c2.5 1 4 3.2 4 6.2"/>"#
+pub const ICON_ARROW_UP_RIGHT: str = r#"<path d="M7 17L17 7M8 7h9v9"/>"#
+pub const ICON_ARROW_LEFT: str = r#"<path d="M20 12H4M11 5l-7 7 7 7"/>"#
+pub const ICON_SEARCH: str = r#"<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/>"#
+pub const ICON_WARNING: str = r#"<path d="M12 3L1.5 21h21zM12 10v5M12 18h.01"/>"#
+pub const ICON_BOOST: str = r#"<path d="M6 12l6-6 6 6M6 19l6-6 6 6"/>"#
+
+pub const ICON_STAR: str = r#"<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>"#
+pub const ICON_STAR_HALF: str = r#"<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/><path fill="currentColor" d="M12 2v15.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>"#
+pub const ICON_STAR_FULL: str = r#"<path fill="currentColor" d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>"#
+
+pub const ICON_GITHUB: str = r#"<path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>"#
+pub const ICON_FACEBOOK: str = r#"<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/>"#
+pub const ICON_INSTAGRAM: str = r#"<rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4.5"/><path d="M17.5 6.5h.01"/>"#
+pub const ICON_DISCORD: str = r#"<path d="M7 6c3-1.3 7-1.3 10 0 2 3 3.2 6.5 3 10.5-1.5 1.2-3 1.9-4.5 2.2l-1.3-2.1M9.8 16.6l-1.3 2.1C7 18.4 5.5 17.7 4 16.5 3.8 12.5 5 9 7 6M7.5 16c3 1.2 6 1.2 9 0"/><circle cx="9.2" cy="12" r="1"/><circle cx="14.8" cy="12" r="1"/>"#
+pub const ICON_LINKEDIN: str = r#"<path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/>"#
+pub const ICON_YOUTUBE: str = r#"<rect x="1" y="5" width="22" height="14" rx="4"/><path d="M10 9l5 3-5 3z"/>"#
+pub const ICON_TWITTER: str = r#"<path d="M23 3a10.9 10.9 0 0 1-3.14 1.53 4.48 4.48 0 0 0-7.86 3v1A10.66 10.66 0 0 1 3 4s-4 9 5 13a11.64 11.64 0 0 1-7 2c9 5 20 0 20-11.5a4.5 4.5 0 0 0-.08-.83A7.72 7.72 0 0 0 23 3z"/>"#

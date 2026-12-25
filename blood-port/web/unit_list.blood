@@ -1,0 +1,294 @@
+/// `/list`: search, filters, sort and paging, all in the query string of a GET form. Ported from
+/// unit-list/** and enums.ts. The query keys are the original page's own, so shared links still work.
+namespace monstar.web
+
+priv const LIST_TITLE: str = "Browse Monash University Units for Student Reviews"
+priv const LIST_DESCRIPTION: str = "Find and read student reviews of Monash University units. Compare ratings, difficulty levels, and experiences from real students to choose the best units for your degree."
+priv const LIST_KEYWORDS: str = "Monash University, unit reviews, course reviews, student ratings, Monash units, unit selection, Monash subjects, subject reviews, MonSTAR"
+priv const LIST_OG_DESCRIPTION: str = "Find honest reviews of Monash University units from fellow students. Filter by faculty, semester, campus, and more."
+
+priv const SEMESTERS: [str; 20] = [
+    "First semester",
+    "Second semester",
+    "Summer semester A",
+    "Summer semester B",
+    "Research quarter 1",
+    "Research quarter 2",
+    "Research quarter 3",
+    "Research quarter 4",
+    "Winter semester",
+    "Full year",
+    "First semester (Northern)",
+    "Trimester 2",
+    "Second semester to First semester",
+    "Term 1",
+    "Term 2",
+    "Term 3",
+    "Trimester 3",
+    "Teaching period 3",
+    "Teaching period 4",
+    "Teaching period 5",
+]
+
+priv const CAMPUSES: [str; 21] = [
+    "Clayton",
+    "Caulfield",
+    "Malaysia",
+    "Overseas",
+    "Peninsula",
+    "City (Melbourne)",
+    "Alfred Hospital",
+    "Monash Online",
+    "Monash Medical Centre",
+    "Monash Law Chambers",
+    "Notting Hill",
+    "Parkville",
+    "Hudson Institute of Medical Research",
+    "Gippsland",
+    "Indonesia",
+    "Box Hill",
+    "Warragul",
+    "Prato",
+    "Suzhou (SEU)",
+    "Southbank",
+    "Moe",
+]
+
+/// Faculty, its name on the tile, and the tile's pastel.
+priv const FACULTY_TILES: [(str, str, str); 10] = [
+    ("Art, Design and Architecture", "Art, Design & Architecture", "#ffd3c2"),
+    ("Arts", "Arts", "#ffd6e7"),
+    ("Business and Economics", "Business & Economics", "#fff0a3"),
+    ("Education", "Education", "#c8eed9"),
+    ("Engineering", "Engineering", "#ffc9a8"),
+    ("Information Technology", "Information Technology", "#dad4ff"),
+    ("Law", "Law", "#f0dcc0"),
+    ("Medicine, Nursing and Health Sciences", "Medicine, Nursing & Health", "#ffc4cc"),
+    ("Pharmacy and Pharmaceutical Sciences", "Pharmacy", "#dfe8b8"),
+    ("Science", "Science", "#c9e4ff"),
+]
+
+priv const SORT_NAMES: [str; 4] = ["Alphabetic", "Most Reviews", "Highest Overall", "Lowest Overall"]
+priv const PAGE_SIZES: [i64; 3] = [24, 48, 72]
+
+priv fn sort_name(s: monstar.units.Sort) -> str {
+    match s {
+        .Alphabetic => "Alphabetic",
+        .MostReviews => "Most Reviews",
+        .HighestOverall => "Highest Overall",
+        .LowestOverall => "Lowest Overall",
+    }
+}
+
+/// The API's filter for the page's own query keys (`semester`, `campus`, `reviews`, `offered`,
+/// `page`) and defaults: most reviewed first, 24 a page.
+pub fn list_filter(req: http.Request) -> monstar.units.Filter fails { monstar.Fail } {
+    let q = monstar.query_pairs(req)
+    let f = monstar.units.filter_of(req)?
+    if monstar.query_first(q, "sort") is .None { f.sort = .MostReviews }
+    if f.limit != 48 && f.limit != 72 { f.limit = 24 }
+    f.semesters = monstar.query_all(q, "semester")
+    f.campuses = monstar.query_all(q, "campus")
+    let reviews = monstar.query_first(q, "reviews") ?? ""
+    f.show_reviewed = reviews == "yes"
+    f.show_unreviewed = reviews == "no"
+    f.hide_no_offerings = monstar.query_first(q, "offered") is .Some(_)
+    let page = std.num.parse_i64(monstar.query_first(q, "page") ?? "1") ?? 1
+    f.offset = if page > 1 && page < 1_000_000 { (page - 1) * f.limit } else { 0 }
+    f
+}
+
+priv fn add(mut url: str, key: str, value: str) {
+    url.push("&")
+    std.url.push_query(mut url, key, value)
+}
+
+/// The address of page `page` (from 1) of the list `f` describes.
+pub fn list_url(f: monstar.units.Filter, page: i64) -> str {
+    let out = "/list?"
+    std.url.push_query(mut out, "sort", sort_name(f.sort))
+    if f.search.len() > 0 { add(mut out, "search", f.search) }
+    for x in f.faculty { add(mut out, "faculty", x) }
+    for x in f.semesters { add(mut out, "semester", x) }
+    for x in f.campuses { add(mut out, "campus", x) }
+    for x in f.level { add(mut out, "level", "$x") }
+    if f.show_reviewed { add(mut out, "reviews", "yes") }
+    if f.show_unreviewed { add(mut out, "reviews", "no") }
+    if f.hide_no_offerings { add(mut out, "offered", "yes") }
+    if f.limit != 24 { add(mut out, "limit", "${f.limit}") }
+    if page > 1 { add(mut out, "page", "$page") }
+    out
+}
+
+priv fn has_filters(f: monstar.units.Filter) -> bool {
+    f.faculty.len() > 0 || f.semesters.len() > 0 || f.campuses.len() > 0 || f.level.len() > 0
+        || f.show_reviewed || f.show_unreviewed || f.hide_no_offerings
+}
+
+/// `n` with thousands separators.
+pub fn grouped(n: i64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+priv fn choice(mut b: http.HtmlBuf, kind: str, name: str, value: str, on: bool) {
+    b.raw("<input")
+    let _ = b.attr("type", kind)
+    let _ = b.attr("name", name)
+    let _ = b.attr("value", value)
+    if on { b.raw(" checked") }
+    b.raw(">")
+}
+
+priv fn segment(mut b: http.HtmlBuf, kind: str, name: str, value: str, label: str, on: bool) {
+    b.raw("<label>")
+    choice(mut b, kind, name, value, on)
+    b.text(label)
+    b.raw("</label>")
+}
+
+/// A fold-out list of checkboxes; its summary reads the first pick and how many more there are.
+priv fn picker(mut b: http.HtmlBuf, name: str, none: str, options: [str], picked: Vec<str>) {
+    b.raw("<details")
+    let _ = b.attr("class", if picked.len() > 0 { "pick set" } else { "pick" })
+    b.raw("><summary>")
+    if picked.len() == 0 {
+        b.text(none)
+    } else {
+        b.text(picked[0])
+        if picked.len() > 1 { b.text(" +${picked.len() - 1}") }
+    }
+    b.raw("</summary><div>")
+    for o in options { segment(mut b, "checkbox", name, o, o, picked.contains(o)) }
+    b.raw("</div></details>")
+}
+
+priv fn filters(mut b: http.HtmlBuf, f: monstar.units.Filter, total: i64) {
+    b.raw(r#"<form class="filters" action="/list"><div class="top"><h1>Units</h1><div class="search"><input type="search" name="search" placeholder="Search by unit code or name" aria-label="Search by unit code or name""#)
+    let _ = b.attr("value", f.search)
+    b.raw(r#"><button class="btn" aria-label="Search">"#)
+    icon(mut b, ICON_SEARCH)
+    b.raw(r#"</button></div></div><div class="tiles" role="group" aria-label="Faculty">"#)
+    for i in 0..FACULTY_TILES.len() {
+        b.raw(r#"<label class="tile""#)
+        let _ = b.attr("style", "--tone:${FACULTY_TILES[i].2}")
+        b.raw(">")
+        choice(mut b, "checkbox", "faculty", FACULTY_TILES[i].0, f.faculty.contains(FACULTY_TILES[i].0))
+        b.raw("<i></i>")
+        b.text(FACULTY_TILES[i].1)
+        b.raw("</label>")
+    }
+    b.raw(r#"</div><div class="refine"><div class="field">Year level<div class="segments" role="group" aria-label="Year level">"#)
+    for level in 1i64..7 {
+        segment(mut b, "checkbox", "level", "$level", "$level", f.level.contains(level))
+    }
+    b.raw("</div></div>")
+    picker(mut b, "semester", "Any semester", SEMESTERS, f.semesters)
+    picker(mut b, "campus", "Any campus", CAMPUSES, f.campuses)
+    b.raw(r#"<div class="segments" role="group" aria-label="Reviews">"#)
+    segment(mut b, "radio", "reviews", "", "Any", !f.show_reviewed && !f.show_unreviewed)
+    segment(mut b, "radio", "reviews", "yes", "Has reviews", f.show_reviewed)
+    segment(mut b, "radio", "reviews", "no", "No reviews yet", f.show_unreviewed)
+    b.raw(r#"</div><label class="field">"#)
+    choice(mut b, "checkbox", "offered", "yes", f.hide_no_offerings)
+    b.raw(r#"Has offerings</label></div><div class="results"><h2>"#)
+    b.text(grouped(total))
+    b.raw(if total == 1 { " unit</h2>" } else { " units</h2>" })
+    if has_filters(f) {
+        let bare = monstar.units.Filter { search: f.search.clone(), sort: f.sort, limit: f.limit }
+        b.raw("<a")
+        let _ = b.attr_url("href", list_url(bare, 1))
+        b.raw(">Clear filters</a>")
+    }
+    if f.limit != 24 {
+        b.raw(r#"<input type="hidden" name="limit""#)
+        let _ = b.attr("value", "${f.limit}")
+        b.raw(">")
+    }
+    b.raw(r#"<label class="field">Sort by<select name="sort">"#)
+    for name in SORT_NAMES {
+        b.raw(if name == sort_name(f.sort) { "<option selected>" } else { "<option>" })
+        b.text(name)
+        b.raw("</option>")
+    }
+    b.raw(r#"</select></label><button class="btn">Apply</button></div></form>"#)
+}
+
+priv fn page_link(mut b: http.HtmlBuf, url: str, label: str, name: str, on: bool) {
+    b.raw("<a")
+    let _ = b.attr_url("href", url)
+    let _ = b.attr("aria-label", name)
+    if on { b.raw(r#" aria-current="page""#) }
+    b.raw(">")
+    b.text(label)
+    b.raw("</a>")
+}
+
+/// The first and last page number shown: five in a row, with the current one in the middle.
+pub fn page_window(page: i64, pages: i64) -> (i64, i64) {
+    let first = std.num.max<i64>(1, std.num.min<i64>(page - 2, pages - 4))
+    (first, std.num.min<i64>(pages, first + 4))
+}
+
+priv fn pager(mut b: http.HtmlBuf, f: monstar.units.Filter, total: i64) {
+    let page = f.offset / f.limit + 1
+    let pages = (total + f.limit - 1) / f.limit
+    b.raw(r#"<nav class="pager" aria-label="Pages">"#)
+    if pages > 1 {
+        b.raw(r#"<div class="segments">"#)
+        if page > 1 {
+            page_link(mut b, list_url(f, 1), "«", "First page", false)
+            page_link(mut b, list_url(f, page - 1), "‹", "Previous page", false)
+        }
+        let (first, last) = page_window(page, pages)
+        for n in first..last + 1 { page_link(mut b, list_url(f, n), "$n", "Page $n", n == page) }
+        if page < pages {
+            page_link(mut b, list_url(f, page + 1), "›", "Next page", false)
+            page_link(mut b, list_url(f, pages), "»", "Last page", false)
+        }
+        b.raw("</div>")
+    }
+    b.raw(r#"<div class="segments">"#)
+    for size in PAGE_SIZES {
+        let g = f.clone()
+        g.limit = size
+        page_link(mut b, list_url(g, 1), "$size", "$size per page", size == f.limit)
+    }
+    b.raw("</div></nav>")
+}
+
+/// The unit list for the request's query string. An unknown sort is a 400, as in the API.
+pub fn list_page(req: http.Request, viewer: Option<Viewer>) -> http.Response
+    needs { sql.Db }
+    fails { monstar.Fail, sql.Error }
+{
+    let f = list_filter(req)?
+    let found = monstar.units.find_page(f)?
+    let b = http.HtmlBuf.new()
+    filters(mut b, f, found.total)
+    if found.units.len() == 0 {
+        b.raw(r#"<div class="empty">"#)
+        b.raw(SAD_FACE)
+        b.raw("<b>No units match your search query.</b></div>")
+    } else {
+        b.raw(r#"<div class="unit-grid">"#)
+        for u in found.units { unit_card(mut b, u) }
+        b.raw("</div>")
+        pager(mut b, f, found.total)
+    }
+    render(200, Page {
+        title: LIST_TITLE,
+        description: LIST_DESCRIPTION,
+        keywords: LIST_KEYWORDS,
+        og_description: LIST_OG_DESCRIPTION,
+        path: "/list",
+        viewer: viewer.clone(),
+    }, b.finish())
+}
+
+priv const SAD_FACE: str = r##"<svg class="emoji" viewBox="0 0 32 32" aria-hidden="true" fill="none"><path fill="#FFB02E" d="M15.999 29.998c9.334 0 13.999-6.268 13.999-14 0-7.73-4.665-13.998-14-13.998C6.665 2 2 8.268 2 15.999s4.664 13.999 13.999 13.999"/><path fill="#fff" d="M10.42 16.224a4.206 4.206 0 1 0 0-8.411 4.206 4.206 0 0 0 0 8.411M21.568 16.301a4.244 4.244 0 1 0 0-8.489 4.244 4.244 0 0 0 0 8.49"/><path fill="#402A32" d="M14 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0M24 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0M10.894 22.447C11.098 22.04 12.46 20 16 20s4.902 2.04 5.106 2.447a1 1 0 1 0 1.788-.894C22.431 20.627 20.46 18 16 18s-6.431 2.627-6.894 3.553a1 1 0 1 0 1.788.894"/></svg>"##
