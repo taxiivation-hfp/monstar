@@ -5,11 +5,20 @@
 #   mir I N        stage 1's MIR, every Nth batch from the Ith. Each batch is a process of its own, so machines can share them.
 #   assemble       the rest of stage 1
 #   full           stage 2, the whole compiler, which is enough to check crates. Stages 3 to 5 make it faster.
+#   all            each of these in turn
 #
 # Rattle's own script asks for 32 GiB: stage 1 runs 8 processes of 4 GiB, and stage 2 starts every crate at once.
 # The phases do the same work with as many processes as fit. Each goes on from the results that it finds.
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
+if [ "$1" = all ]; then
+  self=$(realpath "$0")
+  for phase in names "mir 0 1" assemble full; do
+    echo "phase $phase: $(date -u +%T)"
+    "$self" $phase || exit
+  done
+  exit
+fi
 cd "$RATTLE/rattle"
 source bootstrap/steps.sh
 export JOBS=${JOBS:-4}

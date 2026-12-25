@@ -1,4 +1,6 @@
-# Builds Rattle's compiler from source on standard runners, to check rattle-port/. It runs on its own lab branch, and uses no secrets.
+# Checks rattle-port/, and builds Rattle's compiler from source for it, on one standard runner. It runs on its own lab branch, and uses no secrets.
+#
+# The build takes hours. Each run does a part and saves its state, and the next goes on from there: RESUME names the run.
 name: Rattle bootstrap
 
 on:
@@ -7,8 +9,11 @@ on:
 
 permissions:
   contents: read
+  actions: read # for the state of the last run
 
-concurrency: rattle-bootstrap
+concurrency:
+  group: rattle-bootstrap
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -16,85 +21,63 @@ defaults:
 
 env:
   RATTLE: /home/runner/rattle
+  WORK: /home/runner/work-port
   RUSTUP_HOME: /home/runner/rust/rustup
   CARGO_HOME: /home/runner/rust/cargo
-  LIMIT: 335m # leaves time to save the state before the 6 hours are over
+  RESUME: "51723334260"
+  LIMIT: 75m
 
 jobs:
-  names:
-    name: Stage 1, names
+  bootstrap:
+    name: Compiler, and checks of the port
     runs-on: ubuntu-latest
-    timeout-minutes: 358
-    steps: &steps
+    timeout-minutes: 110
+    steps:
       - uses: actions/checkout@v7
       - name: Machine
         run: |
           sudo swapoff -a; sudo rm -f /swapfile /mnt/swapfile
           sudo fallocate -l 28G /swap && sudo chmod 600 /swap && sudo mkswap /swap && sudo swapon /swap
           nproc; free -g; df -h / /mnt || true
-          mkdir -p state measured
-      - uses: actions/download-artifact@v8
-        if: github.job != 'names'
-        with: { pattern: state-*, path: state, merge-multiple: true }
       - name: Restore
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           rattle-port/tools/rust.sh
           rattle-port/tools/antt.sh --source-only
-          for it in state/names*.zst state/mir*.zst state/assemble*.zst state/full*.zst; do [ ! -f "$it" ] || tar --zstd -xf "$it" -C $RATTLE/rattle; done
-          rm -rf state/*; mkdir -p $RATTLE/rattle/build; touch $RATTLE/rattle/build/restored
-      - name: Build
+          mkdir -p state measured $RATTLE/rattle/build
+          [ -z "$RESUME" ] || gh run download "$RESUME" -R "$GITHUB_REPOSITORY" -p 'state-*' -D state || echo 'NO STATE FOUND: this run starts from the beginning'
+          for it in $(find state -name '*.zst'); do tar --zstd -xf "$it" -C $RATTLE/rattle; done
+          rm -rf state/*; ls $RATTLE/rattle/build
+      - name: Laws
+        id: laws
+        continue-on-error: true
         env:
-          PHASE_ARGUMENTS: ${{ github.job == 'mir' && format('mir {0} {1}', matrix.part, strategy.job-total) || github.job }}
+          ANTT: /home/runner/rattle/rattle/build/cargo/release/antt
+          ANTT_CACHE_DIR: /home/runner/antt-modules
+        run: rattle-port/tools/ci.sh laws
+      - name: Build
         run: |
           ( while sleep 5; do awk '/^MemTotal/ {t=$2} /^MemAvailable/ {a=$2} /^SwapTotal/ {s=$2} /^SwapFree/ {f=$2} END {print int((t-a+s-f)/1024)}' /proc/meminfo; done > measured/used-mb.txt ) &
           start=$SECONDS
-          PATH=$CARGO_HOME/bin:$PATH timeout $LIMIT rattle-port/tools/bootstrap.sh $PHASE_ARGUMENTS && status=0 || status=$?
-          echo "phase '$PHASE_ARGUMENTS': exit $status, $(((SECONDS - start) / 60)) minutes, peak $(sort -n measured/used-mb.txt | tail -1) MB used of memory and swap" | tee measured/summary.txt | tee -a "$GITHUB_STEP_SUMMARY"
-          cp $RATTLE/rattle/build/measured/* measured/ 2> /dev/null || true
-          sort -rn measured/*-*.txt measured/[a-z]*.txt 2> /dev/null | head -20 || true
-          exit $status
+          PATH=$CARGO_HOME/bin:$PATH timeout $LIMIT rattle-port/tools/bootstrap.sh all && status=0 || status=$?
+          echo "exit $status after $(((SECONDS - start) / 60)) minutes, peak $(sort -n measured/used-mb.txt | tail -1) MB used of memory and swap" | tee measured/summary.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          cp $RATTLE/rattle/build/measured/* measured/ || true
+          sort -rn measured/*.txt | head -20 || true
+          ls $RATTLE/rattle/build/stage1/bootstrap.work/src | sed 's/[0-9].*//; s/_.*//' | sort | uniq -c || true
+          [ $status = 0 ] || [ $status = 124 ] # 124 is the time limit: the next run goes on
       - name: Save
         if: always()
-        env:
-          PART: ${{ matrix.part }}
-          JOB: ${{ github.job }}
         run: |
-          cd $RATTLE/rattle
-          case $JOB in
-            mir) find build/stage1/bootstrap.work -newer build/restored -name '*Mir*' ! -name '*.log' -type f > list ;;
-            full) find build/stage2 build/cargo/release -type f > list ;;
-            *) find build -type f ! -path 'build/cargo/*' > list; echo build/cargo/release/antt >> list ;;
-          esac
-          tar --zstd -cf "$GITHUB_WORKSPACE/state/$JOB$PART.tar.zst" -T list
-          ls -lh "$GITHUB_WORKSPACE/state"; df -h /
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: "state-${{ github.job }}${{ matrix.part }}", path: state, retention-days: 3, compression-level: 0 }
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: "measured-${{ github.job }}${{ matrix.part }}", path: measured, retention-days: 14 }
-
-  mir:
-    name: Stage 1, MIR
-    needs: names
-    runs-on: ubuntu-latest
-    timeout-minutes: 358
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2, 3]
-    steps: *steps
-
-  assemble:
-    name: Stage 1, machine code
-    needs: mir
-    runs-on: ubuntu-latest
-    timeout-minutes: 358
-    steps: *steps
-
-  full:
-    name: Stage 2, the whole compiler
-    needs: assemble
-    runs-on: ubuntu-latest
-    timeout-minutes: 358
-    steps: *steps
+          sleep 5; cd $RATTLE/rattle
+          find build -type f ! -path 'build/cargo/*' > list; ls build/cargo/release/antt >> list || true
+          tar --zstd -cf "$GITHUB_WORKSPACE/state/state.tar.zst" -T list
+          ls -lh "$GITHUB_WORKSPACE/state"; ls -lh build/stage2/rattle || true; df -h /
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: state-bootstrap, path: state, retention-days: 3, compression-level: 0 }
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: measured, path: measured, retention-days: 14 }
+      - if: steps.laws.outcome == 'failure'
+        run: exit 1
