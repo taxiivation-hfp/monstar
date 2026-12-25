@@ -89,6 +89,7 @@
       ariaLabel="Semester"
       placeholder="Any semester"
       [autoOptionFocus]="true"
+      [focusOnHover]="false"
       [highlightOnSelect]="false"
     >
       <ng-template pTemplate="selectedItems" let-value>{{
@@ -107,6 +108,7 @@
       ariaLabel="Campus"
       placeholder="Any campus"
       [autoOptionFocus]="true"
+      [focusOnHover]="false"
       [highlightOnSelect]="false"
     >
       <ng-template pTemplate="selectedItems" let-value>{{
@@ -167,6 +169,7 @@
           [options]="sortOptions"
           [(ngModel)]="filterData.sort"
           [autoOptionFocus]="true"
+          [focusOnHover]="false"
           placeholder="Sort By"
           ariaLabel="Sort units by"
           variant="filled"

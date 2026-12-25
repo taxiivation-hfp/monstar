@@ -140,11 +140,11 @@
                   [(ngModel)]="review.semester"
                   [style]="{ width: '22rem' }"
                   (selectOnFocus)="(true)"
-                  (focusOnHover)="(true)"
                   appendTo="body"
                   optionLabel="label"
                   optionValue="value"
                   [autoOptionFocus]="true"
+                  [focusOnHover]="false"
                   placeholder="Select a semester"
                 ></p-select>
               </div>
@@ -165,6 +165,7 @@
                   optionLabel="label"
                   optionValue="value"
                   [autoOptionFocus]="true"
+                  [focusOnHover]="false"
                   placeholder="Select a year"
                 ></p-select>
               </div>
