@@ -124,7 +124,14 @@ export class UserProfileComponent {
           this.refreshReviews$.next();
         })
       )
-      .subscribe();
+      .subscribe({
+        error: () =>
+          this.messageService.add({
+            severity: 'error',
+            summary: 'Review not saved',
+            detail: 'Something went wrong. Please try again',
+          }),
+      });
   }
 
   onDeleteReview(reviewId: string) {
@@ -142,7 +149,14 @@ export class UserProfileComponent {
           this.refreshReviews$.next();
         })
       )
-      .subscribe();
+      .subscribe({
+        error: () =>
+          this.messageService.add({
+            severity: 'error',
+            summary: 'Review not deleted',
+            detail: 'Something went wrong. Please try again',
+          }),
+      });
   }
 
   onUsernameSaved(newUsername: string) {
