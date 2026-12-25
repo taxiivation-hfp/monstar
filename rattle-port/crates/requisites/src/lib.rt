@@ -59,7 +59,7 @@ pub struct Container {
 
 impl Model for Container {
     ghost Value = { specs.Container };
-    ghost Container = { specs.container };
+    ghost Container = { λ any items inner. specs.container any items inner };
     ghost any = { specs.box false [] specs.none };
 }
 
