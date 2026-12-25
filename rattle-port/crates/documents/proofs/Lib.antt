@@ -4,12 +4,14 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.documents.crate.needs use Tree-impl-Drop-drop-drop-value-items-ends-goal
 from Rattle.documents.specs use same
 from Rattle.documents.specs.Steps use
-    label-array, label-none, label-some, not-one, only-one, step-far, step-off, step-on, step-still, take-front
+    item-smaller, label-array, label-none, label-some, not-one, only-one, step-far, step-off, step-on, step-still, size, take-front
 from RattleGenerated.Prelude use List, [], refl, ℕ, ◌∷◌, ◌≡◌
 from native.List use drop-drop, drop_of_length-le, length-drop
 from std.List use append-nil, append_assoc
+from std.Path use ap
 
 -- `==` on slices is the spec's `same`.
 pub eq-is-same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same xs ys
@@ -20,3 +22,10 @@ eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop-drop, drop_next, drop_of_length-le, eq-is-same,
     label-array, label-none, label-some, length-drop, not-one, only-one, step-far, step-off, step-on, step-still, take-front)
+
+-- Dropping a value ends, because what is inside is smaller.
+pub Tree-impl-Drop-drop-drop-value-items-ends {𝓁} : Tree-impl-Drop-drop-drop-value-items-ends-goal {𝓁}
+Tree-impl-Drop-drop-drop-value-items-ends known = λ _ limit within index item found.
+    let whole = ap size known.in-Branch.is in
+    let smaller = item-smaller known.in-Branch.items index item found in
+    (record {}, omega (whole, smaller, within))
