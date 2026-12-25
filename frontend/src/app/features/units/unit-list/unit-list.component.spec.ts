@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ApplicationRef, Injector, NgZone } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
@@ -11,7 +12,7 @@ import {
   Scroll,
 } from '@angular/router';
 import { GetUnitService } from '../get-unit.service';
-import { NEVER, of, Subject } from 'rxjs';
+import { NEVER, of, Subject, throwError } from 'rxjs';
 import { UnitDiscoveryService } from './unit-discovery.service';
 import { UnitIndexService } from './unit-index.service';
 import { UnitListComponent } from './unit-list.component';
@@ -68,6 +69,23 @@ describe('UnitListComponent', () => {
       TestBed.inject(Injector),
       TestBed.inject(NgZone)
     );
+  });
+
+  it('does not say that nothing matches when the units cannot load', () => {
+    unitService.getUnitsFiltered.and.returnValue(
+      throwError(() => new HttpErrorResponse({ status: 0 }))
+    );
+    const page = TestBed.createComponent(UnitListComponent);
+    page.detectChanges();
+    const text = () => page.nativeElement.textContent;
+
+    expect(text()).not.toContain('No units match');
+    expect(text()).not.toContain('0 units');
+
+    unitService.getUnitsFiltered.and.returnValue(of({ units: [], total: 0 }));
+    page.nativeElement.querySelector('.no-results-container button').click();
+    page.detectChanges();
+    expect(text()).toContain('No units match');
   });
 
   it('offers sorts to pick from, with nowhere to type one', () => {
@@ -137,6 +155,32 @@ describe('UnitListComponent', () => {
       page.detectChanges();
       expect(discovery.filteredUnits.length).toBe(144);
       expect(button(page)).toBeNull();
+    });
+
+    describe('with two changes in one call of the observer', () => {
+      const pages = (...near: boolean[]) => {
+        let report!: IntersectionObserverCallback;
+        spyOn(window, 'IntersectionObserver').and.callFake(function (
+          callback: IntersectionObserverCallback
+        ) {
+          report = callback;
+          return { observe: () => {}, disconnect: () => {} };
+        } as never);
+        draw();
+        report(
+          near.map((isIntersecting) => ({ isIntersecting })) as never,
+          null!
+        );
+        return asked.map(({ offset }) => offset);
+      };
+
+      it('loads more if the end came near last', () => {
+        expect(pages(false, true)).toEqual([0, 24]);
+      });
+
+      it('waits if the end went away last', () => {
+        expect(pages(true, false)).toEqual([0]);
+      });
     });
 
     it('starts over when a filter changes', () => {
