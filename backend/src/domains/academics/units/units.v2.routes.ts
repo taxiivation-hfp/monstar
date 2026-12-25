@@ -1,7 +1,10 @@
 import express from 'express';
 
 import UnitController from './unit.controller';
-import { getPlannerCatalogue } from './plannerCatalogue.controller';
+import {
+  getPlannerCatalogue,
+  getWrittenRules,
+} from './plannerCatalogue.controller';
 import { adminMiddleware } from '@domains/identity/users';
 
 const router = express.Router();
@@ -47,6 +50,10 @@ router.get(
   // #swagger.tags = ['Units V2']
   // #swagger.summary = 'Get the review count, average rating and tags of units that have any'
   UnitController.getLive
+  '/planner/:unitCode/written-rules',
+  // #swagger.tags = ['Units V2']
+  // #swagger.summary = 'Get the rules of a unit that are only text'
+  getWrittenRules
 );
 
 router.get(
