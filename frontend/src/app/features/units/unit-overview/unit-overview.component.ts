@@ -318,7 +318,7 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
 
     // Reset any scroll panels
     const scrollContainers = document.querySelectorAll(
-      '.p-scrollpanel-content, .p-scrollpanel-wrapper'
+      '.p-scrollpanel-content'
     );
     scrollContainers.forEach((container) => {
       if (container instanceof HTMLElement) {
