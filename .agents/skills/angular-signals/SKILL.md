@@ -1,6 +1,6 @@
 ---
 name: angular-signals
-description: Implement signal-based reactive state management in Angular v18. Use for creating reactive state with signal(), derived state with computed(), and side effects with effect(). Triggers on state management questions, converting from BehaviorSubject/Observable patterns to signals, or implementing reactive data flows.
+description: Implement signal-based reactive state management in Angular v21. Use for creating reactive state with signal(), derived state with computed(), and side effects with effect(). Triggers on state management questions, converting from BehaviorSubject/Observable patterns to signals, or implementing reactive data flows.
 ---
 
 # Angular Signals
@@ -62,26 +62,22 @@ const totalPrice = computed(() =>
 );
 ```
 
-### Dependent State with Reset
-
-`linkedSignal()` does NOT exist in v18 (it arrives in v19). Get the same behavior with a writable selection signal plus a `computed()` fallback:
+### linkedSignal() - Dependent State with Reset
 
 ```typescript
-import { signal, computed } from '@angular/core';
+import { linkedSignal, signal } from '@angular/core';
 
 const options = signal(['A', 'B', 'C']);
-const userSelected = signal<string | null>(null);
 
-// Falls back to first option whenever the user's choice is no longer valid
-const selected = computed(() => {
-  const choice = userSelected();
-  return choice !== null && options().includes(choice)
-    ? choice
-    : options()[0];
+// Writable, and keeps the user's choice while it is still valid
+const selected = linkedSignal<string[], string>({
+  source: options,
+  computation: (options, previous) =>
+    previous && options.includes(previous.value) ? previous.value : options[0],
 });
 
 console.log(selected());   // "A"
-userSelected.set('B');     // User selects B
+selected.set('B');         // User selects B
 console.log(selected());   // "B"
 options.set(['X', 'Y']);   // Options change, "B" no longer valid
 console.log(selected());   // "X" - falls back to first
@@ -117,14 +113,7 @@ export class Search {
 **Effect rules:**
 - Run in injection context (constructor or with `runInInjectionContext`)
 - Automatically cleaned up when component destroys
-- In v18, writing to a signal inside an effect throws unless you pass `{ allowSignalWrites: true }` as the effect's second argument (this restriction is removed in v19). Prefer `computed()` for derived state instead of writing signals from effects.
-
-```typescript
-// v18: signal writes inside effects need explicit opt-in
-effect(() => {
-  this.count.set(this.items().length); // avoid if a computed() can do it
-}, { allowSignalWrites: true });
-```
+- An effect may write to signals, but prefer `computed()` or `linkedSignal()` for derived state
 
 ## Component State Pattern
 

@@ -73,10 +73,11 @@ The compose environment (compose.yaml) exists for human development. Agents run 
 
 compose.yaml hardcodes ports 4200/8080, so an agent-launched compose project collides with the developer's own running stack, and image builds burn minutes per worktree that the host method does not. Touch Docker only when the task is about the Docker setup itself or the user asks for it.
 
-## Frontend Is Angular 18
+## Frontend Is Angular 21
 
-Rules for `frontend/` (don't apply newer-Angular idioms):
+Rules for `frontend/`:
 
-- Always set `standalone: true` explicitly on components, directives, and pipes — implicit standalone starts in v19 and omitting it here breaks the build.
-- `linkedSignal()`, `resource()`, `httpResource()`, and Signal Forms (`@angular/forms/signals`) do not exist in v18. Use `computed()`, `toSignal()`, and classic `HttpClient`/Reactive Forms instead.
-- Writing to a signal inside `effect()` requires `{ allowSignalWrites: true }` in v18.
+- Leave `standalone: true` out. Components, directives, and pipes are standalone by default.
+- Don't use `resource()`, `httpResource()`, or Signal Forms (`@angular/forms/signals`) yet, they are experimental in v21. Use `toSignal()` and classic `HttpClient`/Reactive Forms instead.
+- Keep `primeng` below 22 and `@primeuix/themes` below 3. Newer ones need a licence key ([ADR 0017](.docs/adr/0017-stay-on-primeng-21.md)).
+- Set PrimeNG's look with theme tokens in `src/app/primeng-theme.ts`. Put what tokens can't say in `src/app/styles/_primeng.scss`. A PrimeNG part you use for the first time also needs its tokens in `src/app/primeng-aura.ts`.

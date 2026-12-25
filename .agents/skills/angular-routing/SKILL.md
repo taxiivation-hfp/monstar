@@ -1,11 +1,11 @@
 ---
 name: angular-routing
-description: Implement routing in Angular v18 applications with lazy loading, functional guards, resolvers, and route parameters. Use for navigation setup, protected routes, route-based data loading, and nested routing. Triggers on route configuration, adding authentication guards, implementing lazy loading, or reading route parameters with signals.
+description: Implement routing in Angular v21 applications with lazy loading, functional guards, resolvers, and route parameters. Use for navigation setup, protected routes, route-based data loading, and nested routing. Triggers on route configuration, adding authentication guards, implementing lazy loading, or reading route parameters with signals.
 ---
 
 # Angular Routing
 
-Configure routing in Angular v18 with lazy loading, functional guards, and signal-based route parameters.
+Configure routing in Angular v21 with lazy loading, functional guards, and signal-based route parameters.
 
 ## Basic Setup
 

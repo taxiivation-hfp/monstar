@@ -1,6 +1,6 @@
 # App structure
 
-Angular 18, standalone components only (no NgModules). Code is grouped by feature, and each page lives inside its feature.
+Angular 21, standalone components only (no NgModules). Code is grouped by feature, and each page lives inside its feature.
 
 - [features/](features/): one folder per topic, holding its pages, components, services, models and pipes.
   - [units/](features/units/): the unit list, unit page, unit map and unit card.
@@ -30,6 +30,6 @@ Angular 18, standalone components only (no NgModules). Code is grouped by featur
 ## Conventions
 
 - New page: add a folder to its feature and register it in [app.routes.ts](app.routes.ts) with `loadComponent`, so its code stays out of the first download.
-- Set `standalone: true` explicitly on components, directives, and pipes. Implicit standalone starts in Angular 19 and omitting it here breaks the build.
+- Leave `standalone: true` out: components, directives, and pipes are standalone by default.
 - Take API URLs from the [environments/](../environments/) constants (`apiUrl`, `apiV2Url`); don't hardcode `/api/v1` in services.
-- The Angular 18 rules in [AGENTS.md](../../../AGENTS.md) cover which newer-Angular APIs don't exist here.
+- The Angular 21 rules in [AGENTS.md](../../../AGENTS.md) cover which newer APIs to avoid.

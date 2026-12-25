@@ -141,7 +141,6 @@ export const authGuard: CanActivateFn = async (route, state) => {
 
 // login.component.ts
 @Component({
-  standalone: true,
   template: `
     <form (ngSubmit)="login()">
       <input [(ngModel)]="email" name="email" />
@@ -239,7 +238,6 @@ export const routes: Routes = [
 
 // breadcrumb.component.ts
 @Component({
-  standalone: true,
   selector: 'app-breadcrumb',
   template: `
     <nav aria-label="Breadcrumb">
@@ -264,7 +262,6 @@ export class BreadcrumbCmpt {
 ```typescript
 // tabs-layout.component.ts
 @Component({
-  standalone: true,
   imports: [RouterOutlet, RouterLink, RouterLinkActive],
   template: `
     <div class="tabs">
@@ -316,7 +313,6 @@ export const routes: Routes = [
 
 // App template
 @Component({
-  standalone: true,
   template: `
     <router-outlet />
     <router-outlet name="modal" />
@@ -418,7 +414,6 @@ export const routes: Routes = [
 
 // app.component.ts
 @Component({
-  standalone: true,
   imports: [RouterOutlet],
   template: `
     <div [@routeAnimations]="getRouteAnimationData()">

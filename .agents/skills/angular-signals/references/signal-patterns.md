@@ -1,6 +1,6 @@
 # Angular Signal Patterns
 
-Note: the `resource()` API does not exist in Angular v18 (it arrives in v19). For async data with signals, use `toSignal()` over HttpClient observables — see [Async Operations](#async-operations).
+Note: `resource()` and `httpResource()` are still experimental in Angular v21. For async data with signals, use `toSignal()` over HttpClient observables — see [Async Operations](#async-operations).
 
 ## Table of Contents
 - [Signal Store Pattern](#signal-store-pattern)
@@ -190,18 +190,18 @@ export class Search {
   readonly isSearching = this.searching.asReadonly();
 
   constructor() {
-    // Track loading state (v18: signal writes in effects need allowSignalWrites)
+    // Track loading state
     effect(() => {
       const q = this.query();
       if (q.length >= 2) {
         this.searching.set(true);
       }
-    }, { allowSignalWrites: true });
+    });
 
     effect(() => {
       this.results(); // Subscribe to results
       this.searching.set(false);
-    }, { allowSignalWrites: true });
+    });
   }
 }
 ```

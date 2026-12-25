@@ -64,7 +64,7 @@ git clone https://github.com/your-username/monstar.git
 cd monstar
 
 # 2. Install dependencies
-npm install -g @angular/cli@18
+npm install -g @angular/cli@21
 cd frontend && npm install
 cd ../backend && npm install
 

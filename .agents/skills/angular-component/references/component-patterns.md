@@ -16,7 +16,6 @@ For two-way binding with `[(value)]` syntax:
 import { Component, model } from '@angular/core';
 
 @Component({
-  standalone: true,
   selector: 'app-slider',
   host: {
     '(input)': 'onInput($event)',
@@ -60,7 +59,6 @@ Query elements and components in the template:
 import { Component, viewChild, viewChildren, ElementRef } from '@angular/core';
 
 @Component({
-  standalone: true,
   selector: 'app-gallery',
   template: `
     <div #container class="gallery">
@@ -92,7 +90,6 @@ Query projected content:
 import { Component, contentChild, contentChildren, effect, signal } from '@angular/core';
 
 @Component({
-  standalone: true,
   selector: 'app-tabs',
   template: `
     <div class="tab-headers">
@@ -135,7 +132,6 @@ export class Tabs {
 }
 
 @Component({
-  standalone: true,
   selector: 'app-tab',
   template: `<ng-content />`,
   host: {
@@ -158,7 +154,6 @@ import { Component, inject } from '@angular/core';
 import { Router } from '@angular/router';
 
 @Component({
-  standalone: true,
   selector: 'app-dashboard',
   template: `...`,
 })
@@ -186,7 +181,6 @@ export class Dashboard {
 ```typescript
 // Parent
 @Component({
-  standalone: true,
   template: `<app-child [data]="parentData()" [config]="config" />`,
 })
 export class Parent {
@@ -195,7 +189,7 @@ export class Parent {
 }
 
 // Child
-@Component({ selector: 'app-child', standalone: true })
+@Component({ selector: 'app-child' })
 export class Child {
   data = input.required<Data>();
   config = input<Config>();
@@ -207,7 +201,6 @@ export class Child {
 ```typescript
 // Child
 @Component({
-  standalone: true,
   selector: 'app-child',
   template: `<button (click)="save()">Save</button>`,
 })
@@ -221,7 +214,6 @@ export class Child {
 
 // Parent
 @Component({
-  standalone: true,
   template: `<app-child (saved)="onSaved($event)" />`,
 })
 export class Parent {
@@ -277,7 +269,6 @@ Using `@defer` for lazy loading:
 
 ```typescript
 @Component({
-  standalone: true,
   template: `
     @defer (on viewport) {
       <app-heavy-chart [data]="chartData()" />
@@ -306,7 +297,6 @@ Defer triggers:
 
 ```typescript
 @Component({
-  standalone: true,
   template: `
     @defer (on interaction; prefetch on idle) {
       <app-comments [postId]="postId()" />
@@ -335,7 +325,6 @@ export class Highlight {
 
 // Usage on component
 @Component({
-  standalone: true,
   imports: [Highlight],
   template: `<app-card appHighlight="lightblue" />`,
 })
@@ -346,7 +335,6 @@ export class Page {}
 
 ```typescript
 @Component({
-  standalone: true,
   selector: 'app-error-boundary',
   template: `
     @if (hasError()) {

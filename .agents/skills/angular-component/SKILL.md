@@ -1,11 +1,11 @@
 ---
 name: angular-component
-description: Create modern Angular standalone components following v18 best practices. Use for building UI components with signal-based inputs/outputs, OnPush change detection, host bindings, content projection, and lifecycle hooks. Triggers on component creation, refactoring class-based inputs to signals, adding host bindings, or implementing accessible interactive components.
+description: Create modern Angular standalone components following v21 best practices. Use for building UI components with signal-based inputs/outputs, OnPush change detection, host bindings, content projection, and lifecycle hooks. Triggers on component creation, refactoring class-based inputs to signals, adding host bindings, or implementing accessible interactive components.
 ---
 
 # Angular Component
 
-Create standalone components for Angular v18. Always set `standalone: true` explicitly—components are only standalone by default from v19 onward, so omitting it in v18 silently creates an NgModule-style component that breaks when imported. Signal-based `input()`/`output()` are developer preview in v18 but the API is identical to later versions—use them.
+Create standalone components for Angular v21. Components are standalone by default, so leave `standalone: true` out. Use signal-based `input()`/`output()`.
 
 ## Component Structure
 
@@ -14,7 +14,6 @@ import { Component, ChangeDetectionStrategy, input, output, computed } from '@an
 
 @Component({
   selector: 'app-user-card',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     'class': 'user-card',
@@ -104,7 +103,6 @@ Use the `host` object in `@Component`—do NOT use `@HostBinding` or `@HostListe
 ```typescript
 @Component({
   selector: 'app-button',
-  standalone: true,
   host: {
     // Static attributes
     'role': 'button',
@@ -147,7 +145,6 @@ export class Button {
 ```typescript
 @Component({
   selector: 'app-card',
-  standalone: true,
   template: `
     <header>
       <ng-content select="[card-header]" />
@@ -173,7 +170,7 @@ export class Card {}
 ## Lifecycle Hooks
 
 ```typescript
-import { OnDestroy, OnInit, afterNextRender, afterRender } from '@angular/core';
+import { OnDestroy, OnInit, afterEveryRender, afterNextRender } from '@angular/core';
 
 export class My implements OnInit, OnDestroy {
   constructor() {
@@ -182,7 +179,7 @@ export class My implements OnInit, OnDestroy {
       // Runs once after first render
     });
 
-    afterRender(() => {
+    afterEveryRender(() => {
       // Runs after every render
     });
   }
@@ -204,7 +201,6 @@ Components MUST:
 ```typescript
 @Component({
   selector: 'app-toggle',
-  standalone: true,
   host: {
     'role': 'switch',
     '[attr.aria-checked]': 'checked()',
@@ -278,7 +274,6 @@ Use `NgOptimizedImage` for static images:
 import { NgOptimizedImage } from '@angular/common';
 
 @Component({
-  standalone: true,
   imports: [NgOptimizedImage],
   template: `
     <img ngSrc="/assets/hero.jpg" width="800" height="600" priority />
