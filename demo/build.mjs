@@ -134,6 +134,7 @@ writeJson(path.join(work, 'tsconfig.demo.json'), {
   compilerOptions: {
     // The copied backend files are not written for this rule
     noPropertyAccessFromIndexSignature: false,
+    lib: [...tsconfig.compilerOptions.lib, 'dom.iterable'],
     paths: {
       ...tsconfig.compilerOptions.paths,
       '@vercel/analytics': ['demo/no-analytics.ts'],
