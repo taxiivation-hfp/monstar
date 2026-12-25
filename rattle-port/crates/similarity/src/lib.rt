@@ -1,0 +1,248 @@
+// Not checked by any tool yet.
+//! Fuzzy matching of job organisations to logos, from `string-similarity.ts`.
+//!
+//! Text is bytes here and UTF-16 units there. Both agree on ASCII. Beyond it, one letter is two or
+//! more bytes, so it weighs more in a score, and its case and Unicode spaces are left alone.
+
+#![targets("x86_64-linux")]
+
+/// The spaces of ASCII that JavaScript's `trim` drops. `is_ascii_whitespace` lacks the vertical tab.
+#[total]
+pub fn is_space(byte: u8) -> bool
+    ensures { result ≡ specs.is_space byte }
+{
+    byte == 32 || (9 <= byte && byte <= 13)
+}
+
+#[total]
+pub fn lower(byte: u8) -> u8
+    ensures { result ≡ specs.lower byte }
+{
+    if 65 <= byte && byte <= 90 { byte + 32 } else { byte }
+}
+
+/// `toLowerCase().trim()`
+#[total]
+pub fn normalise(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.normalise text.now }
+{
+    let mut start = 0;
+    while start < text.len() && is_space(text[start]) {
+        start += 1;
+    }
+    let mut end = text.len();
+    while start < end && is_space(text[end - 1]) {
+        end -= 1;
+    }
+    let mut kept = Vec::new();
+    for &byte in &text[start..end] {
+        kept.push(lower(byte));
+    }
+    kept
+}
+
+/// Each pair of neighbours, as one number.
+#[total]
+pub fn bigrams(text: &[u8]) -> Vec<u32>
+    ensures { result ≡ specs.bigrams text.now }
+{
+    let mut pairs = Vec::new();
+    let mut i = 1;
+    while i < text.len() {
+        pairs.push(text[i - 1] as u32 * 256 + text[i] as u32);
+        i += 1;
+    }
+    pairs
+}
+
+/// Takes one copy of `key` out of `pool`, and says whether there was one.
+#[total]
+pub fn take_one(pool: &mut Vec<u32>, key: u32) -> bool
+    ensures found { result ≡ specs.has key pool.old }
+    ensures rest { pool.new ≡ specs.remove key pool.old }
+{
+    let mut i = 0;
+    while i < pool.len() {
+        if pool[i] == key {
+            pool.remove(i);
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The size of the intersection as multisets. The original counts in a map, and this searches a
+/// list, which is quadratic but easier to specify.
+#[total]
+pub fn shared(left: &[u32], right: &[u32]) -> u64
+    ensures value { result ≡ specs.common right.now left.now }
+    ensures bounded { (result ≤ length left.now) × (result ≤ length right.now) }
+{
+    let mut pool = Vec::new();
+    for &pair in left {
+        pool.push(pair);
+    }
+    let mut count: u64 = 0;
+    for &pair in right {
+        if take_one(&mut pool, pair) {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// A score from 0 to 1, as a fraction.
+#[derive(Clone, Copy)]
+pub struct Score {
+    pub part: u64,
+    pub whole: u64,
+}
+
+/// The Dice coefficient of two names that are already normalised.
+#[total]
+pub fn dice(a: &[u8], b: &[u8]) -> Score
+    requires short { (length a.now < 2 ^ 30) × (length b.now < 2 ^ 30) }
+    ensures value { specs.fraction result.part result.whole ≡ specs.dice a.now b.now }
+    ensures at_most_one { result.part ≤ result.whole }
+    ensures small { (0 < result.whole) × (result.whole < 2 ^ 31) }
+{
+    if a == b {
+        return Score { part: 1, whole: 1 };
+    }
+    if a.len() < 2 || b.len() < 2 {
+        return Score { part: 0, whole: 1 };
+    }
+    let count = shared(&bigrams(a), &bigrams(b));
+    Score { part: 2 * count, whole: (a.len() - 1 + (b.len() - 1)) as u64 }
+}
+
+/// `compareTwoStrings`
+#[total]
+pub fn compare(a: &[u8], b: &[u8]) -> Score
+    requires short { (length a.now < 2 ^ 30) × (length b.now < 2 ^ 30) }
+    ensures { specs.fraction result.part result.whole ≡ specs.compare a.now b.now }
+{
+    dice(&normalise(a), &normalise(b))
+}
+
+/// Whether `a` is the lower score.
+#[total]
+pub fn is_below(a: Score, b: Score) -> bool
+    requires { (a.part < 2 ^ 32) × (a.whole < 2 ^ 32) × (b.part < 2 ^ 32) × (b.whole < 2 ^ 32) }
+    ensures { result ≡ specs.below (specs.fraction a.part a.whole) (specs.fraction b.part b.whole) }
+{
+    a.part * b.whole < b.part * a.whole
+}
+
+/// The original's default threshold, 0.7.
+#[total]
+pub fn is_enough(score: Score) -> bool
+    requires { (score.part < 2 ^ 32) × (score.whole < 2 ^ 32) }
+    ensures { result ≡ specs.enough (specs.fraction score.part score.whole) }
+{
+    7 * score.whole <= 10 * score.part
+}
+
+/// The last logo with exactly this name, since a later one replaces an earlier one in the original's map.
+#[total]
+pub fn find_last(key: &[u8], names: &[Vec<u8>]) -> Option<usize>
+    ensures { result ≡ specs.find_last key.now names.now }
+{
+    let mut i = names.len();
+    while 0 < i {
+        i -= 1;
+        if &names[i][..] == key {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The first name with the highest score. It is empty if every score is 0.
+#[total]
+pub fn nearest<'a>(key: &[u8], names: &'a [Vec<u8>]) -> &'a [u8]
+    requires short { (length key.now < 2 ^ 30) × (specs.all_short names.now ≡ true) }
+    ensures { result.now ≡ specs.nearest key.now names.now [] }
+{
+    let mut best: &'a [u8] = &[];
+    let mut top = dice(key, best);
+    for name in names {
+        let score = dice(key, name);
+        if is_below(top, score) {
+            best = name;
+            top = score;
+        }
+    }
+    best
+}
+
+/// The logo for one organisation, all names being normalised: an exact match, or else the best
+/// one if it reaches the threshold.
+#[total]
+pub fn choose(key: &[u8], names: &[Vec<u8>]) -> Option<usize>
+    requires short { (length key.now < 2 ^ 30) × (specs.all_short names.now ≡ true) }
+    ensures { result ≡ specs.choose key.now names.now }
+{
+    if let Some(i) = find_last(key, names) {
+        return Some(i);
+    }
+    let best = nearest(key, names);
+    if is_enough(dice(key, best)) { find_last(best, names) } else { None }
+}
+
+/// `buildOrgLogoMap`: for each organisation, the index of its logo. The original returns a map from
+/// the normalised name to the logo's URL, and skips an organisation that has none.
+#[total]
+pub fn choose_all(organisations: &[Vec<u8>], logos: &[Vec<u8>]) -> Vec<Option<usize>>
+    requires { (specs.all_short organisations.now ≡ true) × (specs.all_short logos.now ≡ true) }
+    ensures { result ≡ specs.choose_all organisations.now logos.now }
+{
+    let mut names = Vec::new();
+    for logo in logos {
+        names.push(normalise(logo));
+    }
+    let mut chosen = Vec::new();
+    for organisation in organisations {
+        chosen.push(choose(&normalise(organisation), &names));
+    }
+    chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is(score: Score, part: u64, whole: u64) -> bool {
+        score.part == part && score.whole == whole
+    }
+
+    #[test]
+    fn scores() {
+        assert!(is(compare(b" Google ", b"gOOGLE"), 1, 1));
+        assert!(is(compare(b"", b"  "), 1, 1));
+        assert!(is(compare(b"a", b"ab"), 0, 1));
+        assert!(is(compare(b"night", b"nacht"), 2, 8));
+        assert!(is(compare(b"aaaa", b"aa"), 2, 4));
+        assert!(is(compare(b"\x0bab", b"ab"), 1, 1));
+    }
+
+    #[test]
+    fn threshold() {
+        assert!(is_enough(Score { part: 7, whole: 10 }));
+        assert!(!is_enough(Score { part: 69, whole: 100 }));
+    }
+
+    #[test]
+    fn logos() {
+        let logos = [b"Atlassian".to_vec(), b"Canva Pty".to_vec(), b" atlassian".to_vec(), b"Optiver".to_vec()];
+        let jobs = [b"ATLASSIAN".to_vec(), b"Atlassians".to_vec(), b"Optiver AU".to_vec(), b"IMC".to_vec(), b"".to_vec()];
+        let chosen = choose_all(&jobs, &logos);
+        assert!(chosen == vec![Some(2), Some(2), Some(3), None, None]);
+    }
+
+    #[test]
+    fn first_of_equals_wins() {
+        assert!(choose(b"abcdef", &[b"abcdeg".to_vec(), b"abcdeh".to_vec()]) == Some(0));
+    }
+}

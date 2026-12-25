@@ -1,0 +1,120 @@
+-- Not checked by any tool yet.
+-- What `similarity` promises, over lists of bytes. A score is a fraction, as a pair of numbers.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+pub mod Laws
+
+abbrev pub is_space : ℕ → Bool
+is_space b = eqb b 32 || (leb 9 b && leb b 13)
+
+abbrev pub lower : ℕ → ℕ
+lower b = cond (leb 65 b && leb b 90) (b + 32) b
+
+abbrev pub lower_all : List ℕ → List ℕ
+lower_all [] = []
+lower_all (b ∷ bs) = lower b ∷ lower_all bs
+
+abbrev pub trim_start : List ℕ → List ℕ
+trim_start [] = []
+trim_start (b ∷ bs) = cond (is_space b) (trim_start bs) (b ∷ bs)
+
+-- `b` before a text whose end is trimmed: a space goes too if nothing follows it.
+abbrev pub before : ℕ → List ℕ → List ℕ
+before b [] = cond (is_space b) [] [ b ]
+before b (c ∷ cs) = b ∷ c ∷ cs
+
+abbrev pub trim_end : List ℕ → List ℕ
+trim_end [] = []
+trim_end (b ∷ bs) = before b (trim_end bs)
+
+abbrev pub normalise : List ℕ → List ℕ
+normalise text = trim_end (trim_start (lower_all text))
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (y ∷ ys) = false
+same (x ∷ xs) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+abbrev pub pairs : ℕ → List ℕ → List ℕ
+pairs x [] = []
+pairs x (y ∷ ys) = (x * 256 + y) ∷ pairs y ys
+
+abbrev pub bigrams : List ℕ → List ℕ
+bigrams [] = []
+bigrams (x ∷ xs) = pairs x xs
+
+abbrev pub has : ℕ → List ℕ → Bool
+has x [] = false
+has x (y ∷ ys) = eqb x y || has x ys
+
+-- without one copy of `x`
+abbrev pub remove : ℕ → List ℕ → List ℕ
+remove x [] = []
+remove x (y ∷ ys) = cond (eqb x y) ys (y ∷ remove x ys)
+
+-- how many elements two multisets share
+abbrev pub common : List ℕ → List ℕ → ℕ
+common [] ys = 0
+common (x ∷ xs) ys = cond (has x ys) (suc (common xs (remove x ys))) (common xs ys)
+
+abbrev pub Score : Type 0
+Score = ℕ × ℕ
+
+abbrev pub fraction : ℕ → ℕ → Score
+fraction part whole = (part, whole)
+
+abbrev pub dice : List ℕ → List ℕ → Score
+dice a b =
+    cond (same a b) (fraction 1 1)
+      (cond (ltb (length a) 2 || ltb (length b) 2) (fraction 0 1)
+        (fraction (2 * common (bigrams b) (bigrams a)) (length a - 1 + (length b - 1))))
+
+abbrev pub compare : List ℕ → List ℕ → Score
+compare a b = dice (normalise a) (normalise b)
+
+abbrev pub below : Score → Score → Bool
+below s t = ltb (s.0 * t.1) (t.0 * s.1)
+
+abbrev pub enough : Score → Bool
+enough s = leb (7 * s.1) (10 * s.0)
+
+abbrev pub all_short : List (List ℕ) → Bool
+all_short [] = true
+all_short (name ∷ names) = ltb (length name) (2 ^ 30) && all_short names
+
+abbrev pub after : Option ℕ → Bool → Option ℕ
+after (some i) here = some (suc i)
+after none true = some 0
+after none false = none
+
+abbrev pub find_last : List ℕ → List (List ℕ) → Option ℕ
+find_last key [] = none
+find_last key (name ∷ names) = after (find_last key names) (same name key)
+
+abbrev pub nearest : List ℕ → List (List ℕ) → List ℕ → List ℕ
+nearest key [] best = best
+nearest key (name ∷ names) best =
+    nearest key names (cond (below (dice key best) (dice key name)) name best)
+
+abbrev pub or_else : Option ℕ → Option ℕ → Option ℕ
+or_else (some i) other = some i
+or_else none other = other
+
+abbrev pub choose : List ℕ → List (List ℕ) → Option ℕ
+choose key names =
+    or_else (find_last key names)
+      (cond (enough (dice key (nearest key names []))) (find_last (nearest key names []) names) none)
+
+abbrev pub normalise_all : List (List ℕ) → List (List ℕ)
+normalise_all [] = []
+normalise_all (name ∷ names) = normalise name ∷ normalise_all names
+
+abbrev pub choose_all : List (List ℕ) → List (List ℕ) → List (Option ℕ)
+choose_all [] logos = []
+choose_all (name ∷ names) logos = choose (normalise name) (normalise_all logos) ∷ choose_all names logos

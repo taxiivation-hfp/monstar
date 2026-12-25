@@ -1,0 +1,239 @@
+-- Not checked by any tool yet.
+-- What a reader of the job board relies on.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.similarity.specs use
+    Score, after, before, below, bigrams, choose, common, compare, dice, enough, find_last, fraction,
+    has, is_space, lower, lower_all, nearest, normalise, or_else, pairs, remove, same, trim_end, trim_start
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length
+from native.Nat use le_of_mul-le-mul_right, mul-le-mul_right
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub same-refl : (xs : List ℕ) → same xs xs ≡ true
+same-refl [] = refl
+same-refl (x ∷ xs) = grind (same-refl xs)
+
+pub same-eq : (xs ys : List ℕ) → same xs ys ≡ true → xs ≡ ys
+same-eq [] [] h = refl
+same-eq [] (y ∷ ys) h = grind
+same-eq (x ∷ xs) [] h = grind
+same-eq (x ∷ xs) (y ∷ ys) h = grind (same-eq xs ys)
+
+pub same-sym : (xs ys : List ℕ) → same xs ys ≡ same ys xs
+same-sym [] [] = refl
+same-sym [] (y ∷ ys) = refl
+same-sym (x ∷ xs) [] = refl
+same-sym (x ∷ xs) (y ∷ ys) = grind (same-sym xs ys)
+
+-- Normalising twice changes nothing, so it doesn't matter that the original does.
+lower-lower : (b : ℕ) → lower (lower b) ≡ lower b
+lower-lower b = grind
+
+space-lower : (b : ℕ) → is_space (lower b) ≡ is_space b
+space-lower b = grind
+
+lower_all-twice : (xs : List ℕ) → lower_all (lower_all xs) ≡ lower_all xs
+lower_all-twice [] = refl
+lower_all-twice (x ∷ xs) = rw (lower-lower x, lower_all-twice xs) refl
+
+lower-trim_start : (xs : List ℕ) → lower_all (trim_start xs) ≡ trim_start (lower_all xs)
+lower-trim_start [] = refl
+lower-trim_start (x ∷ xs) = rw (space-lower x) (go (is_space x))
+  where
+    go : (b : Bool)
+        → lower_all (cond b (trim_start xs) (x ∷ xs))
+          ≡ cond b (trim_start (lower_all xs)) (lower x ∷ lower_all xs)
+    go true = lower-trim_start xs
+    go false = refl
+
+lower-before : (x : ℕ) (xs : List ℕ) → lower_all (before x xs) ≡ before (lower x) (lower_all xs)
+lower-before x [] = rw (space-lower x) (go (is_space x))
+  where
+    go : (b : Bool) → lower_all (cond b [] [ x ]) ≡ cond b [] [ lower x ]
+    go true = refl
+    go false = refl
+lower-before x (y ∷ ys) = refl
+
+lower-trim_end : (xs : List ℕ) → lower_all (trim_end xs) ≡ trim_end (lower_all xs)
+lower-trim_end [] = refl
+lower-trim_end (x ∷ xs) = lower-before x (trim_end xs) ∙ ap (before (lower x)) (lower-trim_end xs)
+
+trim_end-before : (x : ℕ) (xs : List ℕ) → trim_end xs ≡ xs → trim_end (before x xs) ≡ before x xs
+trim_end-before x [] h = go (is_space x) refl
+  where
+    go : (b : Bool) → is_space x ≡ b → trim_end (cond b [] [ x ]) ≡ cond b [] [ x ]
+    go true e = refl
+    go false e = rw e refl
+trim_end-before x (y ∷ ys) h = ap (before x) h
+
+trim_end-twice : (xs : List ℕ) → trim_end (trim_end xs) ≡ trim_end xs
+trim_end-twice [] = refl
+trim_end-twice (x ∷ xs) = trim_end-before x (trim_end xs) (trim_end-twice xs)
+
+start-before : (x : ℕ) (xs : List ℕ) → is_space x ≡ false → trim_start (before x xs) ≡ before x xs
+start-before x [] h = grind_qf
+start-before x (y ∷ ys) h = grind_qf
+
+start-end-start : (xs : List ℕ) → trim_start (trim_end (trim_start xs)) ≡ trim_end (trim_start xs)
+start-end-start [] = refl
+start-end-start (x ∷ xs) = go (is_space x) refl
+  where
+    go : (b : Bool) → is_space x ≡ b
+        → trim_start (trim_end (cond b (trim_start xs) (x ∷ xs))) ≡ trim_end (cond b (trim_start xs) (x ∷ xs))
+    go true e = start-end-start xs
+    go false e = start-before x (trim_end xs) e
+
+pub normalise-twice : (xs : List ℕ) → normalise (normalise xs) ≡ normalise xs
+normalise-twice xs =
+    ap (λ t. trim_end (trim_start t))
+      (lower-trim_end (trim_start (lower_all xs))
+       ∙ ap trim_end (lower-trim_start (lower_all xs) ∙ ap trim_start (lower_all-twice xs)))
+    ∙ ap trim_end (start-end-start (lower_all xs))
+    ∙ trim_end-twice (trim_start (lower_all xs))
+
+-- The shared bigrams are at most those of either name.
+pub common-le_left : (xs ys : List ℕ) → common xs ys ≤ length xs
+common-le_left [] ys = omega
+common-le_left (x ∷ xs) ys = go (has x ys)
+  where
+    go : (b : Bool) → cond b (suc (common xs (remove x ys))) (common xs ys) ≤ length (x ∷ xs)
+    go true = omega (common-le_left xs (remove x ys))
+    go false = omega (common-le_left xs ys)
+
+-- `common` can be read from its second list just as well.
+common-right :
+    (y : ℕ) (xs ys : List ℕ)
+    → common xs (y ∷ ys) ≡ cond (has y xs) (suc (common (remove y xs) ys)) (common xs ys)
+common-right y [] ys = refl
+common-right y (x ∷ xs) ys = go (eqb x y) refl
+  where
+    go : (b : Bool) → eqb x y ≡ b
+        → common (x ∷ xs) (y ∷ ys)
+          ≡ cond (has y (x ∷ xs)) (suc (common (remove y (x ∷ xs)) ys)) (common (x ∷ xs) ys)
+    go true e = grind
+    go false e = grind_qf (common-right y xs ys, common-right y xs (remove x ys))
+
+pub common-sym : (xs ys : List ℕ) → common xs ys ≡ common ys xs
+common-sym [] [] = refl
+common-sym [] (y ∷ ys) = common-sym [] ys
+common-sym (x ∷ xs) ys =
+    ap (λ n. cond (has x ys) (suc n) (common xs ys)) (common-sym xs (remove x ys))
+    ∙ ap (λ n. cond (has x ys) (suc (common (remove x ys) xs)) n) (common-sym xs ys)
+    ∙ sym (common-right x ys xs)
+
+pub common-le_right : (xs ys : List ℕ) → common xs ys ≤ length ys
+common-le_right xs ys = omega (common-sym xs ys, common-le_left ys xs)
+
+length-pairs : (x : ℕ) (xs : List ℕ) → length (pairs x xs) ≡ length xs
+length-pairs x [] = refl
+length-pairs x (y ∷ ys) = omega (length-pairs y ys)
+
+pub length-bigrams : (xs : List ℕ) → length (bigrams xs) ≡ length xs - 1
+length-bigrams [] = refl
+length-bigrams (x ∷ xs) = omega (length-pairs x xs)
+
+pub dice-self : (a : List ℕ) → dice a a ≡ fraction 1 1
+dice-self a = rw (same-refl a) refl
+
+pub compare-self : (a : List ℕ) → compare a a ≡ fraction 1 1
+compare-self a = dice-self (normalise a)
+
+-- Different names score 0 if either is shorter than two bytes.
+pub too-short :
+    (a b : List ℕ) → same a b ≡ false → (length a < 2) ⊎ (length b < 2) → dice a b ≡ fraction 0 1
+too-short a b h short = grind_qf
+
+pub at-most-one : (a b : List ℕ) → (dice a b).0 ≤ (dice a b).1
+at-most-one a b =
+    grind_qf (
+      common-le_left (bigrams b) (bigrams a), common-le_right (bigrams b) (bigrams a),
+      length-bigrams a, length-bigrams b)
+
+pub whole-positive : (a b : List ℕ) → 0 < (dice a b).1
+whole-positive a b = grind_qf
+
+pub dice-sym : (a b : List ℕ) → dice a b ≡ dice b a
+dice-sym a b = grind_qf (same-sym a b, common-sym (bigrams a) (bigrams b))
+
+not-below-trans :
+    (a b c : Score) → 0 < b.1 → below a b ≡ false → below b c ≡ false → below a c ≡ false
+not-below-trans (a, a') (b, b') (c, c') pos h k =
+    let h' : b * a' ≤ a * b' = grind_qf only (h) in
+    let k' : c * b' ≤ b * c' = grind_qf only (k) in
+    let left : b * a' * c' ≤ a * b' * c' = mul-le-mul_right c' h' in
+    let right : c * b' * a' ≤ b * c' * a' = mul-le-mul_right a' k' in
+    let both : c * a' * b' ≤ a * c' * b' = omega only (left, right) in
+    let final : c * a' ≤ a * c' = le_of_mul-le-mul_right both pos in grind_qf only (final)
+
+-- No name in the list, nor the one to start from, scores above the nearest.
+pub nearest-start :
+    (key : List ℕ) (names : List (List ℕ)) (best : List ℕ)
+    → below (dice key (nearest key names best)) (dice key best) ≡ false
+nearest-start key [] best = grind
+nearest-start key (name ∷ names) best = go (below (dice key best) (dice key name)) refl
+  where
+    go : (b : Bool) → below (dice key best) (dice key name) ≡ b
+        → below (dice key (nearest key names (cond b name best))) (dice key best) ≡ false
+    go true e =
+        not-below-trans (dice key (nearest key names name)) (dice key name) (dice key best)
+          (whole-positive key name) (nearest-start key names name) (grind_qf only (e))
+    go false e = nearest-start key names best
+
+abbrev pub none_above : List ℕ → List ℕ → List (List ℕ) → Bool
+none_above key best [] = true
+none_above key best (name ∷ names) =
+    not (below (dice key best) (dice key name)) && none_above key best names
+
+pub nearest-best :
+    (key : List ℕ) (names : List (List ℕ)) (best : List ℕ)
+    → none_above key (nearest key names best) names ≡ true
+nearest-best key [] best = refl
+nearest-best key (name ∷ names) best = go (below (dice key best) (dice key name)) refl
+  where
+    go : (b : Bool) → below (dice key best) (dice key name) ≡ b
+        → none_above key (nearest key names (cond b name best)) (name ∷ names) ≡ true
+    go true e = rw (nearest-start key names name, nearest-best key names name) refl
+    go false e =
+        rw (
+          not-below-trans (dice key (nearest key names best)) (dice key best) (dice key name)
+            (whole-positive key best) (nearest-start key names best) e,
+          nearest-best key names best)
+        refl
+
+pub find_last-hit :
+    (key : List ℕ) (names : List (List ℕ)) (i : ℕ) → find_last key names ≡ some i
+    → get_elem? names i ≡ some key
+find_last-hit key [] i h = grind_qf
+find_last-hit key (name ∷ names) i h = go (find_last key names) refl (same name key) refl i h
+  where
+    go : (found : Option ℕ) → find_last key names ≡ found → (here : Bool) → same name key ≡ here
+        → (i : ℕ) → after found here ≡ some i → get_elem? (name ∷ names) i ≡ some key
+    go (some j) e here f zero h = grind_qf only (h)
+    go (some j) e here f (suc i) h = find_last-hit key names i (e ∙ grind_qf only (h))
+    go none e true f zero h = ap some (same-eq name key f)
+    go none e true f (suc i) h = grind_qf only (h)
+    go none e false f i h = grind_qf only (h)
+
+pub exact-first :
+    (key : List ℕ) (names : List (List ℕ)) (i : ℕ) → find_last key names ≡ some i
+    → choose key names ≡ some i
+exact-first key names i h = rw h refl
+
+-- A chosen logo's name reaches the threshold.
+pub chosen-enough :
+    (key : List ℕ) (names : List (List ℕ)) (i : ℕ) → choose key names ≡ some i
+    → (name : List ℕ) × (get_elem? names i ≡ some name) × (enough (dice key name) ≡ true)
+chosen-enough key names i h =
+    go (find_last key names) refl (enough (dice key (nearest key names []))) refl h
+  where
+    go : (found : Option ℕ) → find_last key names ≡ found
+        → (b : Bool) → enough (dice key (nearest key names [])) ≡ b
+        → or_else found (cond b (find_last (nearest key names []) names) none) ≡ some i
+        → (name : List ℕ) × (get_elem? names i ≡ some name) × (enough (dice key name) ≡ true)
+    go (some j) e b f h = (key, find_last-hit key names i (e ∙ h), rw (dice-self key) refl)
+    go none e true f h = (nearest key names [], find_last-hit (nearest key names []) names i h, f)
+    go none e false f h = absurd (grind_qf only (h))
