@@ -24,7 +24,8 @@ env:
   WORK: /home/runner/work-port
   RUSTUP_HOME: /home/runner/rust/rustup
   CARGO_HOME: /home/runner/rust/cargo
-  RESUME: "51727276945"
+  RESUME: "51737925306" # the run whose state-bootstrap has the compiler
+  BAZEL_FROM: "" # the run whose bazel-cache has what Bazel built and proved
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
@@ -80,15 +81,18 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: measured, path: measured, retention-days: 14 }
-      - uses: actions/cache@v6
-        with:
-          path: /home/runner/bazel
-          key: rattle-bazel-${{ github.run_id }}
-          restore-keys: rattle-bazel-
+      - name: Restore what Bazel built
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p bazel-cache /home/runner/bazel
+          [ -z "$BAZEL_FROM" ] || gh run download "$BAZEL_FROM" -R "$GITHUB_REPOSITORY" -n bazel-cache -D bazel-cache || echo 'NO CACHE FOUND: the library is built and proved again'
+          for it in bazel-cache/*.zst; do [ ! -e "$it" ] || tar --zstd -xf "$it" -C /home/runner; done
+          rm -rf bazel-cache/*; du -sh /home/runner/bazel
       - name: Crates, by Rattle's compiler
         id: crates
         continue-on-error: true
-        timeout-minutes: 60
+        timeout-minutes: 150
         env:
           BAZEL_CACHE: /home/runner/bazel
           CRATE_LIMIT: 45m
@@ -97,10 +101,21 @@ jobs:
           if [ ! -x build/stage2/rattle ]; then echo "NOT RUN: there is no compiler yet" | tee -a "$GITHUB_STEP_SUMMARY"; exit; fi
           cp build/stage2/rattle build/rattle; sha256sum build/rattle
           cd "$GITHUB_WORKSPACE"
-          rattle-port/tools/check-code.sh code $(ls rattle-port/crates) && code=0 || code=1
-          rattle-port/tools/check-code.sh proofs ratings && proofs=0 || proofs=1
-          cat $WORK/results/{code,proofs}.txt | tee -a "$GITHUB_STEP_SUMMARY"
-          [ $code$proofs = 00 ]
+          crates="${CRATES:-$(ls rattle-port/crates)}"
+          rattle-port/tools/check-code.sh dev $crates && dev=0 || dev=1
+          # Only a build gives a verdict, so make one of each library whose trial passed. The first also proves Rattle's library, for half an hour.
+          tried=$(awk '$1 == "passed" && $3 != "server_main" {print $3}' $WORK/results/dev.txt)
+          proofs=0; [ -z "$tried" ] || rattle-port/tools/check-code.sh proofs $tried || proofs=1
+          cat $WORK/results/*.txt | tee -a "$GITHUB_STEP_SUMMARY" # specs, dev and proofs
+          [ $dev$proofs = 00 ]
+      - name: Keep what Bazel built
+        if: always()
+        run: |
+          du -sh /home/runner/bazel; df -h /
+          tar --zstd -cf bazel-cache/bazel.tar.zst -C /home/runner bazel; ls -lh bazel-cache
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: bazel-cache, path: bazel-cache, retention-days: 3, compression-level: 0 }
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: results, path: /home/runner/work-port, retention-days: 14 }

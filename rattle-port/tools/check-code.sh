@@ -1,7 +1,8 @@
 #!/bin/bash
-# check-code.sh code|proofs CRATE...: has Rattle's compiler, at $RATTLE/rattle/build/rattle, check crates of the port.
+# check-code.sh code|dev|proofs CRATE...: has Rattle's compiler, at $RATTLE/rattle/build/rattle, check crates of the port.
 #
 #   code     type checks and compiles them, and the library, without proofs
+#   dev      tries the proofs of their contracts and tests, in seconds; a pass is no verdict
 #   proofs   proves their contracts, and the logic's and the library's
 #
 # The crates are copied into Rattle's own Bazel module, whose lock file then holds every download.
@@ -15,17 +16,20 @@ cd "$RATTLE/rattle"
 export USE_BAZEL_VERSION=$(cat .bazelversion)
 export BAZELISK_VERIFY_SHA256=7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c
 flags=(--disk_cache="${BAZEL_CACHE:-$WORK/bazel}" --color=no --curses=no --show_progress_rate_limit=60 --verbose_failures=false)
-[ "$mode" = proofs ] || flags+=(--output_groups=code)
+[ "$mode" != code ] || flags+=(--output_groups=code)
 
 status=0
 for crate; do
   start=$SECONDS
-  if timeout "${CRATE_LIMIT:-90m}" bazelisk build "${flags[@]}" "//crates/$crate" > "$WORK/$crate.log" 2>&1; then
+  what=(build "${flags[@]}" "//crates/$crate")
+  [ "$mode" != dev ] || what=(run "${flags[@]}" "//crates/$crate:$crate.tests.dev")
+  if timeout "${CRATE_LIMIT:-90m}" bazelisk "${what[@]}" > "$WORK/$mode-$crate.log" 2>&1; then
     verdict=passed
   else
     verdict=failed status=1
   fi
-  echo "::group::$crate"; tail -c 60000 "$WORK/$crate.log"; echo "::endgroup::"
-  echo "$verdict $mode $crate $((SECONDS - start)) s" | tee -a "$WORK/results/$mode.txt"
+  echo "::group::$crate"; tail -c 20000 "$WORK/$mode-$crate.log"; echo "::endgroup::"
+  open=$(grep -c '^    goal' "$WORK/$mode-$crate.log")
+  echo "$verdict $mode $crate $((SECONDS - start)) s, $open goals open" | tee -a "$WORK/results/$mode.txt"
 done
 exit $status
