@@ -64,6 +64,15 @@
     line-height: 1 !important;
   }
 
+  // PrimeNG looks for the header right under its panel, ours is in a heading
+  :root .p-accordionheader:hover,
+  :root .p-accordionpanel-active .p-accordionheader {
+    &,
+    .p-accordionheader-toggle-icon {
+      color: var(--p-text-color);
+    }
+  }
+
   :root .p-accordionheader > svg {
     margin-right: 0.5rem;
   }
