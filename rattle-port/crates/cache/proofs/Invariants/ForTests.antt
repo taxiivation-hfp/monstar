@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.cache.crate.given use tests-every_day_in_order-given
+
+abbrev pub tests-every_day_in_order {𝓁} : tests-every_day_in_order-given {𝓁, _}
+tests-every_day_in_order = record {
+  loop-number = λ now. (now.day ≤ 31) × (now.month ≤ 12) × (now.year ≤ 1970 + now.number);
+}

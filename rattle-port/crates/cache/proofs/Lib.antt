@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.cache.crate.needs use civil_date-overflow_add-year-2-goal, civil_date-returns-clause-four_digits-goal
 from Rattle.cache.specs.Laws use month_length_bounds
 from Rattle.cache.specs.Steps use
     any_suffix-end, any_suffix-hit, any_suffix-next, months-last, months-next, years-bound, years-eras, years-next
@@ -15,4 +16,12 @@ from std.List use append-nil, append_assoc, map
 from std.Path use ap, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto, any_suffix-end, any_suffix-hit, any_suffix-next, append-nil, append_assoc, drop_next,
-    drop_of_length-le, month_length_bounds, months-last, months-next, years-bound, years-eras, years-next)
+    drop_of_length-le, month_length_bounds, months-last, months-next, years-eras, years-next)
+
+pub civil_date-overflow_add-year-2 {𝓁} : civil_date-overflow_add-year-2-goal {𝓁}
+civil_date-overflow_add-year-2 known =
+    grind_qf (years-bound known.loop-left.year known.loop-left.left known.args.day)
+
+pub civil_date-returns-clause-four_digits {𝓁} : civil_date-returns-clause-four_digits-goal {𝓁}
+civil_date-returns-clause-four_digits known =
+    grind_qf (years-bound known.loop-left.year known.loop-left.left known.args.day)

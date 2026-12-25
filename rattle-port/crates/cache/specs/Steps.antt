@@ -86,8 +86,12 @@ years-eras day =
     let e : 1970 + day / 146097 * 400 - 1970 ≡ 400 * (day / 146097) = omega only in
     omega only (ap days_of_years e, years-closed (400 * (day / 146097)))
 
-pub years-bound : (n day : ℕ) → days_of_years n ≤ day → day < 2932897 → n < 8030
-years-bound n day h below = omega only (years-closed n, h, below)
+pub years-bound : (year left day : ℕ)
+    → 1970 ≤ year
+    → days_of_years (year - 1970) + left ≡ day
+    → day < 2932897
+    → year < 10000
+years-bound year left day from h below = omega only (years-closed (year - 1970), from, h, below)
 
 pub years-next : (year : ℕ)
     → 1970 ≤ year

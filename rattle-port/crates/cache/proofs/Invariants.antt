@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 use Rattle.cache.crate.given as given
-from Rattle.cache.crate.given use append-given, civil_date-given, join-given, glob_matches-given, tests-every_day_in_order-given
+from Rattle.cache.crate.given use append-given, civil_date-given, join-given, glob_matches-given
 from Rattle.cache.specs use any_suffix, days_of_months, days_of_years, glob, is_leap, joined, joined_rest, year_length
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -33,11 +33,6 @@ glob_matches = record {
             ≡ any_suffix (glob (drop 1 now.pattern.now)) now.key.now)
       × (now.start ≡ length now.key.now + 1 → any_suffix (glob (drop 1 now.pattern.now)) now.key.now ≡ false);
   loop-start-measure = λ now. length now.key + 1 - now.start;
-}
-
-abbrev pub tests-every_day_in_order {𝓁} : tests-every_day_in_order-given {𝓁, _}
-tests-every_day_in_order = record {
-  loop-number = λ now. (now.day ≤ 31) × (now.month ≤ 12) × (now.year ≤ 1970 + now.number);
 }
 
 -- `left` is the days that no year or month has taken yet.
