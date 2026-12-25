@@ -5,7 +5,7 @@
 use json::Value;
 use services::ServiceError;
 use services::ai_overview::{self, DEFAULT_MODEL, Outcome};
-use services::error::internal;
+use services::error::bad_request;
 use services::external::Cache;
 use services::input::to_number;
 use services::{jobs as job_service, notifications as notification_service, org_logos, reviews as review_service};
@@ -32,11 +32,11 @@ fn as_strs(words: &[String]) -> Vec<&str> {
     all
 }
 
-/// The id in a path. Mongoose fails to cast what isn't one, which is an error without a status, and so a 500.
+/// The id in a path. Mongoose fails to cast what isn't one.
 fn read_id(text: &str) -> Result<Id, ServiceError> {
     match text.parse::<u64>() {
         Ok(id) => Ok(id),
-        Err(_) => Err(internal(&format!("Cast to ObjectId failed for value \"{}\"", text))),
+        Err(_) => Err(bad_request(&format!("Cast to ObjectId failed for value \"{}\"", text))),
     }
 }
 
@@ -72,17 +72,14 @@ pub fn units(app: &mut App, call: &Call) -> Answer {
         }
         ("GET", ["popular"]) => {
             let mut all = Vec::new();
-            for unit in &unit_service::fetch_most_reviewed(&app.db, &mut app.cache, 10) {
-                all.push(views::popular_unit(unit));
+            for it in &unit_service::fetch_most_reviewed(&app.db, &mut app.cache, 10) {
+                all.push(views::popular_unit(&it.unit));
             }
             ok(&Value::Array(all))
         }
         ("GET", ["filter"]) => list_units(app, call),
         ("GET", [_]) => {
-            let is_asked = |key: &str| match call.asked(key) {
-                Some(text) => !text.is_empty(),
-                None => false,
-            };
+            let is_asked = |key: &str| call.asked(key).as_deref() == Some("true");
             let (has_reviews, has_authors) = (is_asked("populateReviews"), is_asked("populateReviewsAuthor"));
             let found = unit_service::fetch_by_code(&app.db, call.part(ROUTER), has_reviews, has_authors)?;
             ok(&if has_reviews { views::unit_with_reviews(&found, has_authors) } else { views::unit(&found.unit) })
@@ -94,7 +91,7 @@ pub fn units(app: &mut App, call: &Call) -> Answer {
             Ok(Response::no_content())
         }
         ("GET", [_, "required-by"]) => {
-            ok(&views::units(&unit_service::fetch_units_required_by(&app.db, call.part(ROUTER))?))
+            ok(&views::unit_names(&unit_service::fetch_units_required_by(&app.db, call.part(ROUTER))?))
         }
         _ => Ok(call.no_route()),
     }
@@ -103,7 +100,7 @@ pub fn units(app: &mut App, call: &Call) -> Answer {
 fn list_units(app: &App, call: &Call) -> Answer {
     let query = match unit_service::read_query(&call.query.pairs) {
         Ok(query) => query,
-        // The controller itself refuses a bad sort.
+        // The controller itself refuses a bad sort, limit or offset.
         Err(ServiceError::BadRequest(message)) => return Ok(Response::error(400, &message)),
         Err(error) => return Err(error),
     };
@@ -152,6 +149,7 @@ pub fn reviews(app: &mut App, call: &Call) -> Answer {
             }
             let code = call.part(ROUTER).to_lowercase();
             let review = review_service::create_review(&mut app.db, &code, author, &call.body)?;
+            app.move_popular_tag();
             Ok(Response::json(201, &views::review(&review)))
         }
         ("PUT", ["update", _]) => {
@@ -166,6 +164,7 @@ pub fn reviews(app: &mut App, call: &Call) -> Answer {
         ("DELETE", ["delete", _]) => {
             let user = app.signed_in(call)?.id;
             review_service::delete_review(&mut app.db, read_id(call.part(ROUTER + 1))?, user)?;
+            app.move_popular_tag();
             Ok(Response::message(200, "Review successfully deleted"))
         }
         ("PATCH", ["toggle-reaction", _]) => {
@@ -208,6 +207,11 @@ pub fn users(app: &mut App, call: &Call) -> Answer {
         ("GET", ["me"]) => ok(&views::claims(&app.signed_in(call)?)),
         ("GET", ["validate"]) => {
             let Some(token) = call.cookie(cookies::ACCESS) else {
+                // Signed out, not expired. A 401 would make the client try to refresh.
+                if call.cookie(cookies::REFRESH).is_none() {
+                    let message = ("message", Value::text("Not authenticated"));
+                    return ok(&Value::object(vec![message, ("data", Value::Null)]));
+                }
                 return Ok(Response::message(401, "Not authenticated"));
             };
             let user = user_service::validate(&app.db, token, &app.config.secret)?;
@@ -258,6 +262,7 @@ pub fn users(app: &mut App, call: &Call) -> Answer {
             let requesting = app.signed_in(call)?.id;
             let target = read_id(call.part(ROUTER + 1))?;
             user_service::delete_user(&mut app.db, &mut app.images, requesting, target)?;
+            app.move_popular_tag();
             Ok(Response::message(200, "User successfully deleted"))
         }
         ("GET", [_]) => ok(&views::profile(&user_service::get_by_username(&app.db, call.part(ROUTER))?)),

@@ -1,4 +1,4 @@
-//! `review.repository.ts`, and the `save` hook of `review.model.ts`.
+//! `review.repository.ts`, and the setter of `review.model.ts`.
 
 use crate::Db;
 use crate::model::{Averages, Id, Review, Unit};
@@ -88,9 +88,9 @@ pub fn find_by_id(db: &Db, id: Id) -> Option<&Review> {
     None
 }
 
-/// The average in stars of ratings in half stars, or 0 of none.
-pub fn mean(half_stars: &[u8]) -> f64 {
-    if half_stars.len() == 0 { 0.0 } else { ratings::sum(half_stars) as f64 / 2.0 / half_stars.len() as f64 }
+/// The average in stars of ratings in tenths, or 0 of none. The original adds doubles, so its last bits can differ.
+pub fn mean(tenths: &[u8]) -> f64 {
+    if tenths.len() == 0 { 0.0 } else { ratings::sum(tenths) as f64 / 10.0 / tenths.len() as f64 }
 }
 
 /// The averages of a unit's reviews. They are 0 if it has none.
@@ -110,7 +110,7 @@ pub fn averages(db: &Db, unit: Id) -> Averages {
 // ---- Creation
 
 /// Replaces 3 or more newlines in a row with 2.
-fn collapse_newlines(text: &str) -> String {
+pub fn collapse_newlines(text: &str) -> String {
     let mut out = String::new();
     let mut newlines = 0;
     for c in text.chars() {
@@ -137,8 +137,7 @@ pub fn create(db: &mut Db, review: Review) -> Review {
 
 // ---- Modification
 
-/// The review to change. An update sets `updated_at`, but doesn't run the `save` hook, so it keeps
-/// its newlines.
+/// The review to change. An update has to set `updated_at`.
 pub fn find_by_id_mut(db: &mut Db, id: Id) -> Option<&mut Review> {
     db.reviews.iter_mut().find(|review| review.id == id)
 }

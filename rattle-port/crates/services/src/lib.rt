@@ -93,7 +93,7 @@ mod tests {
         assert_eq!(reviews::create_review(&mut db, "fit9999", author, &body(5.0)).unwrap_err().status(), 404);
 
         let review = reviews::create_review(&mut db, "FIT5145", author, &body(4.5)).unwrap();
-        assert_eq!(review.ratings.overall, 9);
+        assert_eq!(review.ratings.overall, 45);
         assert_eq!(unit(&db, "fit5145").reviews, vec![review.id]);
         assert_eq!(unit(&db, "fit5145").averages.overall, 4.5);
         assert_eq!(user(&db, author).reviews, vec![review.id]);
@@ -101,9 +101,9 @@ mod tests {
         let again = reviews::create_review(&mut db, "fit5145", author, &body(5.0)).unwrap_err();
         assert_eq!((again.status(), again.message()), (409, "You have already reviewed this unit"));
         let other = add_user(&mut db, "efgh0002");
-        assert_eq!(reviews::create_review(&mut db, "fit5145", other, &body(6.0)).unwrap_err().status(), 500);
+        assert_eq!(reviews::create_review(&mut db, "fit5145", other, &body(6.0)).unwrap_err().status(), 400);
         let empty = Value::object(Vec::new());
-        assert_eq!(reviews::create_review(&mut db, "fit5145", other, &empty).unwrap_err().status(), 500);
+        assert_eq!(reviews::create_review(&mut db, "fit5145", other, &empty).unwrap_err().status(), 400);
         assert_eq!(db.reviews.len(), 1);
     }
 
@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(reviews::update_review(&mut db, id, author, &sneaky).unwrap_err().status(), 422);
 
         let updated = reviews::update_review(&mut db, id, author, &change).unwrap();
-        assert_eq!((updated.ratings.overall, updated.ratings.content, updated.grade), (4, 10, None));
+        assert_eq!((updated.ratings.overall, updated.ratings.content, updated.grade), (20, 50, None));
         assert_eq!(updated.title, "Testing title");
         assert_eq!(unit(&db, "fit5145").averages.overall, 2.0);
 
@@ -146,9 +146,9 @@ mod tests {
         assert_eq!((liked.review.likes, liked.liked, liked.disliked), (1, true, false));
         let told = notifications::get_for_user(&db, author);
         assert_eq!(told.len(), 1);
-        assert_eq!(told[0].notification.message, "efgh0002 liked your review on FIT5145");
-        assert_eq!(told[0].notification.navigate_to, "/unit/fit5145");
-        assert_eq!(user(&db, author).notifications, vec![told[0].notification.id]);
+        assert_eq!(told[0].message, "efgh0002 liked your review on FIT5145");
+        assert_eq!(told[0].navigate_to, "/unit/fit5145");
+        assert_eq!(user(&db, author).notifications, vec![told[0].id]);
 
         let disliked = reviews::toggle_reaction(&mut db, id, liker, Reaction::Dislike).unwrap();
         assert_eq!((disliked.review.likes, disliked.review.dislikes), (0, 1));
@@ -195,8 +195,8 @@ mod tests {
         assert!(query.filter.faculties.is_empty());
         assert_eq!((query.offset, query.limit), (0, 5));
         assert_eq!(units::read_query(&[pair("sort", "Bogus")]).unwrap_err().status(), 400);
-        assert_eq!(units::read_query(&[pair("limit", "0")]).unwrap_err().status(), 500);
-        assert_eq!(units::read_query(&[pair("offset", "-1")]).unwrap_err().status(), 500);
+        assert_eq!(units::read_query(&[pair("limit", "0")]).unwrap_err().status(), 400);
+        assert_eq!(units::read_query(&[pair("offset", "-1")]).unwrap_err().status(), 400);
     }
 
     #[test]

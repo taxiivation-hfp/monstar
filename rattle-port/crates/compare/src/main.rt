@@ -153,8 +153,8 @@ fn answer(function: &str, args: &[Value]) -> Option<Value> {
             Value::Bool(identity::may_change_account(bytes(&args[0]), args[1].as_bool() == Some(true), bytes(&args[2])))
         }
         "average" => {
-            let halves: Vec<u8> = list(&args[0]).iter().map(|it| number(it) as u8).collect();
-            Value::Number(store::reviews::mean(&halves))
+            let tenths: Vec<u8> = list(&args[0]).iter().map(|it| number(it) as u8).collect();
+            Value::Number(store::reviews::mean(&tenths))
         }
         "star" => of_number(ratings::star(number(&args[0]) as u8, number(&args[1]) as u8) as u64),
         "click" => {

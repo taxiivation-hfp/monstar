@@ -16,10 +16,10 @@ pub fn tag_text(tag: UnitTag) -> &'static str {
 }
 
 /// Moves the `most-reviews` tag to the unit with the most reviews, if it has at least `threshold`.
-/// Else no unit keeps the tag. The default is 10, but the server passes 1 when it starts.
+/// Else no unit keeps the tag. The default is 10, but every caller passes 1.
 ///
-/// Of units with as many reviews the lowest id wins, where the original says nothing.
-pub fn update_most_reviews_tag(db: &mut Db, threshold: u32) {
+/// Of units with as many reviews the lowest id wins. It says whether a tag moved, since the popular units are then out of date.
+pub fn update_most_reviews_tag(db: &mut Db, threshold: u32) -> bool {
     let mut counts: HashMap<Id, u32> = HashMap::new();
     for review in &db.reviews {
         *counts.entry(review.unit).or_insert(0) += 1;
@@ -36,8 +36,24 @@ pub fn update_most_reviews_tag(db: &mut Db, threshold: u32) {
         }
     }
 
-    store::units::remove_tag(db, UnitTag::MostReviews);
-    if let Some((unit, _)) = top {
-        store::units::add_tag(db, unit, UnitTag::MostReviews);
+    let top = top.map(|(unit, _)| unit);
+    let (mut is_tagged, mut is_moved) = (false, false);
+    for unit in db.units.iter_mut() {
+        if !unit.tags.contains(&UnitTag::MostReviews) {
+            continue;
+        }
+        if top == Some(unit.id) {
+            is_tagged = true;
+        } else {
+            unit.tags.retain(|tag| *tag != UnitTag::MostReviews);
+            is_moved = true;
+        }
     }
+    if let Some(unit) = top {
+        if !is_tagged {
+            store::units::add_tag(db, unit, UnitTag::MostReviews);
+            is_moved = true;
+        }
+    }
+    is_moved
 }

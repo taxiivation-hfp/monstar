@@ -283,7 +283,7 @@ pub fn json_ld(unit: &Unit, reviews: &[ReviewView], url: &str) -> Value {
                     "author",
                     Value::object(vec![("@type", Value::text("Person")), ("name", Value::text(author))]),
                 ),
-                ("reviewRating", Value::object(rating("Rating", review.ratings.overall as f64 / 2.0))),
+                ("reviewRating", Value::object(rating("Rating", review.ratings.overall as f64 / 10.0))),
             ]));
         }
         fields.push(("review", Value::Array(all)));

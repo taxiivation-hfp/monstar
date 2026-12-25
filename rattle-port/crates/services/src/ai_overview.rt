@@ -1,14 +1,14 @@
 // Not checked by any tool yet.
 //! `aiOverview.service.ts`
 //!
-//! TODO: the logs, the pause between two units (`delayMs`), and the settings of the call
-//! (temperature 0.3, at most 512 tokens), which `external::Gemini` has no parameters for.
+//! TODO: the logs, the pause between two units (`delayMs`), and the cap of 8192 tokens, which `external::Gemini` has no
+//! parameter for.
 
 use store::Db;
 use store::model::{AiOverview, Id, Millis, Review, Unit};
 
 use crate::error::{ServiceError, not_found};
-use crate::external::Gemini;
+use crate::external::{Gemini, Reply};
 use crate::reviews::grade_text;
 
 /// What the original uses if `GEMINI_MODEL` isn't set.
@@ -25,7 +25,7 @@ pub enum Outcome {
     Skipped(&'static str),
     /// The new summary.
     Updated(String),
-    /// `empty-response` or `gemini-error`.
+    /// `truncated`, `empty-response` or `gemini-error`.
     Failed(&'static str),
 }
 
@@ -72,7 +72,8 @@ pub fn generate_for_unit(
 
     let prompt = build_prompt(&unit, reviews.as_slice(), total);
     let summary = match gemini.generate(model, prompt.as_str()) {
-        Ok(Some(text)) if !text.is_empty() => text.trim().to_string(),
+        Ok(Reply::CutOff) => return Ok(Outcome::Failed("truncated")),
+        Ok(Reply::Text(text)) if !text.is_empty() => text.trim().to_string(),
         Ok(_) => return Ok(Outcome::Failed("empty-response")),
         Err(_) => return Ok(Outcome::Failed("gemini-error")),
     };
@@ -155,9 +156,9 @@ fn push_review(out: &mut String, review: &Review) {
     out.push_str("    </review>\n");
 }
 
-/// A number of half stars as stars: `4` or `4.5`.
-pub fn stars_text(half_stars: u8) -> String {
-    if half_stars % 2 == 0 { (half_stars / 2).to_string() } else { format!("{}.5", half_stars / 2) }
+/// Tenths of a star as stars: `4` or `3.7`.
+pub fn stars_text(tenths: u8) -> String {
+    if tenths % 10 == 0 { (tenths / 10).to_string() } else { format!("{}.{}", tenths / 10, tenths % 10) }
 }
 
 /// `sanitiseReviewBody`, which saves tokens. The limit counts characters here and UTF-16 units there.

@@ -146,6 +146,15 @@ fn text_of(value: Option<&Value>) -> Option<String> {
     }
 }
 
+/// `_unwrap`. Notion wraps some records once (`{ value }`) and others twice (`{ value: { value, role } }`).
+fn unwrap_record(record: &Value) -> Option<&Value> {
+    let once = record.get("value")?;
+    match once.get("value") {
+        Some(Value::Null) | None => Some(once),
+        Some(twice) => Some(twice),
+    }
+}
+
 /// `_extractText`: the first part of each segment.
 fn extract_text(cell: Option<&Value>) -> String {
     let mut text = String::new();
@@ -184,10 +193,9 @@ fn extract_date(cell: Option<&Value>) -> Option<String> {
 /// `_parseRow`. The original keeps every column under its name in Notion. The model has fields for
 /// those that it lists, and a missing text is empty.
 pub fn parse_row(block: &Value, columns: &[Column]) -> Job {
-    let nested = at(block, &["value", "value", "properties"]);
-    let cells = if nested.is_some() { nested } else { at(block, &["value", "properties"]) };
-    let nested_id = at(block, &["value", "value", "id"]);
-    let id = if nested_id.is_some() { nested_id } else { at(block, &["value", "id"]) };
+    let record = unwrap_record(block);
+    let cells = record.and_then(|it| it.get("properties"));
+    let id = record.and_then(|it| it.get("id"));
 
     let mut job = Job { notion_id: text_of(id).unwrap_or_default(), ..Job::default() };
     for column in columns {
@@ -246,15 +254,19 @@ fn read_meta(page: &Value) -> Result<Meta, ServiceError> {
         _ => return Err(malformed("blocks")),
     };
     for (_, block) in blocks {
-        if text_of(at(block, &["value", "type"])).unwrap_or_default().as_str() != "collection_view" {
+        let Some(block) = unwrap_record(block) else {
+            continue;
+        };
+        if text_of(block.get("type")).unwrap_or_default().as_str() != "collection_view" {
             continue;
         }
         let collection =
-            text_of(at(block, &["value", "collection_id"])).ok_or_else(|| malformed("collection id"))?;
+            text_of(block.get("collection_id")).ok_or_else(|| malformed("collection id"))?;
         let view =
-            text_of(item(at(block, &["value", "view_ids"]), 0)).ok_or_else(|| malformed("view id"))?;
-        let space = text_of(at(block, &["value", "space_id"])).ok_or_else(|| malformed("space id"))?;
-        let schema = match at(page, &["recordMap", "collection", collection.as_str(), "value", "schema"]) {
+            text_of(item(block.get("view_ids"), 0)).ok_or_else(|| malformed("view id"))?;
+        let space = text_of(block.get("space_id")).ok_or_else(|| malformed("space id"))?;
+        let table = at(page, &["recordMap", "collection", collection.as_str()]).and_then(|it| unwrap_record(it));
+        let schema = match table.and_then(|it| it.get("schema")) {
             Some(Value::Object(schema)) => schema,
             _ => return Err(malformed("schema")),
         };

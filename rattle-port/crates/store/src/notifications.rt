@@ -1,22 +1,25 @@
 //! `notification.repository.ts`
 
 use crate::Db;
-use crate::model::{Id, Notification, Review};
+use crate::model::{Id, Notification, User};
 
-/// A notification after `populate('review')`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PopulatedNotification {
-    pub notification: Notification,
-    pub review: Option<Review>,
-}
-
-pub fn find_by_user_and_review(db: &Db, user: Id, review: Id) -> Option<&Notification> {
+/// The notification about one person's like of a review. One that doesn't store who liked matches by the name and picture they
+/// had then, if there was a picture, since a name alone can belong to someone else.
+pub fn find_by_liker_and_review<'a>(db: &'a Db, liker: &User, review: Id) -> Option<&'a Notification> {
+    let mut old = None;
     for it in &db.notifications {
-        if it.user == user && it.review == Some(review) {
+        if it.review != Some(review) {
+            continue;
+        }
+        if it.liker == Some(liker.id) {
             return Some(it);
         }
+        let is_same = it.liker_name == liker.username && it.liker_img == liker.profile_img;
+        if old.is_none() && it.liker.is_none() && liker.profile_img.is_some() && is_same {
+            old = Some(it);
+        }
     }
-    None
+    old
 }
 
 pub fn find_by_id(db: &Db, id: Id) -> Option<&Notification> {
@@ -28,21 +31,15 @@ pub fn find_by_id(db: &Db, id: Id) -> Option<&Notification> {
     None
 }
 
-/// The user's notifications, oldest first.
-///
-/// The original means to give the newest first. But it sorts by `createdAt`, which its schema lacks
-/// (the field is `timestamp`), so MongoDB gives them as they were stored.
-pub fn find_by_user(db: &Db, user: Id) -> Vec<PopulatedNotification> {
+/// The user's notifications, newest first.
+pub fn find_by_user(db: &Db, user: Id) -> Vec<Notification> {
     let mut found = Vec::new();
-    for it in &db.notifications {
+    for it in db.notifications.iter().rev() {
         if it.user == user {
-            let review = match it.review {
-                Some(id) => crate::reviews::find_by_id(db, id).cloned(),
-                None => None,
-            };
-            found.push(PopulatedNotification { notification: it.clone(), review });
+            found.push(it.clone());
         }
     }
+    found.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
     found
 }
 

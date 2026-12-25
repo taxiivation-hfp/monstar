@@ -1,7 +1,8 @@
 //! Rating arithmetic, from `review.service.ts` (`_recalculateUnitAverages`), `review.model.ts`
 //! and `rating.component.ts`.
 //!
-//! The site rates in half stars from 0 to 5. A rating here is its number of half stars, 0 to 10.
+//! The site rates in half stars from 0 to 5. A rating here is its number of half stars, 0 to 10, but for `sum`, whose unit
+//! is the caller's: the overall rating is an average with one decimal, so the store counts tenths of a star.
 
 #![targets("x86_64-linux")]
 
@@ -13,7 +14,7 @@ pub fn is_valid(rating: u8) -> bool
     rating <= 10
 }
 
-/// The sum of half stars. The original's average is this, halved and divided by their number, as a double.
+/// The sum of ratings in any unit. The original's average is this, divided by their number, as a double.
 #[total]
 pub fn sum(ratings: &[u8]) -> u128
     ensures value { result ≡ specs.sum ratings.now }

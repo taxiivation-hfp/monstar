@@ -79,10 +79,10 @@ impl Random {
     }
 }
 
-/// From 1 to 5 whole stars, in half stars.
-fn half_stars(stars: i32) -> u8 {
+/// From 1 to 5 whole stars, in tenths.
+fn tenths(stars: i32) -> u8 {
     let stars = if stars < 1 { 1 } else if stars > 5 { 5 } else { stars };
-    (stars * 2) as u8
+    (stars * 10) as u8
 }
 
 /// Fills an empty database. `None` if it has units already.
@@ -152,10 +152,10 @@ fn make_review(random: &mut Random, unit: Id, author: Id) -> Review {
         grade: Some(GRADES[random.below(7)]),
         // The other ratings are within one star of the overall one, so the averages look plausible.
         ratings: Ratings {
-            overall: half_stars(overall),
-            relevancy: half_stars(overall + random.between(-1, 1)),
-            faculty: half_stars(overall + random.between(-1, 1)),
-            content: half_stars(overall + random.between(-1, 1)),
+            overall: tenths(overall),
+            relevancy: tenths(overall + random.between(-1, 1)),
+            faculty: tenths(overall + random.between(-1, 1)),
+            content: tenths(overall + random.between(-1, 1)),
         },
         likes: random.between(0, 15) as u32,
         dislikes: random.between(0, 4) as u32,

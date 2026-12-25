@@ -257,13 +257,6 @@ pub fn remove_review(db: &mut Db, id: Id, review: Id) {
     }
 }
 
-/// Takes the tag from every unit that has it.
-pub fn remove_tag(db: &mut Db, tag: UnitTag) {
-    for unit in db.units.iter_mut() {
-        unit.tags.retain(|it| *it != tag);
-    }
-}
-
 /// `$addToSet`, which skips the schema's limit of two tags, as in the original.
 pub fn add_tag(db: &mut Db, id: Id, tag: UnitTag) {
     if let Some(unit) = find_by_id_mut(db, id) {

@@ -53,8 +53,7 @@ pub fn insecure_fake_access_token(id: Id, is_admin: bool, secret: &str, now: Mil
     format!("INSECURE-FAKE-ACCESS.{}.{}", claims, signature)
 }
 
-/// INSECURE. In place of `jwt.verify`. The errors have no status, so `validate` answers 500, as in
-/// the original. Its middleware answers 403 with `Token is not valid`.
+/// INSECURE. In place of `jwt.verify`. `validate` answers its errors with 401, and the middleware with 403.
 pub fn insecure_fake_verify(token: &str, secret: &str, now: Millis) -> Result<Claims, ServiceError> {
     let mut parts: Vec<&str> = Vec::new();
     for part in token.split('.') {

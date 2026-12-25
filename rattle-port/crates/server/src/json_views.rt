@@ -9,8 +9,7 @@ use services::dates::utc_date;
 use services::reviews::{Toggled, grade_text};
 use services::tags::tag_text;
 use services::tokens::Claims;
-use store::model::{AiOverview, Id, Job, Millis, OrgLogo, RequisiteGroup, Review, Unit, User};
-use store::notifications::PopulatedNotification;
+use store::model::{AiOverview, Id, Job, Millis, Notification, OrgLogo, RequisiteGroup, Review, Unit, User};
 use store::reviews::PopulatedReview;
 use store::units::UnitWithReviews;
 use store::users::Profile;
@@ -43,8 +42,8 @@ fn whole(number: u32) -> Value {
     Value::Number(number as f64)
 }
 
-fn stars(half_stars: u8) -> Value {
-    Value::Number(half_stars as f64 / 2.0)
+fn stars(tenths: u8) -> Value {
+    Value::Number(tenths as f64 / 10.0)
 }
 
 fn text_or_null(text: &Option<String>) -> Value {
@@ -158,7 +157,7 @@ pub fn populated_review(it: &PopulatedReview, has_author: bool, has_unit: bool) 
         _ => id(it.review.author),
     };
     let unit_value = match &it.unit {
-        Some(it) if has_unit => unit(it),
+        Some(it) if has_unit => unit_name(it),
         _ if has_unit => Value::Null,
         _ => id(it.review.unit),
     };
@@ -257,40 +256,67 @@ fn unit_fields(unit: &Unit, reviews: Value) -> Fields {
     fields
 }
 
+/// `select('unitCode name')`
+pub fn unit_name(unit: &Unit) -> Value {
+    Value::object(vec![
+        ("_id", id(unit.id)),
+        ("unitCode", Value::text(&unit.unit_code)),
+        ("name", Value::text(&unit.name)),
+    ])
+}
+
 /// A unit whose reviews are ids.
 pub fn unit(unit: &Unit) -> Value {
     Value::object(unit_fields(unit, ids(&unit.reviews)))
 }
 
-pub fn units(all: &[Unit]) -> Value {
+pub fn unit_names(all: &[Unit]) -> Value {
     let mut values = Vec::new();
     for it in all {
-        values.push(unit(it));
+        values.push(unit_name(it));
     }
     Value::Array(values)
 }
 
-/// A unit of `GET /units/filter`, with the two fields that its pipeline adds.
-pub fn listed_unit(unit: &Unit) -> Value {
-    let mut fields = unit_fields(unit, ids(&unit.reviews));
+/// What a card shows of a unit: everything but `NOT_ON_CARDS`.
+fn card_fields(unit: &Unit) -> Fields {
+    let mut fields = Vec::new();
+    for (key, value) in unit_fields(unit, ids(&unit.reviews)) {
+        let is_shown = match key {
+            "description" | "requisites" | "aiOverview" | "school" | "academicOrg" | "scaBand" | "creditPoints" => false,
+            "avgContentRating" | "avgFacultyRating" | "avgRelevancyRating" | "offerings" => false,
+            _ => true,
+        };
+        if is_shown {
+            fields.push((key, value));
+        }
+    }
+    let mut offerings = Vec::new();
+    for offering in &unit.offerings {
+        offerings.push(Value::object(vec![
+            ("location", Value::text(&offering.location)),
+            ("period", Value::text(&offering.period)),
+        ]));
+    }
+    fields.push(("offerings", if offerings.is_empty() { Value::Null } else { Value::Array(offerings) }));
     fields.push(("reviewCount", Value::Number(unit.reviews.len() as f64)));
+    fields
+}
+
+/// A unit of `GET /units/popular`
+pub fn popular_unit(unit: &Unit) -> Value {
+    Value::object(card_fields(unit))
+}
+
+/// A unit of `GET /units/filter`
+pub fn listed_unit(unit: &Unit) -> Value {
+    let mut fields = card_fields(unit);
     fields.push(("hasReviews", whole(if unit.reviews.is_empty() { 0 } else { 1 })));
     Value::object(fields)
 }
 
 pub fn unit_with_reviews(it: &UnitWithReviews, has_authors: bool) -> Value {
     Value::object(unit_fields(&it.unit, populated_reviews(&it.reviews, has_authors, false)))
-}
-
-/// A unit of `GET /units/popular`, whose reviews have only some fields.
-pub fn popular_unit(it: &UnitWithReviews) -> Value {
-    let mut reviews = Vec::new();
-    for review in &it.reviews {
-        reviews.push(Value::object(ratings(&review.review)));
-    }
-    let mut fields = unit_fields(&it.unit, Value::Array(reviews));
-    fields.push(("reviewCount", Value::Number(it.unit.reviews.len() as f64)));
-    Value::object(fields)
 }
 
 /// What `generateOverviewForUnit` gives.
@@ -305,28 +331,27 @@ pub fn outcome(outcome: &Outcome) -> Value {
 
 // ---- The rest
 
-pub fn notification(it: &PopulatedNotification) -> Value {
-    let notification = &it.notification;
+pub fn notification(notification: &Notification) -> Value {
     let mut liker: Fields = vec![("username", Value::text(&notification.liker_name))];
     if let Some(url) = &notification.liker_img {
         liker.push(("profileImg", Value::text(url)));
     }
     let data = Value::object(vec![("message", Value::text(&notification.message)), ("user", Value::object(liker))]);
-    Value::object(vec![
+    let mut fields: Fields = vec![
         ("_id", id(notification.id)),
         ("data", data),
         ("navigateTo", Value::text(&notification.navigate_to)),
         ("timestamp", time(notification.timestamp)),
         ("isRead", Value::Bool(notification.is_read)),
-        (
-            "review",
-            match &it.review {
-                Some(it) => review(it),
-                None => Value::Null,
-            },
-        ),
         ("user", id(notification.user)),
-    ])
+    ];
+    if let Some(review) = notification.review {
+        fields.push(("review", id(review)));
+    }
+    if let Some(liker) = notification.liker {
+        fields.push(("liker", id(liker)));
+    }
+    Value::object(fields)
 }
 
 /// A job under the names of Notion's columns.

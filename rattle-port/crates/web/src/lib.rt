@@ -137,12 +137,13 @@ mod tests {
 
     #[test]
     fn review_fields() {
-        assert_eq!(overall(10, 0, 7), 9);
+        assert_eq!(overall(50, 0, 35), 43);
+        assert_eq!(overall(35, 35, 40), 37);
         assert_eq!(overall(0, 0, 0), 0);
         let sent = "title=Hi&description=Good+unit&semester=First+semester&year=2025&contentRating=3.5&facultyRating=0&relevancyRating=5";
         let draft = read(&Query::parse(sent)).unwrap();
         assert_eq!(draft.description, "Good unit");
-        assert_eq!(draft.ratings, Ratings { overall: 9, relevancy: 10, faculty: 0, content: 7 });
+        assert_eq!(draft.ratings, Ratings { overall: 43, relevancy: 50, faculty: 0, content: 35 });
         assert!(read(&Query::parse(&sent.replace("=5", "=5.5"))).is_none());
     }
 

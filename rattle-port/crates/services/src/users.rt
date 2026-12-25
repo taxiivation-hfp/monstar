@@ -5,7 +5,7 @@ use store::Db;
 use store::model::{Id, User};
 use store::users::Profile;
 
-use crate::error::{ServiceError, bad_request, conflict, forbidden, internal, not_found};
+use crate::error::{ServiceError, bad_request, conflict, forbidden, internal, not_authorized, not_found};
 use crate::external::{GooglePayload, GoogleVerifier, ImageStore, destroy_by_url};
 use crate::tokens;
 
@@ -99,9 +99,10 @@ pub fn invalidate_refresh_token(db: &mut Db, user: Id) {
     store::users::invalidate_refresh_token(db, user);
 }
 
-/// The user of an access token.
+/// The user of an access token. One that fails is a 401, which makes the client refresh the session.
 pub fn validate(db: &Db, access_token: &str, secret: &str) -> Result<User, ServiceError> {
-    let claims = tokens::insecure_fake_verify(access_token, secret, db.now)?;
+    let claims = tokens::insecure_fake_verify(access_token, secret, db.now)
+        .map_err(|_| not_authorized("Token is not valid"))?;
     find(db, claims.id, "User not found")
 }
 

@@ -108,7 +108,7 @@ pub fn write_review(context: &Context, unit: &Unit, review: Option<&Review>, pag
             "<label>{}<input type=\"range\" name=\"{}\" min=\"0\" max=\"5\" step=\"0.5\" value=\"{}\"></label>",
             question,
             name,
-            short_decimal(value as f64 / 2.0)
+            short_decimal(value as f64 / 10.0)
         ));
     }
     fields.push_str(&format!("<p>Ready to {} your review?</p>", if editing { "edit" } else { "post" }));
@@ -128,7 +128,7 @@ pub fn write_review(context: &Context, unit: &Unit, review: Option<&Review>, pag
     )
 }
 
-/// The mean of the ratings that aren't 0. The original keeps one decimal, and the store keeps half stars.
+/// The mean of the ratings that aren't 0, with one decimal. All are tenths of a star.
 pub fn overall(content: u8, faculty: u8, relevancy: u8) -> u8 {
     let mut sum = 0u32;
     let mut count = 0u32;
@@ -150,9 +150,9 @@ pub fn read(fields: &Query) -> Option<Draft> {
         return None;
     }
     let year = fields.get("year")?.parse::<u32>().ok()?;
-    let content = half_stars(fields.get("contentRating")?)?;
-    let faculty = half_stars(fields.get("facultyRating")?)?;
-    let relevancy = half_stars(fields.get("relevancyRating")?)?;
+    let content = half_stars_in_tenths(fields.get("contentRating")?)?;
+    let faculty = half_stars_in_tenths(fields.get("facultyRating")?)?;
+    let relevancy = half_stars_in_tenths(fields.get("relevancyRating")?)?;
     Some(Draft {
         title: title.to_string(),
         description: description.to_string(),
@@ -162,8 +162,8 @@ pub fn read(fields: &Query) -> Option<Draft> {
     })
 }
 
-/// `3.5` as 7
-fn half_stars(text: &str) -> Option<u8> {
+/// `3.5` as 35
+fn half_stars_in_tenths(text: &str) -> Option<u8> {
     let (whole, half) = match text.split_once('.') {
         Some((whole, "5")) => (whole, 1),
         Some((whole, "0")) => (whole, 0),
@@ -171,5 +171,5 @@ fn half_stars(text: &str) -> Option<u8> {
         None => (text, 0),
     };
     let whole = whole.parse::<u8>().ok()?;
-    if whole < 5 || (whole == 5 && half == 0) { Some(whole * 2 + half) } else { None }
+    if whole < 5 || (whole == 5 && half == 0) { Some(whole * 10 + half * 5) } else { None }
 }

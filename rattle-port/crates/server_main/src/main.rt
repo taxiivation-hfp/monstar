@@ -22,7 +22,7 @@ use server::app::{App, Config};
 use server::csrf::insecure_random_text;
 use server::http::{Refusal, Response, is_for_loopback, read_request};
 use services::unit_sync::{Scrape, read_scrape};
-use services::{seed, tags};
+use services::seed;
 use store::Db;
 use web::changelog::Entry;
 
@@ -53,9 +53,6 @@ fn main() {
     if let Err(error) = seed::seed(&mut db, &scrape, 1) {
         println!("Could not make the sample data: {}", error.message());
         return;
-    }
-    if !is_development && is_production_machine {
-        tags::update_most_reviews_tag(&mut db, 1);
     }
     // NOT SECURE: neither this secret nor the signature that it goes into. A new one for each start at least keeps it out of
     // the source, and ends all sessions.

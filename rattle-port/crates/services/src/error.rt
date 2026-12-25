@@ -11,8 +11,7 @@ pub enum ServiceError {
     NotFound(String),
     Conflict(String),
     Unprocessable(String),
-    /// Any other error, such as one of Mongoose's validation, which has no status of its own. The
-    /// original's error middleware answers it with 500 and its message.
+    /// Any other error, which has no status of its own. The original's error middleware answers it with 500 and its message.
     Internal(String),
 }
 

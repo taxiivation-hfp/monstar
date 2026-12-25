@@ -131,23 +131,31 @@ pub fn destroy_by_url(images: &mut dyn ImageStore, url: &str, folder: &str) -> R
 
 // ---- Gemini
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    /// The text of the first candidate.
+    Text(String),
+    Empty,
+    /// It reached the cap (`MAX_TOKENS`).
+    CutOff,
+}
+
 pub trait Gemini: Send {
     /// Whether there is an API key.
     fn is_configured(&self) -> bool;
-    /// The text of the first candidate, if it has any.
-    fn generate(&mut self, model: &str, prompt: &str) -> Result<Option<String>, String>;
+    fn generate(&mut self, model: &str, prompt: &str) -> Result<Reply, String>;
 }
 
 /// Answers each prompt with `answer`, and keeps the prompts.
 pub struct FakeGemini {
-    pub answer: Result<Option<String>, String>,
+    pub answer: Result<Reply, String>,
     pub prompts: Vec<String>,
     pub has_key: bool,
 }
 
 impl FakeGemini {
     pub fn answering(text: &str) -> FakeGemini {
-        FakeGemini { answer: Ok(Some(text.to_string())), prompts: Vec::new(), has_key: true }
+        FakeGemini { answer: Ok(Reply::Text(text.to_string())), prompts: Vec::new(), has_key: true }
     }
 }
 
@@ -156,7 +164,7 @@ impl Gemini for FakeGemini {
         self.has_key
     }
 
-    fn generate(&mut self, _model: &str, prompt: &str) -> Result<Option<String>, String> {
+    fn generate(&mut self, _model: &str, prompt: &str) -> Result<Reply, String> {
         self.prompts.push(prompt.to_string());
         self.answer.clone()
     }

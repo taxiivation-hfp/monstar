@@ -61,14 +61,14 @@ pub fn card(context: &Context, view: &ReviewView, variant: Variant, page: &str) 
         all.push_str(&own_menu(context, review.id, page));
     }
 
-    all.push_str(&format!("<h5>Overall Rating</h5>{}", stars(review.ratings.overall as f64 / 2.0)));
+    all.push_str(&format!("<h5>Overall Rating</h5>{}", stars(review.ratings.overall as f64 / 10.0)));
     all.push_str(&description(&review.description));
     for (label, rating) in [
         ("Enjoyment", review.ratings.content),
         ("Simplicity", review.ratings.faculty),
         ("Usefulness", review.ratings.relevancy),
     ] {
-        all.push_str(&format!("<div class=\"category\"><h6>{}</h6>{}</div>", label, circles(rating)));
+        all.push_str(&format!("<div class=\"category\"><h6>{}</h6>{}</div>", label, circles(rating / 5)));
     }
     if variant != Variant::Compact {
         all.push_str(&reactions(context, review));

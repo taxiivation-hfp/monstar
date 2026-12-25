@@ -10,6 +10,10 @@ use crate::error::{ServiceError, bad_request, internal, not_found, unprocessable
 use crate::external::{Cache, Cached, keep};
 use crate::input;
 
+/// Out of date once the `most-reviews` tag moves.
+pub const POPULAR_UNITS_KEY: &str = "units:popular-cards";
+/// The unit list page asks for at most 72.
+const MAX_UNITS_PER_REQUEST: usize = 100;
 const POPULAR_UNITS_TTL: i64 = 604800;
 
 #[derive(Clone, Debug)]
@@ -64,16 +68,19 @@ fn is_true(query: &[(String, String)], key: &str) -> bool {
     }
 }
 
-/// MongoDB refuses a `$skip` or `$limit` that isn't a whole number, is negative, or is a limit of 0.
-fn count(query: &[(String, String)], key: &str, default: usize, least: f64) -> Result<usize, ServiceError> {
-    let number = match one(query, key) {
-        Some(text) => input::to_number(text.as_str()),
-        None => return Ok(default),
+/// `Number.isSafeInteger`, from `least`. The controller answers what isn't one with this message.
+fn count(query: &[(String, String)], key: &str, default: usize, least: f64, refusal: &str) -> Result<usize, ServiceError> {
+    // More than one value is a list, which isn't a number.
+    let number = match values(query, key).as_slice() {
+        [] => return Ok(default),
+        [text] => input::to_number(text.as_str()),
+        _ => f64::NAN,
     };
-    if !number.is_finite() || number < least || number.floor() != number {
-        return Err(internal(format!("Invalid {} for the unit list", key).as_str()));
+    if number >= least && number <= 9007199254740991.0 && number.floor() == number {
+        Ok(number as usize)
+    } else {
+        Err(bad_request(refusal))
     }
-    Ok(number as usize)
 }
 
 /// Reads the decoded pairs of the query string of `GET /units/filter`.
@@ -89,6 +96,9 @@ pub fn read_query(query: &[(String, String)]) -> Result<UnitQuery, ServiceError>
             return Err(bad_request(message.as_str()));
         }
     };
+    let limit = count(query, "limit", 10, 1.0, "limit must be a whole number above 0")?;
+    let limit = if limit > MAX_UNITS_PER_REQUEST { MAX_UNITS_PER_REQUEST } else { limit };
+    let offset = count(query, "offset", 0, 0.0, "offset must be a whole number, 0 or above")?;
     let search = one(query, "search").unwrap_or_default();
     if search.contains('\0') {
         return Err(internal("Regular expression cannot contain an embedded null byte"));
@@ -107,7 +117,7 @@ pub fn read_query(query: &[(String, String)]) -> Result<UnitQuery, ServiceError>
         show_unreviewed: is_true(query, "showUnreviewed"),
         hide_no_offerings: is_true(query, "hideNoOfferings"),
     };
-    Ok(UnitQuery { filter, sort, offset: count(query, "offset", 0, 0.0)?, limit: count(query, "limit", 10, 1.0)? })
+    Ok(UnitQuery { filter, sort, offset, limit })
 }
 
 /// Every unit with its reviews. Only an admin may ask.
@@ -124,7 +134,7 @@ pub fn fetch_page(db: &Db, query: &UnitQuery) -> UnitPage {
 /// The most reviewed units, cached for a week. The key doesn't have `n`, as in the original, where
 /// it is always 10.
 pub fn fetch_most_reviewed(db: &Db, cache: &mut dyn Cache, n: usize) -> Vec<UnitWithReviews> {
-    let key = "units:popular";
+    let key = POPULAR_UNITS_KEY;
     if let Some(Cached::Units(units)) = cache.get(key, db.now) {
         return units;
     }
@@ -158,7 +168,7 @@ pub fn modify_by_code(db: &mut Db, code: &str, data: &Value) -> Result<Unit, Ser
     }
     // The original takes any other text for an id, which it then fails to cast.
     if !store::units::is_unit_code(code) {
-        return Err(internal(format!("Cast to ObjectId failed for value \"{}\"", code).as_str()));
+        return Err(bad_request(format!("Cast to ObjectId failed for value \"{}\"", code).as_str()));
     }
     let mut unit = match store::units::find_by_code(db, code) {
         Some(unit) => unit.clone(),

@@ -8,9 +8,11 @@
 use json::Value;
 use services::ServiceError;
 use services::error::{forbidden, not_authorized};
-use services::external::{FakeGemini, FakeImageStore, FakeNotion, InsecureFakeGoogle, MemoryCache};
+use services::external::{Cache, FakeGemini, FakeImageStore, FakeNotion, InsecureFakeGoogle, MemoryCache};
 use services::jobs::JobService;
+use services::tags::update_most_reviews_tag;
 use services::tokens::{self, Claims};
+use services::units::POPULAR_UNITS_KEY;
 use store::Db;
 use web::changelog::Entry;
 use web::html::escape;
@@ -145,6 +147,13 @@ impl App {
             allow_origin(&mut response);
         }
         response
+    }
+
+    /// To call after reviews came or went. The original's service does it.
+    pub(crate) fn move_popular_tag(&mut self) {
+        if update_most_reviews_tag(&mut self.db, 1) {
+            self.cache.invalidate(POPULAR_UNITS_KEY);
+        }
     }
 
     fn answer(&mut self, request: &Request) -> Response {

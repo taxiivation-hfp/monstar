@@ -68,8 +68,8 @@ pub fn show(app: &mut App, call: &Call) -> Response {
     let mut shown = Vec::new();
     for it in &unread {
         shown.push(NotificationView {
-            notification: &it.notification,
-            profile_img: it.notification.liker_img.as_deref(),
+            notification: it,
+            profile_img: it.liker_img.as_deref(),
         });
     }
     let here = with_notice(&format!("{}?{}", call.request.path, call.request.query), None);
@@ -274,7 +274,10 @@ fn perform(app: &mut App, call: &Call, action: Action, user: Id, back: String) -
             return Ok(signed_out(&back));
         }
         Action::DeleteAccount => match users::delete_user(&mut app.db, &mut app.images, user, user) {
-            Ok(()) => return Ok(signed_out(&back)),
+            Ok(()) => {
+                app.move_popular_tag();
+                return Ok(signed_out(&back));
+            }
             Err(_) => with_notice(&back, Some(Notice::AccountNotDeleted)),
         },
         Action::Rename => match users::update_user(&mut app.db, user, user, call.form.get("username")) {
@@ -285,6 +288,7 @@ fn perform(app: &mut App, call: &Call, action: Action, user: Id, back: String) -
         Action::CreateReview(code) => match review_form::read(&call.form) {
             Some(draft) => {
                 reviews::create_review(&mut app.db, &code, user, &review_body(&draft))?;
+                app.move_popular_tag();
                 with_notice(&back, Some(Notice::ReviewSubmitted))
             }
             None => return Ok(incomplete()),
@@ -298,6 +302,7 @@ fn perform(app: &mut App, call: &Call, action: Action, user: Id, back: String) -
         },
         Action::DeleteReview(review) => {
             reviews::delete_review(&mut app.db, review, user)?;
+            app.move_popular_tag();
             with_notice(&back, Some(Notice::ReviewDeleted))
         }
         Action::Like(review) => {
@@ -344,7 +349,7 @@ fn sign_in(app: &mut App, call: &Call, back: &str) -> Response {
 
 fn clear_notifications(db: &mut Db, user: Id) -> Result<(), ServiceError> {
     for it in &notifications::get_for_user(db, user) {
-        notifications::delete_by_id(db, it.notification.id, user)?;
+        notifications::delete_by_id(db, it.id, user)?;
     }
     Ok(())
 }
@@ -356,7 +361,7 @@ fn incomplete() -> Response {
 /// The body that the frontend sends for a review. The form doesn't ask for a grade, so a new review has none, and an old one
 /// keeps its own.
 fn review_body(draft: &Draft) -> Value {
-    let stars = |half_stars: u8| Value::Number(half_stars as f64 / 2.0);
+    let stars = |tenths: u8| Value::Number(tenths as f64 / 10.0);
     Value::object(vec![
         ("title", Value::text(&draft.title)),
         ("description", Value::text(&draft.description)),

@@ -3,12 +3,11 @@
 
 use store::Db;
 use store::model::{Id, Notification, Review, User};
-use store::notifications::PopulatedNotification;
 
 use crate::error::{ServiceError, forbidden, not_found};
 
-/// A user's notifications with their reviews, oldest first (see `store::notifications`).
-pub fn get_for_user(db: &Db, user: Id) -> Vec<PopulatedNotification> {
+/// A user's notifications, newest first.
+pub fn get_for_user(db: &Db, user: Id) -> Vec<Notification> {
     store::notifications::find_by_user(db, user)
 }
 
@@ -26,16 +25,13 @@ pub fn delete_by_id(db: &mut Db, notification: Id, requesting_user: Id) -> Resul
     Ok(())
 }
 
-/// Deletes the first notification of a review's author about that review. If two users liked it,
-/// that may be the other one's, as in the original.
-pub fn delete_for_review(db: &mut Db, author: Id, review: Id) -> Result<(), ServiceError> {
-    let id = match store::notifications::find_by_user_and_review(db, author, review) {
-        Some(it) => it.id,
-        None => return Err(not_found("Notification not found")),
-    };
-    store::notifications::delete(db, id);
-    store::users::remove_notification(db, author, id);
-    Ok(())
+/// Deletes the notification about this person's like, if there is one.
+pub fn delete_like(db: &mut Db, liker: &User, review: &Review) {
+    let found = store::notifications::find_by_liker_and_review(db, liker, review.id).map(|it| it.id);
+    if let Some(id) = found {
+        store::notifications::delete(db, id);
+        store::users::remove_notification(db, review.author, id);
+    }
 }
 
 /// Tells a review's author of a like. `None` if the author liked it.
@@ -56,6 +52,7 @@ pub fn create_like(db: &mut Db, liker: &User, review: &Review) -> Result<Option<
             navigate_to: format!("/unit/{}", unit_code),
             review: Some(review.id),
             user: review.author,
+            liker: Some(liker.id),
             ..Notification::default()
         },
     );

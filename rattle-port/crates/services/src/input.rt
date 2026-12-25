@@ -1,10 +1,10 @@
 // Not checked by any tool yet.
 //! What Mongoose does with the values of a request's body: it casts each to its field's type and
-//! checks it. A value that fails is an error with no status, and so a 500, as in the original.
+//! checks it. A value that fails is a 400.
 
 use json::Value;
 
-use crate::error::{ServiceError, internal};
+use crate::error::{ServiceError, bad_request};
 
 /// The names of a body's fields (`Object.keys`).
 pub fn keys(body: &Value) -> Vec<String> {
@@ -26,11 +26,11 @@ pub fn keys(body: &Value) -> Vec<String> {
 }
 
 fn cast_error(field: &str, kind: &str) -> ServiceError {
-    internal(format!("Cast to {} failed at path \"{}\"", kind, field).as_str())
+    bad_request(format!("Cast to {} failed at path \"{}\"", kind, field).as_str())
 }
 
 pub fn missing(field: &str) -> ServiceError {
-    internal(format!("Path `{}` is required.", field).as_str())
+    bad_request(format!("Path `{}` is required.", field).as_str())
 }
 
 /// A `String` that may be null or empty, which gives an empty text.
@@ -99,19 +99,20 @@ pub fn number(field: &str, value: &Value) -> Result<f64, ServiceError> {
 pub fn stars(field: &str, value: &Value) -> Result<f64, ServiceError> {
     let stars = number(field, value)?;
     if stars < 0.0 || stars > 5.0 {
-        return Err(internal(format!("Path `{}` has to be from 0 to 5.", field).as_str()));
+        return Err(bad_request(format!("Path `{}` has to be from 0 to 5.", field).as_str()));
     }
     Ok(stars)
 }
 
-/// Stars as a number of half stars. The original also stores ratings between two halves, such as
-/// 3.7, which its form can't send. The model has no place for them, so they are refused.
-pub fn half_stars(field: &str, value: &Value) -> Result<u8, ServiceError> {
-    let doubled = stars(field, value)? * 2.0;
-    if doubled.floor() != doubled {
-        return Err(internal(format!("Path `{}` has to be in half stars.", field).as_str()));
+/// Stars as tenths of a star. The original also stores ratings with more decimals, which its form can't send. The model has
+/// no place for them, so they are refused.
+pub fn tenths(field: &str, value: &Value) -> Result<u8, ServiceError> {
+    let stars = stars(field, value)?;
+    let tenths = (stars * 10.0).round();
+    if tenths / 10.0 != stars {
+        return Err(bad_request(format!("Path `{}` has to have at most one decimal.", field).as_str()));
     }
-    Ok(doubled as u8)
+    Ok(tenths as u8)
 }
 
 /// A whole number from 0. The original also stores others, for which the model has no place.

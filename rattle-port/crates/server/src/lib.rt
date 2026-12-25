@@ -147,6 +147,8 @@ mod tests {
         assert_eq!(guest.status, 401);
         assert_eq!(text(&body(&guest), "message"), "You are not authenticated!");
         assert_eq!(send(&mut app, "GET", "/api/v2/users/me", "access_token=x", "").status, 403);
+        assert_eq!(send(&mut app, "GET", "/api/v2/users/validate", "access_token=x", "").status, 401);
+        assert_eq!(send(&mut app, "GET", "/api/v2/users/validate", "", "").status, 200);
 
         let student = sign_in(&mut app, "efgh0002");
         assert_eq!(send(&mut app, "GET", "/api/v2/users", &student, "").status, 403);
@@ -188,7 +190,7 @@ mod tests {
         assert_eq!(liked.get("reactions").unwrap().get("liked").unwrap().as_bool(), Some(true));
         assert_eq!(send(&mut app, "PATCH", &path, &author, "{}").status, 400);
         assert_eq!(send(&mut app, "PATCH", &path, &author, "{").status, 400);
-        assert_eq!(send(&mut app, "DELETE", "/api/v2/reviews/delete/x", &author, "").status, 500);
+        assert_eq!(send(&mut app, "DELETE", "/api/v2/reviews/delete/x", &author, "").status, 400);
     }
 
     #[test]

@@ -160,7 +160,7 @@ mod tests {
         let mut db = sample();
         let unit = add_unit(&mut db, "fit1008", 1, 0, 0.0, Vec::new());
         assert_eq!(reviews::averages(&db, unit), Averages::default());
-        for overall in [10, 5] {
+        for overall in [50, 25] {
             let ratings = Ratings { overall, ..Ratings::default() };
             let description = "a\n\n\n\nb\nc\n\nd".to_string();
             let saved = reviews::create(&mut db, Review { unit, ratings, description, ..Review::default() });
