@@ -1,0 +1,199 @@
+// Not checked by any tool yet.
+//! The rules of `review.service.ts` that need no database: `toggleReaction`, the limit of
+//! `fetchMostLiked`, who may edit a review, and which fields `updateReview` takes.
+
+#![targets("x86_64-linux")]
+
+/// One user's reaction to a review, and the review's counts.
+#[derive(Clone, Copy)]
+pub struct Reactions {
+    pub liked: bool,
+    pub disliked: bool,
+    pub likes: u64,
+    pub dislikes: u64,
+}
+
+/// A click on like. The original's counts are signed, so there drifted data can go below 0.
+#[total]
+pub fn like(now: Reactions) -> Reactions
+    requires counted { specs.counted (specs.state now.liked now.disliked now.likes now.dislikes) ≡ true }
+    requires room { now.likes + 1 < 2 ^ 64 }
+    ensures {
+        specs.state result.liked result.disliked result.likes result.dislikes
+        ≡ specs.like (specs.state now.liked now.disliked now.likes now.dislikes)
+    }
+{
+    if now.liked {
+        return Reactions { liked: false, disliked: now.disliked, likes: now.likes - 1, dislikes: now.dislikes };
+    }
+    let dislikes = if now.disliked { now.dislikes - 1 } else { now.dislikes };
+    Reactions { liked: true, disliked: false, likes: now.likes + 1, dislikes }
+}
+
+/// A click on dislike.
+#[total]
+pub fn dislike(now: Reactions) -> Reactions
+    requires counted { specs.counted (specs.state now.liked now.disliked now.likes now.dislikes) ≡ true }
+    requires room { now.dislikes + 1 < 2 ^ 64 }
+    ensures {
+        specs.state result.liked result.disliked result.likes result.dislikes
+        ≡ specs.dislike (specs.state now.liked now.disliked now.likes now.dislikes)
+    }
+{
+    if now.disliked {
+        return Reactions { liked: now.liked, disliked: false, likes: now.likes, dislikes: now.dislikes - 1 };
+    }
+    let likes = if now.liked { now.likes - 1 } else { now.likes };
+    Reactions { liked: false, disliked: true, likes, dislikes: now.dislikes + 1 }
+}
+
+/// `toggleReaction`. Any other reaction changes nothing, though the controller refuses it first.
+#[total]
+pub fn toggle(reaction: &[u8], now: Reactions) -> Reactions
+    requires counted { specs.counted (specs.state now.liked now.disliked now.likes now.dislikes) ≡ true }
+    requires room { (now.likes + 1 < 2 ^ 64) × (now.dislikes + 1 < 2 ^ 64) }
+    ensures {
+        specs.state result.liked result.disliked result.likes result.dislikes
+        ≡ specs.toggle reaction.now (specs.state now.liked now.disliked now.likes now.dislikes)
+    }
+{
+    if reaction == b"like" {
+        like(now)
+    } else if reaction == b"dislike" {
+        dislike(now)
+    } else {
+        now
+    }
+}
+
+/// Whether the author gets a "liked your review" notification. Nobody is told of their own like.
+#[total]
+pub fn creates_notification(reaction: &[u8], now: Reactions, is_author: bool) -> bool
+    ensures {
+        result
+        ≡ specs.creates reaction.now is_author (specs.state now.liked now.disliked now.likes now.dislikes)
+    }
+{
+    reaction == b"like" && !now.liked && !is_author
+}
+
+/// Whether `NotificationService.delete` is called: a like went away, by a second click or a dislike.
+#[total]
+pub fn deletes_notification(reaction: &[u8], now: Reactions) -> bool
+    ensures {
+        result ≡ specs.deletes reaction.now (specs.state now.liked now.disliked now.likes now.dislikes)
+    }
+{
+    if reaction == b"like" {
+        now.liked
+    } else {
+        reaction == b"dislike" && !now.disliked && now.liked
+    }
+}
+
+/// How many reviews `fetchMostLiked` asks for. A caller passes 0 for a negative number or NaN, as
+/// `as u64` does from a float.
+#[total]
+pub fn most_liked_limit(requested: u64) -> u64
+    ensures value { result ≡ specs.limit requested }
+    ensures in_range { (1 ≤ result) × (result ≤ 50) }
+{
+    if requested == 0 {
+        10
+    } else if requested < 50 {
+        requested
+    } else {
+        50
+    }
+}
+
+/// `updateReview` and `deleteReview` let the author and any admin through.
+#[total]
+pub fn may_edit(author: &[u8], user: &[u8], is_admin: bool) -> bool
+    ensures { result ≡ specs.may_edit author.now user.now is_admin }
+{
+    author == user || is_admin
+}
+
+/// Whether `updateReview` may change a field.
+#[total]
+pub fn is_allowed(field: &[u8]) -> bool
+    ensures { result ≡ specs.is_allowed field.now }
+{
+    field == b"title"
+        || field == b"semester"
+        || field == b"grade"
+        || field == b"year"
+        || field == b"overallRating"
+        || field == b"relevancyRating"
+        || field == b"facultyRating"
+        || field == b"contentRating"
+        || field == b"description"
+}
+
+/// The original answers 422 if this is false.
+#[total]
+pub fn only_allowed(fields: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.only_allowed fields.now }
+{
+    for field in fields {
+        if !is_allowed(field) {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(liked: bool, disliked: bool, likes: u64, dislikes: u64) -> Reactions {
+        Reactions { liked, disliked, likes, dislikes }
+    }
+
+    fn is(now: Reactions, liked: bool, disliked: bool, likes: u64, dislikes: u64) -> bool {
+        now.liked == liked && now.disliked == disliked && now.likes == likes && now.dislikes == dislikes
+    }
+
+    #[test]
+    fn like_then_dislike_is_exclusive() {
+        let liked = toggle(b"like", state(false, false, 4, 2));
+        assert!(is(liked, true, false, 5, 2));
+        assert!(creates_notification(b"like", state(false, false, 4, 2), false));
+        assert!(deletes_notification(b"dislike", liked));
+        assert!(is(toggle(b"dislike", liked), false, true, 4, 3));
+    }
+
+    #[test]
+    fn second_click_undoes() {
+        assert!(is(toggle(b"like", state(true, false, 5, 2)), false, false, 4, 2));
+        assert!(is(toggle(b"dislike", state(false, true, 5, 2)), false, false, 5, 1));
+        assert!(is(toggle(b"like", state(false, true, 5, 2)), true, false, 6, 1));
+        assert!(is(toggle(b"love", state(false, true, 5, 2)), false, true, 5, 2));
+    }
+
+    #[test]
+    fn notifications() {
+        assert!(!creates_notification(b"like", state(false, false, 0, 0), true));
+        assert!(deletes_notification(b"like", state(true, false, 1, 0)));
+        assert!(!deletes_notification(b"dislike", state(false, false, 0, 0)));
+    }
+
+    #[test]
+    fn limits() {
+        assert!(most_liked_limit(1000) == 50);
+        assert!(most_liked_limit(0) == 10);
+        assert!(most_liked_limit(7) == 7);
+    }
+
+    #[test]
+    fn editing() {
+        assert!(may_edit(b"a1", b"a1", false));
+        assert!(may_edit(b"a1", b"b2", true));
+        assert!(!may_edit(b"a1", b"b2", false));
+        assert!(only_allowed(&[b"title".to_vec(), b"grade".to_vec()]));
+        assert!(only_allowed(&[]));
+        assert!(!only_allowed(&[b"title".to_vec(), b"likes".to_vec()]));
+    }
+}

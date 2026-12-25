@@ -1,0 +1,34 @@
+-- Not checked by any tool yet.
+-- The claims behind the clauses that say more than "it computes the spec".
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.ratings.specs use all_valid, average, click, is_valid, star, sum
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub and-left : (a b : Bool) → (a && b) ≡ true → a ≡ true
+and-left a b h = grind
+
+pub and-right : (a b : Bool) → (a && b) ≡ true → b ≡ true
+and-right a b h = grind
+
+-- A sum of valid ratings is at most ten each.
+pub sum-bound : (xs : List ℕ) → all_valid xs ≡ true → sum xs ≤ 10 * length xs
+sum-bound [] h = omega
+sum-bound (x ∷ xs) h = grind (sum-bound xs (and-right (is_valid x) (all_valid xs) h), h)
+
+-- Not proved: that an average is at most 5000, which `average` claims. It needs `sum-bound` and a lemma on division.
+
+pub star-small : (rating index : ℕ) → star rating index ≤ 2
+star-small rating index = grind
+
+pub click-valid : (current index : ℕ) (left : Bool) → index < 5 → click current index left ≤ 10
+click-valid current index true h = grind
+click-valid current index false h = grind
+
+-- Clicking the same half twice clears the rating.
+pub click-twice : (current index : ℕ) (left : Bool) → click (cond left (index * 2 + 1) (index * 2 + 2)) index left ≡ 0
+click-twice current index true = grind
+click-twice current index false = grind

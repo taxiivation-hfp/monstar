@@ -1,0 +1,136 @@
+-- Not checked by any tool yet.
+-- What a reader of the reviews page relies on.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Prim.Native.String use String
+from Rattle.reactions.specs use
+    State, contains, count, counted, creates, deletes, dislike, fields, flip, is_allowed, like, limit,
+    may_edit, only_allowed, same, state, toggle
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+-- After a click on either button, the two flags are never both set, whatever they were before.
+pub like-exclusive : (l d : Bool) (m n : ℕ) → (like (l, d, m, n)).0 && (like (l, d, m, n)).1 ≡ false
+like-exclusive true d m n = refl
+like-exclusive false d m n = refl
+
+pub dislike-exclusive :
+    (l d : Bool) (m n : ℕ) → (dislike (l, d, m, n)).0 && (dislike (l, d, m, n)).1 ≡ false
+dislike-exclusive true true m n = refl
+dislike-exclusive false true m n = refl
+dislike-exclusive true false m n = refl
+dislike-exclusive false false m n = refl
+
+pub toggle-exclusive :
+    (reaction : List ℕ) (l d : Bool) (m n : ℕ) → l && d ≡ false
+    → (toggle reaction (l, d, m, n)).0 && (toggle reaction (l, d, m, n)).1 ≡ false
+toggle-exclusive reaction l d m n h =
+    go (same reaction (bytes "like")) (same reaction (bytes "dislike"))
+  where
+    go : (a b : Bool)
+        → (cond a (like (l, d, m, n)) (cond b (dislike (l, d, m, n)) (l, d, m, n))).0
+          && (cond a (like (l, d, m, n)) (cond b (dislike (l, d, m, n)) (l, d, m, n))).1
+          ≡ false
+    go true b = like-exclusive l d m n
+    go false true = dislike-exclusive l d m n
+    go false false = h
+
+-- Two clicks on one button restore everything, if the other button wasn't set.
+pub like-twice : (l : Bool) (m n : ℕ) → count l ≤ m → like (like (l, false, m, n)) ≡ (l, false, m, n)
+like-twice true m n h = ap (λ k. state true false k n) omega
+like-twice false m n h = ap (λ k. state false false k n) omega
+
+pub dislike-twice :
+    (d : Bool) (m n : ℕ) → count d ≤ n → dislike (dislike (false, d, m, n)) ≡ (false, d, m, n)
+dislike-twice d m n h = ap flip (like-twice d n m h)
+
+-- If the other was set, it isn't restored: two clicks leave neither.
+pub like-twice-after-dislike :
+    (m n : ℕ) → like (like (false, true, m, n)) ≡ (false, false, m, n - 1)
+like-twice-after-dislike m n = ap (λ k. state false false k (n - 1)) omega
+
+-- A click moves each count by at most one.
+pub like-moves-one :
+    (l d : Bool) (m n : ℕ)
+    → ((like (l, d, m, n)).2 ≤ m + 1) × (m ≤ (like (l, d, m, n)).2 + 1)
+      × ((like (l, d, m, n)).3 ≤ n + 1) × (n ≤ (like (l, d, m, n)).3 + 1)
+like-moves-one true d m n = (omega, omega, omega, omega)
+like-moves-one false true m n = (omega, omega, omega, omega)
+like-moves-one false false m n = (omega, omega, omega, omega)
+
+pub dislike-moves-one :
+    (l d : Bool) (m n : ℕ)
+    → ((dislike (l, d, m, n)).2 ≤ m + 1) × (m ≤ (dislike (l, d, m, n)).2 + 1)
+      × ((dislike (l, d, m, n)).3 ≤ n + 1) × (n ≤ (dislike (l, d, m, n)).3 + 1)
+dislike-moves-one l d m n =
+    let h = like-moves-one d l n m in (h.2, h.3, h.0, h.1)
+
+-- With `a` likes and `b` dislikes from other users, the counts stay right after any click.
+pub like-counts :
+    (l d : Bool) (a b : ℕ)
+    → ((like (l, d, a + count l, b + count d)).2 ≡ a + count (like (l, d, a + count l, b + count d)).0)
+      × ((like (l, d, a + count l, b + count d)).3 ≡ b + count (like (l, d, a + count l, b + count d)).1)
+like-counts true d a b = (omega, refl)
+like-counts false true a b = (omega, omega)
+like-counts false false a b = (omega, omega)
+
+pub dislike-counts :
+    (l d : Bool) (a b : ℕ)
+    → ((dislike (l, d, a + count l, b + count d)).2
+        ≡ a + count (dislike (l, d, a + count l, b + count d)).0)
+      × ((dislike (l, d, a + count l, b + count d)).3
+        ≡ b + count (dislike (l, d, a + count l, b + count d)).1)
+dislike-counts l d a b = let h = like-counts d l b a in (h.1, h.0)
+
+-- A click never both creates and deletes a notification.
+pub one-notification :
+    (reaction : List ℕ) (own : Bool) (s : State) → creates reaction own s && deletes reaction s ≡ false
+one-notification reaction own (true, d, m, n) = refl
+one-notification reaction own (false, d, m, n) = grind
+
+pub limit-bounds : (n : ℕ) → (1 ≤ limit n) × (limit n ≤ 50)
+limit-bounds zero = (omega, omega)
+limit-bounds (suc n) = (grind, grind)
+
+pub limit-again : (n : ℕ) → limit (limit n) ≡ limit n
+limit-again zero = refl
+limit-again (suc n) = grind
+
+pub same-refl : (xs : List ℕ) → same xs xs ≡ true
+same-refl [] = refl
+same-refl (x ∷ xs) = grind (same-refl xs)
+
+pub same-eq : (xs ys : List ℕ) → same xs ys ≡ true → xs ≡ ys
+same-eq [] [] h = refl
+same-eq [] (y ∷ ys) h = grind
+same-eq (x ∷ xs) [] h = grind
+same-eq (x ∷ xs) (y ∷ ys) h = grind (same-eq xs ys)
+
+pub author-may : (user : List ℕ) (admin : Bool) → may_edit user user admin ≡ true
+author-may user admin = grind (same-refl user)
+
+pub admin-may : (author user : List ℕ) → may_edit author user true ≡ true
+admin-may author user = grind
+
+-- Nobody else may.
+pub only-author : (author user : List ℕ) → may_edit author user false ≡ true → author ≡ user
+only-author author user h = same-eq author user grind
+
+pub each-allowed :
+    (key : List ℕ) (names : List (List ℕ)) → only_allowed names ≡ true → contains key names ≡ true
+    → is_allowed key ≡ true
+each-allowed key [] h found = grind
+each-allowed key (name ∷ names) h found = go (same key name) refl
+  where
+    go : (b : Bool) → same key name ≡ b → is_allowed key ≡ true
+    go true e = rw (same-eq key name e) (grind_qf only (h))
+    go false e = each-allowed key names (grind_qf only (h)) (grind_qf only (e, found))
+
+-- So an update can't touch the counts, the author or the unit.
+pub counts-refused : is_allowed (bytes "likes") || is_allowed (bytes "dislikes") ≡ false
+counts-refused = refl
+
+pub owner-refused : is_allowed (bytes "author") || is_allowed (bytes "unit") ≡ false
+owner-refused = refl

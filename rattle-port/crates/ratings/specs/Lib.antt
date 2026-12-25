@@ -1,0 +1,31 @@
+-- Not checked by any tool yet.
+-- What `ratings` promises, over natural numbers and lists.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, cond, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+pub mod Laws
+
+abbrev pub is_valid : ℕ → Bool
+is_valid rating = leb rating 10
+
+abbrev pub all_valid : List ℕ → Bool
+all_valid [] = true
+all_valid (x ∷ xs) = is_valid x && all_valid xs
+
+abbrev pub sum : List ℕ → ℕ
+sum [] = 0
+sum (x ∷ xs) = x + sum xs
+
+abbrev pub average : List ℕ → ℕ
+average [] = 0
+average (x ∷ xs) = sum (x ∷ xs) * 500 / length (x ∷ xs)
+
+abbrev pub star : ℕ → ℕ → ℕ
+star rating index = cond (leb (index * 2 + 2) rating) 2 (cond (leb (index * 2 + 2) (rating + 1)) 1 0)
+
+abbrev pub click : ℕ → ℕ → Bool → ℕ
+click current index left =
+    let next = cond left (index * 2 + 1) (index * 2 + 2) in cond (eqb next current) 0 next

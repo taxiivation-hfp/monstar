@@ -1,0 +1,98 @@
+// Not checked by any tool yet.
+//! Rating arithmetic, from `review.service.ts` (`_recalculateUnitAverages`), `review.model.ts`
+//! and `rating.component.ts`.
+//!
+//! The site rates in half stars from 0 to 5. A rating here is its number of half stars, 0 to 10,
+//! and an average is in thousandths of a star, where the original keeps a double.
+
+#![targets("x86_64-linux")]
+
+/// `min: 0, max: 5` in the review schema.
+#[total]
+pub fn is_valid(rating: u8) -> bool
+    ensures { result ≡ specs.is_valid rating }
+{
+    rating <= 10
+}
+
+/// The sum that `_recalculateUnitAverages` folds over a unit's reviews.
+#[total]
+pub fn sum(ratings: &[u8]) -> u64
+    requires valid { specs.all_valid ratings.now ≡ true }
+    requires short { length ratings.now < 2 ^ 32 }
+    ensures { result ≡ specs.sum ratings.now }
+{
+    let mut total: u64 = 0;
+    for &rating in ratings {
+        total += rating as u64;
+    }
+    total
+}
+
+/// The average in thousandths of a star, rounded down. No reviews average to 0, as in the original.
+#[total]
+pub fn average(ratings: &[u8]) -> u64
+    requires valid { specs.all_valid ratings.now ≡ true }
+    requires short { length ratings.now < 2 ^ 32 }
+    ensures value { result ≡ specs.average ratings.now }
+    ensures in_range { result ≤ 5000 }
+{
+    if ratings.len() == 0 {
+        0
+    } else {
+        sum(ratings) * 500 / ratings.len() as u64
+    }
+}
+
+/// How the star at `index` is drawn: 2 is full, 1 is half and 0 is empty (`getStarType`).
+#[total]
+pub fn star(rating: u8, index: u8) -> u8
+    requires { index < 5 }
+    ensures value { result ≡ specs.star rating index }
+    ensures small { result ≤ 2 }
+{
+    let full = index * 2 + 2;
+    if rating >= full {
+        2
+    } else if rating + 1 >= full {
+        1
+    } else {
+        0
+    }
+}
+
+/// A click on the left or right half of a star. Clicking the current value resets it.
+#[total]
+pub fn click(current: u8, index: u8, left_half: bool) -> u8
+    requires { index < 5 }
+    ensures value { result ≡ specs.click current index left_half }
+    ensures valid { result ≤ 10 }
+{
+    let next = if left_half { index * 2 + 1 } else { index * 2 + 2 };
+    if next == current { 0 } else { next }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn averages() {
+        assert_eq!(average(&[]), 0);
+        assert_eq!(average(&[10, 7]), 4250);
+        assert_eq!(average(&[2, 2, 3]), 1166);
+    }
+
+    #[test]
+    fn stars() {
+        assert_eq!([0, 1, 2, 3, 4].map(|index| star(7, index)), [2, 2, 2, 1, 0]);
+        assert_eq!([0, 1, 2, 3, 4].map(|index| star(0, index)), [0; 5]);
+    }
+
+    #[test]
+    fn a_second_click_clears() {
+        assert_eq!(click(0, 3, true), 7);
+        assert_eq!(click(7, 3, true), 0);
+        assert_eq!(click(7, 3, false), 8);
+    }
+}

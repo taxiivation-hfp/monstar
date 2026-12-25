@@ -1,0 +1,84 @@
+-- Not checked by any tool yet.
+-- What `reactions` promises, over tuples of flags and counts and over lists of bytes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Prim.Native.String use String
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from text.TextBytes use bytes
+
+pub mod Laws
+
+-- liked, disliked, likes, dislikes
+abbrev pub State : Type 0
+State = Bool × Bool × ℕ × ℕ
+
+abbrev pub state : Bool → Bool → ℕ → ℕ → State
+state liked disliked likes dislikes = (liked, disliked, likes, dislikes)
+
+abbrev pub count : Bool → ℕ
+count true = 1
+count false = 0
+
+-- The counts include this user's own reaction.
+abbrev pub counted : State → Bool
+counted s = leb (count s.0) s.2 && leb (count s.1) s.3
+
+abbrev pub like : State → State
+like s = cond s.0 (state false s.1 (s.2 - 1) s.3) (state true false (s.2 + 1) (s.3 - count s.1))
+
+abbrev pub flip : State → State
+flip s = state s.1 s.0 s.3 s.2
+
+-- A dislike is a like with the two sides exchanged.
+abbrev pub dislike : State → State
+dislike s = flip (like (flip s))
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (y ∷ ys) = false
+same (x ∷ xs) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+abbrev pub toggle : List ℕ → State → State
+toggle reaction s =
+    cond (same reaction (bytes "like")) (like s) (cond (same reaction (bytes "dislike")) (dislike s) s)
+
+-- A notification follows the change of the like, whichever button caused it.
+abbrev pub creates : List ℕ → Bool → State → Bool
+creates reaction is_author s = not s.0 && (toggle reaction s).0 && not is_author
+
+abbrev pub deletes : List ℕ → State → Bool
+deletes reaction s = s.0 && not (toggle reaction s).0
+
+abbrev pub limit : ℕ → ℕ
+limit zero = 10
+limit (suc n) = cond (ltb (suc n) 50) (suc n) 50
+
+abbrev pub may_edit : List ℕ → List ℕ → Bool → Bool
+may_edit author user is_admin = same author user || is_admin
+
+abbrev pub contains : List ℕ → List (List ℕ) → Bool
+contains key [] = false
+contains key (name ∷ names) = same key name || contains key names
+
+abbrev pub fields : List (List ℕ)
+fields =
+    [
+      bytes "title",
+      bytes "semester",
+      bytes "grade",
+      bytes "year",
+      bytes "overallRating",
+      bytes "relevancyRating",
+      bytes "facultyRating",
+      bytes "contentRating",
+      bytes "description"
+    ]
+
+abbrev pub is_allowed : List ℕ → Bool
+is_allowed field = contains field fields
+
+abbrev pub only_allowed : List (List ℕ) → Bool
+only_allowed [] = true
+only_allowed (field ∷ rest) = is_allowed field && only_allowed rest
