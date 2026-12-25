@@ -1,0 +1,51 @@
+/// The fictional content the development seed draws from, copied from seedDevDatabase.ts.
+namespace monstar.scripts
+
+/// Fictional students: Monash-shaped names that belong to no real person. The first is an admin.
+priv fn seed_authcates() -> Vec<str> {
+    [
+        "abcd0001", "efgh0002", "ijkl0003", "mnop0004", "qrst0005", "uvwx0006", "yzab0007",
+        "cdef0008", "ghij0009", "klmn0010", "opqr0011", "stuv0012",
+    ]
+}
+
+/// Units that get reviews. Codes missing from the catalogue are skipped.
+priv fn reviewed_codes() -> Vec<str> {
+    [
+        "FIT1008", "FIT1045", "FIT1047", "FIT1049", "FIT2001", "FIT2004", "FIT2099", "FIT2102",
+        "FIT3155", "FIT3171", "MAT1830", "MAT1841", "MTH1030", "ENG1005", "ACB1020", "PSY1011",
+        "BIO1011", "CHM1051", "ECC1000", "LAW1111",
+    ]
+}
+
+priv fn review_titles() -> Vec<str> {
+    [
+        "Solid unit, would recommend",
+        "Challenging but rewarding",
+        "Great content, rough assessments",
+        "Carried by the tutors",
+        "Lectures were hit and miss",
+        "Surprisingly enjoyable",
+        "Heavy workload, plan ahead",
+        "Good intro to the topic",
+        "Exam was fair",
+        "Group work was painful",
+        "Best unit I have taken so far",
+        "Average unit, does the job",
+    ]
+}
+
+priv fn review_bodies() -> Vec<str> {
+    [
+        "The weekly applied sessions were the highlight. Content builds steadily and the assignments actually test what was taught. Start the final assignment early — it takes longer than it looks.",
+        "Lectures felt disorganised at times, but the tutorial materials were excellent. The exam focused heavily on the second half of the semester.",
+        "Workload is heavier than the credit points suggest. That said, the teaching team responded quickly on the forums and consultations were genuinely useful.",
+        "The unit assumes more background knowledge than the handbook implies. If you have not done the recommended prior units, expect to put in extra hours in the first few weeks.",
+        "Assessments were spread out well so there was never a crunch week. Marking was consistent and the feedback was actually actionable.",
+        "Content is interesting but the pace is quick. Recorded lectures made it manageable. The group project depends a lot on who you get matched with.",
+        "One of the better-run units in the course. Clear expectations, practice exams that matched the real thing, and staff who clearly wanted students to do well.",
+        "The theory is dry but the practical work makes up for it. Labs were well designed and built directly toward the assignments.",
+        "Fine as a core unit. Nothing spectacular, but everything works: clear notes, reasonable assessments, no surprises in the exam.",
+        "Hard unit, generous marking. The concepts take a while to click, but once they do the assignments are satisfying to complete.",
+    ]
+}

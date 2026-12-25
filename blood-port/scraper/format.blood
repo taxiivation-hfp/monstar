@@ -1,0 +1,248 @@
+/// Turns raw handbook pages into the fields MonSTAR reads. Ported from format/format_units.go.
+namespace monstar.scraper
+
+/// One requisite rule: `num_req` of `units`.
+@derive(std.Json, Eq, Show)
+pub struct Group {
+    @std.Json(rename: "NumReq") pub num_req: i64,
+    pub units: Vec<str> = [],
+}
+
+/// The requisite blocks a unit's own handbook page shows.
+@derive(std.Json, Eq, Show)
+pub struct HandbookRequisites {
+    pub corequisites: Vec<Group> = [],
+    pub prerequisites: Vec<Group> = [],
+    pub prohibitions: Vec<str> = [],
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ScrapedOffering {
+    pub location: str = "",
+    pub mode: str = "",
+    pub name: str = "",
+    pub period: str = "",
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Assessment {
+    pub name: str,
+    @std.Json(rename: "type") pub kind: str,
+}
+
+/// A unit in `formatted_units.json`. `offerings` is null when the unit has none.
+@derive(std.Json, Eq, Show)
+pub struct FormattedUnit {
+    pub academic_org: str,
+    pub assessments: Vec<Assessment> = [],
+    pub code: str,
+    pub credit_points: str,
+    pub handbook_requisites: HandbookRequisites = HandbookRequisites {},
+    pub handbook_year: i64,
+    pub level: i64,
+    pub offerings: Option<Vec<ScrapedOffering>>,
+    pub sca_band: i64,
+    pub school: str,
+    pub title: str,
+}
+
+/// The unit codes in a requisite container, sorted; with `nested`, those of the containers
+/// inside it too.
+priv fn container_units(container: std.json.Value, nested: bool) -> Vec<str> {
+    let units: Vec<str> = []
+    for relationship in list_at(container, "relationships") {
+        let code = text_at(relationship, "academic_item_code")
+        if unit_codes(code).len() > 0 { units.push(move code) }
+    }
+    if nested {
+        for inner in list_at(container, "containers") {
+            units.append_move(container_units(inner, true))
+        }
+    }
+    units.sort()
+    units
+}
+
+/// Flattens a requisite container into the groups MonPlan's messages produce: every group has to
+/// be met, each by `num_req` of its units. An OR over nested containers cannot be written that
+/// way, so it is loosened to "one of all the units in it".
+priv fn requisite_groups(container: std.json.Value) -> Vec<Group> {
+    let groups: Vec<Group> = []
+    let either = nested_text(container, "parent_connector", "value") == "OR"
+    let own = container_units(container, either)
+    if own.len() > 0 {
+        let num_req = if either { 1 } else { own.len().to_i64() }
+        groups.push(Group { num_req, units: move own })
+    }
+    if !either {
+        for inner in list_at(container, "containers") { groups.append_move(requisite_groups(inner)) }
+    }
+    groups
+}
+
+/// Reads the requisite blocks of a raw unit. MonPlan stays the first source, but it does not
+/// confirm prohibitions against units that have left the handbook, and it knows nothing about a
+/// unit that is new in next year's.
+pub fn handbook_requisites(raw: std.json.Value) -> HandbookRequisites {
+    let out = HandbookRequisites {}
+    for block in list_at(raw, "requisites") {
+        let kind = nested_text(block, "requisite_type", "value")
+        for container in list_at(block, "container") {
+            if kind == "prohibitions" {
+                out.prohibitions.append_move(container_units(container, true))
+            } else if kind == "prerequisite" {
+                out.prerequisites.append_move(requisite_groups(container))
+            } else if kind == "corequisite" {
+                out.corequisites.append_move(requisite_groups(container))
+            }
+        }
+    }
+    out
+}
+
+/// Units the page may prohibit: named in a "prohibition" enrolment rule or in the first
+/// prohibitions container. MonPlan is then asked to confirm them.
+priv fn named_prohibitions(raw: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for rule in list_at(raw, "enrolment_rules") {
+        let description = text_at(rule, "description")
+        if std.text.upper(description).contains("PROHIBITION") { out.append_move(unit_codes(description)) }
+    }
+    for block in list_at(raw, "requisites") {
+        if nested_text(block, "requisite_type", "value") != "prohibitions" { continue }
+        let containers = list_at(block, "container")
+        if containers.len() == 0 { continue }
+        for relationship in list_at(containers[0], "relationships") {
+            // e.g. "unit FIT1008"
+            let words = std.text.split_whitespace(nested_text(relationship, "academic_item", "value"))
+            if words.len() > 1 { out.push(words[1].clone()) }
+        }
+    }
+    sorted_set(move out)
+}
+
+priv fn offerings_of(raw: std.json.Value) -> Option<Vec<ScrapedOffering>> {
+    let out: Vec<ScrapedOffering> = []
+    for x in list_at(raw, "unit_offering") {
+        out.push(ScrapedOffering {
+            location: nested_text(x, "location", "value"),
+            mode: nested_text(x, "attendance_mode", "value"),
+            name: text_at(x, "display_name"),
+            period: nested_text(x, "teaching_period", "value"),
+        })
+    }
+    if out.len() == 0 { .None } else { .Some(out) }
+}
+
+/// The assessment's own type, or a guess from its name.
+priv fn assessment_type(raw: std.json.Value) -> str {
+    let kind = nested_text(raw, "assessment_type", "value")
+    if kind.len() > 0 { return kind }
+    let name = std.text.lower(text_at(raw, "assessment_name"))
+    if name.contains("exam") || name.contains("scheduled final assessment") { return "exam" }
+    if name.contains("lab") { return "lab" }
+    if name.contains("tutorial") { return "tutorial" }
+    if name.contains("applied") { return "applied" }
+    "unknown"
+}
+
+/// The digit an SCA band ends with, or 0.
+priv fn sca_band_of(raw: std.json.Value) -> i64 {
+    let band = nested_text(raw, "highest_sca_band", "value")
+    if band.len() == 0 { band = text_at(raw, "highest_sca_band") }
+    if band.len() == 0 { return 0 }
+    let last = band.byte(band.len() - 1)
+    if std.text.is_ascii_digit(last) { (last - '0').to_i64() } else { 0 }
+}
+
+/// The required `{"value": ..}` field `key` of unit `code`.
+priv fn required_value(raw: std.json.Value, code: str, key: str) -> str fails { ScrapeError } {
+    let .Some(x) = child(raw, key).get_view("value") else {
+        fail stop("The handbook page for $code has no $key")
+    }
+    x.as_str() ?? ""
+}
+
+/// One raw unit page in the shape the process step reads.
+pub fn format_unit(raw: std.json.Value, year: i64) -> FormattedUnit fails { ScrapeError } {
+    let code = text_at(raw, "code")
+    let level: i64 = 0
+    if code.len() >= 4 && std.text.is_ascii_digit(code.byte(3)) { level = (code.byte(3) - '0').to_i64() }
+    let assessments: Vec<Assessment> = []
+    for x in list_at(raw, "assessments") {
+        assessments.push(Assessment { name: text_at(x, "assessment_name"), kind: assessment_type(x) })
+    }
+    // The handbook writes credit points as text, but a number reads just as well
+    let points = text_at(raw, "credit_points")
+    if points.len() == 0 {
+        let number = int_at(raw, "credit_points")
+        points = "$number"
+    }
+    FormattedUnit {
+        academic_org: required_value(raw, code, "academic_org")?,
+        assessments,
+        code: code.clone(),
+        credit_points: points,
+        handbook_requisites: handbook_requisites(raw),
+        handbook_year: year,
+        level,
+        offerings: offerings_of(raw),
+        sca_band: sca_band_of(raw),
+        school: required_value(raw, code, "school")?,
+        title: text_at(raw, "title"),
+    }
+}
+
+/// The formatted units by code, the handbook year they are from, and the lists of units MonPlan
+/// should check against each other for prohibitions.
+pub struct FormattedUnits {
+    pub units: Map<str, FormattedUnit>,
+    pub year: str,
+    pub candidates: Vec<Vec<str>>,
+}
+
+/// Formats every raw unit. Each is stamped with the year the scrape names, so a scrape that names
+/// none is refused.
+pub fn format_units(raw_units: Vec<std.json.Value>) -> FormattedUnits fails { ScrapeError } {
+    let year = ""
+    for raw in raw_units {
+        if year.len() == 0 { year = text_at(raw, "implementation_year") }
+    }
+    let handbook_year = std.num.parse_i64(year) catch {
+        _ => fail stop("No unit in the scrape says which handbook year it is from")
+    }
+    let units: Map<str, FormattedUnit> = []
+    for raw in raw_units {
+        let code = text_at(raw, "code")
+        if code.len() > 0 { units.insert(move code, format_unit(raw, handbook_year)?) }
+    }
+    let candidates: Vec<Vec<str>> = []
+    for raw in raw_units {
+        let code = text_at(raw, "code")
+        if code.len() == 0 { continue }
+        let list: Vec<str> = [code.clone()]
+        for other in named_prohibitions(raw) {
+            if units.contains(other) { list.push(other.clone()) }
+        }
+        if list.len() > 1 { candidates.push(move list) }
+    }
+    FormattedUnits { units, year, candidates }
+}
+
+/// The step `format units`: reads `raw_units.json` and writes `formatted_units.json`,
+/// `detected_year.json` and `prohibition_candidates.json`. The sync treats a unit that is absent
+/// from the output as gone from the handbook, so a scrape with holes must not get that far.
+pub fn format_units_file(dir: str) needs { http.Client, std.sys.Fs } fails { ScrapeError } {
+    let splits = load_content_splits(dir)?
+    let done = format_units(read_json<Vec<std.json.Value>>("$dir/raw_units.json")?)?
+    write_file("$dir/prohibition_candidates.json", std.json.encode(done.candidates))?
+    let missing: u64 = 0
+    for code in splits.units {
+        if !done.units.contains(code) { missing += 1 }
+    }
+    if missing * 100 > splits.units.len() {
+        fail stop("More than 1% of the indexed units are missing from the scrape")
+    }
+    write_file("$dir/detected_year.json", std.json.encode(DetectedYear { implementation_year: done.year.clone() }))?
+    write_file("$dir/formatted_units.json", std.json.encode(done.units))?
+}

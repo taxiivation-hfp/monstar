@@ -1,0 +1,127 @@
+/// The scraper's steps over stubbed pages and an in-memory folder; no real host is contacted.
+namespace monstar.scraper
+
+priv fn group(num_req: i64, units: Vec<str>) -> Group { Group { num_req, units: units.clone() } }
+
+priv fn page_blocks() -> HandbookRequisites {
+    HandbookRequisites {
+        prohibitions: ["FIT1008", "FIT2115", "FIT1054"],
+        prerequisites: [group(1, ["FIT1045", "FIT1053"])],
+        corequisites: [group(1, ["MAT1830"])],
+    }
+}
+
+test "sitemap pages give handbook items only" {
+    let page = "<urlset><url><loc>https://handbook.monash.edu/2027/units/FIT2115</loc></url><url><loc>https://handbook.monash.edu/2027/units/FIT2115</loc></url><url><loc>https://handbook.monash.edu/2026/units/FIT1008</loc></url><url><loc>https://handbook.monash.edu/2027/courses/C2001</loc></url><url><loc>https://handbook.monash.edu/2027/units/FIT2115/extra</loc></url><url><loc>https://handbook.monash.edu/search</loc></url></urlset>"
+    let items = sitemap_items(page)
+    assert items.len() == 4
+    assert codes_of(items, "2027", "units") == ["FIT2115"]
+    assert codes_of(items, "2026", "units") == ["FIT1008"]
+    assert codes_of(items, "2027", "courses") == ["C2001"]
+}
+
+test "handbook requisite blocks become groups" {
+    let raw = std.json.Value.parse(r#"{"requisites":[
+        {"requisite_type":{"value":"prohibitions"},"container":[{"parent_connector":{"value":"OR"},
+            "relationships":[{"academic_item_code":"FIT1008"},{"academic_item_code":"C2001"}],
+            "containers":[{"relationships":[{"academic_item_code":"FIT1054"}]}]}]},
+        {"requisite_type":{"value":"prerequisite"},"container":[{"parent_connector":{"value":"AND"},
+            "relationships":[{"academic_item_code":"MAT1830"},{"academic_item_code":"FIT1045"}],
+            "containers":[
+                {"parent_connector":{"value":"OR"},"relationships":[{"academic_item_code":"FIT2085"},{"academic_item_code":"FIT1008"}]},
+                {"parent_connector":{"value":"OR"},"relationships":[{"academic_item_code":"ENG1013"}],
+                 "containers":[{"parent_connector":{"value":"AND"},"relationships":[{"academic_item_code":"ENG1014"},{"academic_item_code":"ENG1005"}]}]}]}]},
+        {"requisite_type":{"value":"corequisite"},"container":[{"parent_connector":{"value":"AND"},"relationships":[{"academic_item_code":"FIT2099"}]}]}
+    ]}"#)?
+    let got = handbook_requisites(raw)
+    assert got.prohibitions == ["FIT1008", "FIT1054"]
+    assert got.prerequisites == [
+        group(2, ["FIT1045", "MAT1830"]),
+        group(1, ["FIT1008", "FIT2085"]),
+        group(1, ["ENG1005", "ENG1013", "ENG1014"]),
+    ]
+    assert got.corequisites == [group(1, ["FIT2099"])]
+}
+
+test "merging keeps MonPlan and adds the handbook" {
+    let monplan = MergedRequisites {
+        permission: true,
+        prohibitions: ["FIT2085", "FIT1008", "FIT2085"],
+        prerequisites: [group(2, ["FIT1047", "FIT1058"])],
+        cp_required: 24,
+    }
+    let got = merge_requisites("FIT2115", .Some(monplan), page_blocks())
+    assert got.prohibitions == ["FIT1008", "FIT1054", "FIT2085"]
+    assert got.prerequisites == [group(2, ["FIT1047", "FIT1058"])]
+    assert got.corequisites == [group(1, ["MAT1830"])]
+    assert got.permission && got.cp_required == 24
+
+    let alone = merge_requisites("FIT2115", .None, page_blocks())
+    assert alone.prerequisites == [group(1, ["FIT1045", "FIT1053"])]
+    assert alone.prohibitions == ["FIT1008", "FIT1054"]
+
+    let none = merge_requisites("FIT2115", .None, HandbookRequisites {})
+    assert std.json.encode(none) == r#"{"permission":false,"prohibitions":[],"corequisites":[],"prerequisites":[],"cp_required":0}"#
+}
+
+test "MonPlan messages become requisites" {
+    let r = MergedRequisites {}
+    add_message(mut r, "Have not passed enough units", "Pass 2 units from: FIT1045, FIT1053 or FIT1008")
+    add_message(mut r, "Not enough passed credit points", "You need 48 credit points")
+    add_message(mut r, "Permission is required for this unit", "")
+    assert r.prerequisites == [group(2, ["FIT1045", "FIT1053", "FIT1008"])]
+    assert r.cp_required == 48 && r.permission
+}
+
+priv const CURRENT_PAGE: str = r#"<html><script id="__NEXT_DATA__" type="application/json">{"buildId":"b1","props":{"pageProps":{"pageContent":{"implementation_year":"2027"}}}}</script></html>"#
+priv const UNIT_PAGE: str = r#"{"pageProps":{"pageContent":{"code":"FIT1008","title":"Algorithms & data","credit_points":"6","implementation_year":"2027","academic_org":{"value":"Software"},"school":{"value":"IT"},"highest_sca_band":{"value":"SCA Band 2"},"unit_offering":[{"display_name":"S1","location":{"value":"Clayton"},"attendance_mode":{"value":"On"},"teaching_period":{"value":"First semester"}}],"assessments":[{"assessment_name":"Final exam","assessment_type":{"value":null}}],"enrolment_rules":[{"description":"Prohibition: FIT1008"}]}}}"#
+
+priv fn stub_handbook() needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_get("/sitemap.xml", 200, "<loc>https://handbook.monash.edu/sitemap-1.xml</loc>")
+    http.ClientStubCtrl.on_get("/sitemap-1.xml", 200, "<loc>https://handbook.monash.edu/2027/units/FIT1008</loc>")
+    http.ClientStubCtrl.on_get("/current/units/FIT1008", 200, CURRENT_PAGE)
+}
+
+test "a unit goes from sitemap to processed_units.json" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        stub_handbook()
+        http.ClientStubCtrl.on_get("/_next/data/b1/current/units/FIT1008.json", 200, UNIT_PAGE)
+        http.ClientStubCtrl.on_post("/", 200, r#"{"courseErrors":[{"title":"Prohibited unit","description":"FIT1054 is prohibited","references":[{"unitCode":"FIT1008"}]}]}"#)
+        main_scrape("scrape", "units", "data")?
+        main_scrape("format", "units", "data")?
+        main_scrape("scrape", "requisites", "data")?
+        main_scrape("process", "units", "data")?
+        let units = read_json<Map<str, ProcessedUnit>>("data/processed_units.json")?
+        let .Some(u) = units.get_view("FIT1008") else { fail stop("FIT1008 is missing") }
+        assert u.title == "Algorithms & data"
+        assert u.handbook_year == 2027 && u.level == 1 && u.sca_band == 2
+        assert u.requisites.prohibitions == ["FIT1054"]
+        assert std.sys.Fs.read_text("data/processed_units.json")?.contains("Algorithms \\u0026 data")
+        assert std.sys.Fs.read_text("data/formatted_units.json")?.contains(r#"{"name":"Final exam","type":"exam"}"#)
+    }
+}
+
+test "a rate limited unit is retried and then refused" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        stub_handbook()
+        http.ClientStubCtrl.on_get("/_next/data/b1/current/units/FIT1008.json", 200, r#"{"message":"Too many requests"}"#)
+        let message = try {
+            main_scrape("scrape", "units", "data")?
+            ""
+        } catch { ScrapeError { message } => message }
+        assert message == "1 units still failed after 5 attempts"
+        assert std.sys.Clock.Test.reading() >= 1_680_000_000_000
+    }
+}
+
+test "a MonPlan failure stops the requisite scrape" {
+    provide { std.sys.Clock.Test, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/", 500, "{}")
+        let message = try {
+            let _ = fetch_requisites([["FIT1008"], ["FIT1045"]], 2027)?
+            ""
+        } catch { ScrapeError { message } => message }
+        assert message == "2 of 2 MonPlan requests failed"
+        assert http.ClientStubCtrl.request_count() == 6
+    }
+}

@@ -1,0 +1,239 @@
+/// Brings the units table in line with a handbook scrape, and describes a scrape for reviewers.
+/// Ported from unitSync.service.ts, syncUnits.ts and describeUnitChanges.ts.
+namespace monstar.scripts
+
+/// A script that cannot go on, with the message it prints.
+@derive(Eq, Show)
+pub struct ScriptError { pub message: str }
+
+/// A unit as the scraper writes it. Files from before the sync existed have no handbook year, and
+/// null requisites for units without any.
+@derive(std.Json, Eq, Show)
+pub struct ScrapedUnit {
+    pub title: str,
+    pub level: i64,
+    pub credit_points: str,
+    pub school: str,
+    pub academic_org: str,
+    /// A JSON number, or a string in older files.
+    @std.Json(raw: true) pub sca_band: str,
+    pub handbook_year: Option<i64>,
+    pub offerings: Option<Vec<monstar.units.Offering>>,
+    pub requisites: Option<monstar.scraper.MergedRequisites>,
+}
+
+/// What a sync did, or would do when `written` is false.
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct SyncReport {
+    pub written: bool,
+    pub added: u64,
+    pub updated: u64,
+    pub discontinued: u64,
+    pub newly_discontinued: u64,
+}
+
+/// Everything loaded before the sync recorded years came from the 2024 handbook.
+priv const FIRST_IMPORT_YEAR: i64 = 2024
+
+/// GitHub caps a pull request body at 65,536 characters.
+priv const MAX_LISTED: u64 = 200
+
+priv fn rules_of(groups: Vec<monstar.scraper.Group>) -> Vec<monstar.units.Requisite> {
+    [monstar.units.Requisite { num_req: .Some(g.num_req), units: g.units.clone() } for g in groups]
+}
+
+/// The leading whole number of `text`, as `parseInt` reads it.
+priv fn leading_int(text: str) -> Option<i64> {
+    let t = text.trim().clone()
+    let end: u64 = 0
+    while end < t.len() && std.text.is_ascii_digit(t.byte(end)) { end += 1 }
+    (try std.num.parse_i64(t[0..end])).ok()
+}
+
+/// `u` with the fields the handbook owns taken from `scraped`. Reviews, ratings, tags and the AI
+/// overview are not among them, so a sync cannot touch those.
+priv fn with_handbook_fields(move u: monstar.units.Unit, code: str, scraped: ScrapedUnit) -> monstar.units.Unit
+    fails { ScriptError }
+{
+    let .Some(points) = leading_int(scraped.credit_points) else {
+        fail ScriptError { message: "$code has no credit points" }
+    }
+    // The handbook leaves stray whitespace around some titles
+    u.name = scraped.title.trim().clone()
+    u.level = scraped.level
+    u.credit_points = points
+    u.school = scraped.school.clone()
+    u.academic_org = scraped.academic_org.clone()
+    u.sca_band = scraped.sca_band.replace("\"", "")
+    if scraped.handbook_year is .Some(year) { u.handbook_year = .Some(year) }
+    if u.handbook_year is .None { u.handbook_year = .Some(FIRST_IMPORT_YEAR) }
+    u.offerings = scraped.offerings.clone() ?? []
+    let r = scraped.requisites.clone() ?? monstar.scraper.MergedRequisites {}
+    u.requisites = monstar.units.Requisites {
+        permission: r.permission,
+        prohibitions: r.prohibitions.clone(),
+        corequisites: rules_of(r.corequisites),
+        prerequisites: rules_of(r.prerequisites),
+        cp_required: r.cp_required,
+    }
+    u.discontinued = false
+    u
+}
+
+priv fn blank_unit(id: str, code: str) -> monstar.units.Unit {
+    monstar.units.Unit {
+        id: id.clone(), unit_code: code.clone(), name: "", reviews: "[]", level: 0, credit_points: 0,
+        school: "", academic_org: "", sca_band: "", requisites: monstar.units.Requisites {},
+        offerings: [], handbook_year: .None, tags: [], ai_overview: .None,
+    }
+}
+
+priv fn save_each(units: Vec<monstar.units.Unit>) needs { sql.Db } fails { sql.Error } {
+    for u in units { monstar.units.save(u)? }
+    let _ = sql"UPDATE units SET handbook_year = $FIRST_IMPORT_YEAR WHERE handbook_year IS NULL".exec()?
+}
+
+/// Syncs with a scrape keyed by unit code. Scraped units are updated or added. Units missing from
+/// the scrape are kept with everything on them: they lose their offerings and are marked
+/// discontinued. Nothing is ever deleted, and a scrape under 80% of the current catalogue is
+/// refused as broken. With `write` off it only reports what it would do.
+pub fn sync_units(scraped: Map<str, ScrapedUnit>, write: bool) -> SyncReport
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { ScriptError, monstar.Fail, sql.Error }
+{
+    let existing = monstar.units.find_all()?
+    let known: Map<str, monstar.units.Unit> = []
+    let current: u64 = 0
+    for u in existing {
+        if !u.discontinued { current += 1 }
+        known.insert(u.unit_code.clone(), u.clone())
+    }
+    if scraped.len() * 10 < current * 8 {
+        fail ScriptError { message: "The scrape has ${scraped.len()} units but the database has $current current ones. Refusing to sync." }
+    }
+
+    let report = SyncReport { written: write, added: 0, updated: 0, discontinued: 0, newly_discontinued: 0 }
+    let changed: Vec<monstar.units.Unit> = []
+    let in_handbook: Map<str, bool> = []
+    for key in scraped.keys_view() {
+        let .Some(unit) = scraped.get_view(key) else { continue }
+        let code = std.text.lower(key)
+        in_handbook.insert(code.clone(), true)
+        if known.get_cloned(code) is .Some(old) {
+            report.updated += 1
+            changed.push(with_handbook_fields(old.clone(), code, unit)?)
+        } else {
+            report.added += 1
+            changed.push(with_handbook_fields(blank_unit(monstar.new_id()?, code), code, unit)?)
+        }
+    }
+    for old in existing {
+        if in_handbook.contains(old.unit_code) { continue }
+        report.discontinued += 1
+        if !old.discontinued { report.newly_discontinued += 1 }
+        let gone = old.clone()
+        gone.offerings = []
+        gone.discontinued = true
+        changed.push(move gone)
+    }
+
+    if write {
+        sql.tx_write(|mut tx: sql.Tx| -> () {
+            provide { sql.InTx(tx.id()) } { save_each(changed)? }
+        })?
+    }
+    report
+}
+
+/// The scrape in the JSON file at `path`.
+pub fn read_scrape(path: str) -> Map<str, ScrapedUnit> needs { std.sys.Fs } fails { ScriptError } {
+    let text = std.sys.Fs.read_text(path) catch { _ => fail ScriptError { message: "Could not read $path" } }
+    std.json.decode<Map<str, ScrapedUnit>>(text) catch {
+        e => fail ScriptError { message: "$path is not a unit scrape: ${std.text.show(e)}" }
+    }
+}
+
+/// Syncs with the scrape file at `path`; the `sync:units` script.
+pub fn sync_units_file(path: str, write: bool) -> SyncReport
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random }
+    fails { ScriptError, monstar.Fail, sql.Error }
+{
+    sync_units(read_scrape(path)?, write)?
+}
+
+/// The handbook year of the first unit.
+priv fn year_of(scrape: Map<str, ScrapedUnit>) -> i64 {
+    let units = scrape.values_view()
+    if units.len() == 0 { return FIRST_IMPORT_YEAR }
+    units[0].handbook_year ?? FIRST_IMPORT_YEAR
+}
+
+priv fn title_in(scrape: Map<str, ScrapedUnit>, code: str) -> str {
+    let .Some(u) = scrape.get_view(code) else { return "" }
+    u.title.trim().clone()
+}
+
+/// The codes in `a` that `b` lacks, in the order of `a`.
+priv fn only_in(a: Map<str, ScrapedUnit>, b: Map<str, ScrapedUnit>) -> Vec<str> {
+    let out: Vec<str> = []
+    for code in a.keys_view() {
+        if !b.contains(code) { out.push(code.clone()) }
+    }
+    out
+}
+
+/// A collapsed Markdown list; nothing when `lines` is empty.
+priv fn push_list(mut out: Vec<str>, title: str, lines: Vec<str>) {
+    if lines.len() == 0 { return }
+    out.push("<details><summary>$title (${lines.len()})</summary>")
+    out.push("")
+    for i in 0..lines.len() {
+        if i < MAX_LISTED { out.push("- ${lines[i]}") }
+    }
+    if lines.len() > MAX_LISTED { out.push("- and ${lines.len() - MAX_LISTED} more") }
+    out.push("")
+    out.push("</details>")
+    out.push("")
+}
+
+/// What a new scrape changes relative to the last one, in Markdown: the body of the refresh pull
+/// request, written for its reviewer.
+pub fn describe_changes(before: Map<str, ScrapedUnit>, after: Map<str, ScrapedUnit>) -> str {
+    let added = only_in(after, before)
+    let gone = only_in(before, after)
+    let renamed: Vec<str> = []
+    let offerings: u64 = 0
+    let requisites: u64 = 0
+    for code in after.keys_view() {
+        let .Some(old) = before.get_view(code) else { continue }
+        let .Some(now_unit) = after.get_view(code) else { continue }
+        if old.title.trim() != now_unit.title.trim() { renamed.push(code.clone()) }
+        if old.offerings != now_unit.offerings { offerings += 1 }
+        if old.requisites != now_unit.requisites { requisites += 1 }
+    }
+    let out: Vec<str> = [
+        "Unit data from the ${year_of(after)} handbook. It replaces data from the ${year_of(before)} handbook.",
+        "",
+        "Merging this runs the \"Sync unit data\" workflow, which writes the data to production. Units are updated or added by unit code. Units that are gone from the handbook are kept with their reviews and marked discontinued.",
+        "",
+        "| Change | Units |",
+        "|---|---|",
+        "| In this scrape | ${after.len()} |",
+        "| Added | ${added.len()} |",
+        "| Gone from the handbook | ${gone.len()} |",
+        "| Renamed | ${renamed.len()} |",
+        "| Offerings changed | $offerings |",
+        "| Requisites changed | $requisites |",
+        "",
+    ]
+    push_list(mut out, "Units gone from the handbook", ["$code ${title_in(before, code)}" for code in gone])
+    push_list(mut out, "Added units", ["$code ${title_in(after, code)}" for code in added])
+    push_list(mut out, "Renamed units", ["$code: \"${title_in(before, code)}\" is now \"${title_in(after, code)}\"" for code in renamed])
+    std.text.join(out, "\n")
+}
+
+/// `describe_changes` over two scrape files; the `describeUnitChanges` script.
+pub fn describe_changes_files(before: str, after: str) -> str needs { std.sys.Fs } fails { ScriptError } {
+    describe_changes(read_scrape(before)?, read_scrape(after)?)
+}

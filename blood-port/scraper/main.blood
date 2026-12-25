@@ -1,0 +1,24 @@
+/// The scraper's command line, minus the argument parsing. Ported from main.go.
+namespace monstar.scraper
+
+/// Runs one step in the working folder `dir` (`data` in the original). `choice` is `scrape`,
+/// `format` or `process`; `content` is `units`, `courses`, `aos` or, to scrape only,
+/// `requisites`. A full refresh is: scrape units, format units, scrape requisites, process units.
+pub fn main_scrape(choice: str, content: str, dir: str)
+    needs { http.Client, std.sys.Fs, std.sys.Clock }
+    fails { ScrapeError }
+{
+    std.sys.Fs.make_dir_all(dir) catch { _ => fail stop("Could not create $dir") }
+    let _ = load_content_splits(dir)?
+    if choice == "scrape" {
+        if content == "requisites" { scrape_requisites(dir)? } else { scrape_category(dir, content)? }
+    } else if choice == "format" {
+        if content == "units" {
+            format_units_file(dir)?
+        } else if content == "aos" || content == "courses" {
+            format_structures_file(dir, content)?
+        } else { fail stop("Cannot format $content") }
+    } else if choice == "process" {
+        process_units_file(dir)?
+    } else { fail stop("$choice is not scrape, format or process") }
+}

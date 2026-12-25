@@ -1,0 +1,101 @@
+/// Asks MonPlan which requisites units have. Ported from scrape/requisites.go: MonPlan has no
+/// lookup, so each unit is put alone into a study plan and the plan's errors are read back.
+namespace monstar.scraper
+
+priv const MONPLAN_URL: str = "https://mscv.apps.monash.edu"
+priv const MONPLAN_ATTEMPTS: u64 = 3
+priv const RETRY_SECONDS: i64 = 10
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct PlanUnit { placeholder: bool, unit_code: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct PlanPeriod {
+    code: str,
+    intermission: bool,
+    study_abroad: bool,
+    units: Vec<PlanUnit>,
+    year: i64,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Plan {
+    advanced_standing: Vec<str>,
+    @std.Json(raw: true) course_info: str,
+    international_student: bool,
+    start_year: i64,
+    teaching_periods: Vec<PlanPeriod>,
+}
+
+@derive(std.Json)
+priv struct DetectedYear { implementation_year: str = "" }
+
+/// The study plan that holds only `codes`, as MonPlan's request body.
+pub fn plan_body(codes: Vec<str>, year: i64) -> str {
+    let units: Vec<PlanUnit> = [PlanUnit { placeholder: false, unit_code: code.clone() } for code in codes]
+    let period = PlanPeriod { code: "S1-01", intermission: false, study_abroad: false, units, year }
+    std.json.encode(Plan {
+        advanced_standing: [],
+        course_info: "{}",
+        international_student: false,
+        start_year: year,
+        teaching_periods: [period],
+    })
+}
+
+/// MonPlan's answer for each list of codes. A failed request is tried three times in all, ten
+/// seconds apart. One that still fails stops the scrape: that unit would come out with no
+/// requisites, and the next sync would wipe the ones it has.
+pub fn fetch_requisites(lists: Vec<Vec<str>>, year: i64) -> Vec<std.json.Value>
+    needs { http.Client, std.sys.Clock }
+    fails { ScrapeError }
+{
+    let out: Vec<std.json.Value> = []
+    let left: Vec<Vec<str>> = lists.clone()
+    for attempt in 0..MONPLAN_ATTEMPTS {
+        if left.len() == 0 { break }
+        if attempt > 0 { std.time.sleep(std.time.seconds(RETRY_SECONDS)) }
+        let reqs: Vec<http.ClientRequest> = []
+        for codes in left {
+            reqs.push(http.ClientRequest.post(MONPLAN_URL)
+                .with_json_body(plan_body(codes, year))
+                .with_timeout(http.ClientTimeout { total_ms: 60_000 }))
+        }
+        let answers = http.Client.execute_all(reqs, WORKERS)
+        let failed: Vec<Vec<str>> = []
+        for i in 0..answers.len() {
+            let answer: Option<std.json.Value> = match answers[i] {
+                .Ok(res) => if res.status == 200 {
+                    (try std.json.decode_bytes<std.json.Value>(res.bytes())).ok()
+                } else { .None },
+                .Err(_) => .None,
+            }
+            if answer is .Some(v) { out.push(v.clone()) } else { failed.push(left[i].clone()) }
+        }
+        left = move failed
+    }
+    if left.len() > 0 { fail stop("${left.len()} of ${lists.len()} MonPlan requests failed") }
+    out
+}
+
+/// Scrapes `raw_prerequisites.json` and `raw_prohibitions.json`. Needs the files the unit
+/// formatter writes.
+pub fn scrape_requisites(dir: str)
+    needs { http.Client, std.sys.Fs, std.sys.Clock }
+    fails { ScrapeError }
+{
+    let splits = load_content_splits(dir)?
+    let detected = read_json<DetectedYear>("$dir/detected_year.json") ?? DetectedYear {}
+    let year = std.num.parse_i64(detected.implementation_year) ?? 0
+    if year == 0 { fail stop("Could not load the detected year. Run the unit formatter first.") }
+
+    let alone: Vec<Vec<str>> = []
+    for code in splits.units { alone.push([code.clone()]) }
+    write_file("$dir/raw_prerequisites.json", std.json.encode(fetch_requisites(alone, year)?))?
+
+    let candidates = read_json<Vec<Vec<str>>>("$dir/prohibition_candidates.json")?
+    write_file("$dir/raw_prohibitions.json", std.json.encode(fetch_requisites(candidates, year)?))?
+}

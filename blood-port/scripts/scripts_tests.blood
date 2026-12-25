@@ -1,0 +1,120 @@
+/// Unit sync, sitemaps and seeding against an in-memory database and folder.
+namespace monstar.scripts
+
+priv fn new_seed_count() -> std.sync.Shared<std.sync.Mutex<u64>> { std.sync.Shared.new_mutex<u64>(0) }
+
+/// `Random.Fixed` repeats itself; ids made in one test must differ.
+priv layer CountingRandom: std.sys.Random {
+    let calls: std.sync.Shared<std.sync.Mutex<u64>> = new_seed_count()
+
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let seed = calls.with_mutex(|mut c: u64| -> u64 {
+            c += 1
+            c
+        })
+        std.rand.stream_bytes(seed, n)
+    }
+}
+
+priv const SCRAPE: str = r#"{
+    "FIT1008": {"title": "Algorithms ", "level": 1, "credit_points": "6", "school": "IT", "academic_org": "Software", "sca_band": 2, "handbook_year": 2027, "offerings": [{"location": "Clayton", "mode": "On", "name": "S1", "period": "First semester"}], "requisites": {"permission": false, "prohibitions": ["FIT1054"], "corequisites": [], "prerequisites": [{"NumReq": 1, "units": ["FIT1045"]}], "cp_required": 0}},
+    "FIT1045": {"title": "Programming", "level": 1, "credit_points": "6", "school": "IT", "academic_org": "Software", "sca_band": "2", "offerings": null, "requisites": null}
+}"#
+
+priv fn scrape() -> Map<str, ScrapedUnit> fails { std.json.Bad } { std.json.decode<Map<str, ScrapedUnit>>(SCRAPE)? }
+
+test "a sync updates, adds and retires units but never deletes" {
+    provide { std.sys.Clock.Fixed, CountingRandom, sql.sqlite.Memory } {
+        monstar.db.init()?
+        let old = monstar.units.sample("a1", "FIT1008", "Old name")
+        old.avg_overall_rating = 4.5
+        old.tags = ["most-reviews"]
+        monstar.units.save(old)?
+        let gone = monstar.units.sample("a2", "FIT9999", "Gone")
+        gone.offerings = [monstar.units.Offering { location: "Clayton", mode: "On", name: "S1", period: "First semester" }]
+        monstar.units.save(gone)?
+
+        let dry = sync_units(scrape()?, false)?
+        assert dry == SyncReport { written: false, added: 1, updated: 1, discontinued: 1, newly_discontinued: 1 }
+        assert monstar.units.find_all()?.len() == 2
+
+        assert sync_units(scrape()?, true)?.written
+        let .Some(u) = monstar.units.find_by_code("fit1008")? else { fail ScriptError { message: "fit1008 is missing" } }
+        assert u.id == "a1" && u.name == "Algorithms" && u.sca_band == "2"
+        assert u.avg_overall_rating == 4.5 && u.tags == ["most-reviews"]
+        assert u.requisites.prohibitions == ["FIT1054"] && u.offerings.len() == 1
+        let .Some(g) = monstar.units.find_by_code("fit9999")? else { fail ScriptError { message: "fit9999 is missing" } }
+        assert g.discontinued && g.offerings.len() == 0
+        assert (g.handbook_year ?? 0) == 2024
+        assert sync_units(scrape()?, true)?.newly_discontinued == 0
+    }
+}
+
+test "a scrape under 80% of the catalogue is refused" {
+    provide { std.sys.Clock.Fixed, CountingRandom, sql.sqlite.Memory } {
+        monstar.db.init()?
+        monstar.units.save(monstar.units.sample("a1", "FIT1001", "One"))?
+        monstar.units.save(monstar.units.sample("a2", "FIT1002", "Two"))?
+        monstar.units.save(monstar.units.sample("a3", "FIT1003", "Three"))?
+        let message = try {
+            let _ = sync_units(scrape()?, true)?
+            ""
+        } catch {
+            ScriptError { message } => message,
+            _ => "another failure",
+        }
+        assert message == "The scrape has 2 units but the database has 3 current ones. Refusing to sync."
+        assert monstar.units.find_all()?.len() == 3
+    }
+}
+
+test "changes are described in Markdown" {
+    let after = scrape()?
+    let before = std.json.decode<Map<str, ScrapedUnit>>(SCRAPE.replace("Algorithms ", "Algos").replace("FIT1045\": {", "FIT1000\": {"))?
+    let text = describe_changes(before, after)
+    assert text.starts_with("Unit data from the 2027 handbook. It replaces data from the 2027 handbook.\n\nMerging this")
+    assert text.contains("| Added | 1 |\n| Gone from the handbook | 1 |\n| Renamed | 1 |\n| Offerings changed | 0 |")
+    assert text.contains("- FIT1008: \"Algos\" is now \"Algorithms\"")
+    assert text.contains("<details><summary>Units gone from the handbook (1)</summary>\n\n- FIT1000 Programming\n\n</details>")
+}
+
+test "units are split over sitemaps by first letter" {
+    let files = sitemap_files(["acb1020", "fit1008", "mat1830", "psy1011"], "2026-01-02")
+    assert files.len() == 5
+    assert files[0].xml.contains("<loc>https://monstar.wired.org.au/</loc>\n    <changefreq>weekly</changefreq>\n    <priority>1</priority>\n    <lastmod>2026-01-02</lastmod>")
+    assert files[1].xml.contains("/unit/fit1008</loc>") && !files[1].xml.contains("mat1830")
+    assert files[2].xml.contains("/unit/mat1830</loc>")
+    assert files[3].xml.contains("/unit/psy1011</loc>")
+    assert files[4].name == "sitemap-index.xml" && files[4].xml.contains("/sitemap-units-n-z.xml</loc>")
+}
+
+test "fixtures in Mongo extended JSON load without secrets" {
+    provide { std.sys.MemFs, sql.sqlite.Memory } {
+        monstar.db.init()?
+        std.sys.Fs.make_dir_all("fixtures")?
+        std.sys.write_text("fixtures/units.json", r#"[{"_id":{"$oid":"u1"},"unitCode":"fit1008","name":"Algorithms","reviews":[{"$oid":"r1"}],"avgOverallRating":4,"level":1,"creditPoints":6,"school":"IT","academicOrg":"Software","scaBand":"2","requisites":null,"offerings":[{"location":"Clayton","mode":"On","name":"S1","period":"First semester","_id":{"$oid":"o1"}}],"tags":["most-reviews"],"aiOverview":{"summary":"Good","generatedAt":{"$date":"2025-09-22T11:29:24.907Z"},"model":"m","totalReviewsConsidered":1,"reviewSampleSize":1}}]"#)?
+        std.sys.write_text("fixtures/users.json", r#"[{"_id":{"$oid":"p1"},"email":"a@example.com","username":"a","admin":true,"verified":true,"password":"not stored","likedReviews":[{"$oid":"r1"}]}]"#)?
+        std.sys.write_text("fixtures/reviews.json", r#"[{"_id":{"$oid":"r1"},"title":"T","semester":1,"year":2024,"grade":0,"overallRating":4,"relevancyRating":3.5,"facultyRating":4,"contentRating":4,"description":"D","likes":1,"dislikes":0,"unit":{"$oid":"u1"},"author":{"$oid":"p1"},"createdAt":{"$date":"2025-02-08T02:36:18.548Z"},"updatedAt":{"$date":"2025-02-08T02:36:18.548Z"}}]"#)?
+        assert seed_fixtures("fixtures")? == SeedReport { units: 1, users: 1, reviews: 1 }
+        let .Some(u) = monstar.units.find_by_code("fit1008")? else { fail ScriptError { message: "fit1008 is missing" } }
+        assert u.reviews == "[\"r1\"]" && u.offerings.len() == 1
+        assert u.ai_overview is .Some(ai) && ai.generated_at == "2025-09-22T11:29:24.907Z"
+        assert sql"SELECT created_at FROM reviews".scalar<i64>()? == 1_738_982_178_548
+        assert sql"SELECT kind FROM reactions".scalar<str>()? == "like"
+    }
+}
+
+test "the development seed is repeatable and leaves data alone" {
+    provide { std.sys.Clock.Fixed, CountingRandom, std.sys.MemFs, sql.sqlite.Memory } {
+        monstar.db.init()?
+        std.sys.write_text("units.json", SCRAPE)?
+        let .Some(report) = seed_dev_database("units.json", false, 7)? else { fail ScriptError { message: "nothing was seeded" } }
+        assert report.units == 2 && report.users == 12
+        assert report.reviews >= 4 && report.reviews <= 16
+        assert sql"SELECT count(*) FROM users WHERE admin = 1".scalar<i64>()? == 1
+        assert sql"SELECT count(*) FROM units WHERE tags LIKE '%most-reviews%'".scalar<i64>()? == 1
+        assert seed_dev_database("units.json", false, 7)? is .None
+        assert seed_dev_database("units.json", true, 7)? is .Some(_)
+        assert sql"SELECT count(*) FROM users".scalar<i64>()? == 12
+    }
+}

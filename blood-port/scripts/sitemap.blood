@@ -1,0 +1,83 @@
+/// The site's sitemaps. Ported from generateSitemap.ts.
+namespace monstar.scripts
+
+priv const SITE_URL: str = "https://monstar.wired.org.au"
+
+/// A generated file: its name and its text.
+@derive(Eq, Show)
+pub struct SitemapFile {
+    pub name: str,
+    pub xml: str,
+}
+
+@derive(sql.Row)
+priv struct CodeRow { unit_code: str }
+
+priv fn push_url(mut xml: str, path: str, changefreq: str, priority: str, today: str) {
+    xml.push("  <url>\n    <loc>$SITE_URL$path</loc>\n    <changefreq>$changefreq</changefreq>\n")
+    xml.push("    <priority>$priority</priority>\n    <lastmod>$today</lastmod>\n  </url>\n")
+}
+
+priv fn open_urlset() -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+}
+
+priv fn static_sitemap(today: str) -> str {
+    let xml = open_urlset()
+    push_url(mut xml, "/", "weekly", "1", today)
+    push_url(mut xml, "/list", "daily", "0.8", today)
+    push_url(mut xml, "/jobs", "daily", "0.8", today)
+    push_url(mut xml, "/about", "monthly", "0.6", today)
+    push_url(mut xml, "/terms-and-conditions", "monthly", "0.5", today)
+    push_url(mut xml, "/map", "weekly", "0.7", today)
+    xml.push("</urlset>")
+    xml
+}
+
+/// Unit pages whose code starts with a letter from `first` to `last`.
+priv fn unit_sitemap(codes: Vec<str>, first: u8, last: u8, today: str) -> str {
+    let xml = open_urlset()
+    for code in codes {
+        if code.len() == 0 { continue }
+        let letter = std.text.ascii_lower(code.byte(0))
+        if letter >= first && letter <= last {
+            push_url(mut xml, "/unit/${std.text.lower(code)}", "weekly", "0.7", today)
+        }
+    }
+    xml.push("</urlset>")
+    xml
+}
+
+/// Every sitemap for the units in `codes`, the index last. `today` is `YYYY-MM-DD`.
+pub fn sitemap_files(codes: Vec<str>, today: str) -> Vec<SitemapFile> {
+    let files: Vec<SitemapFile> = [
+        SitemapFile { name: "sitemap-static.xml", xml: static_sitemap(today) },
+        SitemapFile { name: "sitemap-units-a-f.xml", xml: unit_sitemap(codes, 'a', 'f', today) },
+        SitemapFile { name: "sitemap-units-g-m.xml", xml: unit_sitemap(codes, 'g', 'm', today) },
+        SitemapFile { name: "sitemap-units-n-z.xml", xml: unit_sitemap(codes, 'n', 'z', today) },
+    ]
+    let index = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+    for f in files {
+        index.push("  <sitemap>\n    <loc>$SITE_URL/${f.name}</loc>\n    <lastmod>$today</lastmod>\n  </sitemap>\n")
+    }
+    index.push("</sitemapindex>")
+    files.push(SitemapFile { name: "sitemap-index.xml", xml: move index })
+    files
+}
+
+/// Writes the sitemaps of the units in the database into the folder `dir`; returns how many units
+/// they cover.
+pub fn generate_sitemaps(dir: str) -> u64
+    needs { sql.Db, std.sys.Fs, std.sys.Clock }
+    fails { ScriptError, sql.Error }
+{
+    let rows = sql"SELECT unit_code FROM units ORDER BY unit_code".query_as<CodeRow>()?
+    let codes: Vec<str> = [r.unit_code.clone() for r in rows]
+    let today = std.time.format_date(std.time.utc(std.time.Timestamp { ns: std.time.wall_ns() }).date)
+    for f in sitemap_files(codes, today) {
+        std.sys.write_text("$dir/${f.name}", f.xml) catch {
+            _ => fail ScriptError { message: "Could not write ${f.name}" }
+        }
+    }
+    codes.len()
+}
