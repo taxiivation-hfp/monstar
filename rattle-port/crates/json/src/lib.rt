@@ -166,12 +166,7 @@ fn value(tree: Tree) -> Option<Value>
     ensures { (it : specs.Value) → result ≡ Some it → specs.value_in tree ≡ Some it }
 {
     match tree {
-        Tree::Word(word) => match word.as_slice() {
-            b"null" => Some(Value::Null),
-            b"true" => Some(Value::Bool(true)),
-            b"false" => Some(Value::Bool(false)),
-            _ => Some(Value::Number(String::from_utf8(word).ok()?.parse::<f64>().ok()?)),
-        },
+        Tree::Word(word) => word_value(word),
         Tree::Text(text) => Some(Value::String(String::from_utf8(text).ok()?)),
         Tree::Branch { is_object: false, keys: _, items } => {
             let mut all = Vec::new();
@@ -193,6 +188,22 @@ fn value(tree: Tree) -> Option<Value>
             Some(Value::Object(keep_last(fields)))
         }
     }
+}
+
+fn word_value(word: Vec<u8>) -> Option<Value>
+    ensures { (it : specs.Value) → result ≡ Some it → specs.value_in (specs.word word) ≡ Some it }
+{
+    if word.as_slice() == b"null" {
+        return Some(Value::Null);
+    }
+    if word.as_slice() == b"true" {
+        return Some(Value::Bool(true));
+    }
+    if word.as_slice() == b"false" {
+        return Some(Value::Bool(false));
+    }
+    let text = String::from_utf8(word).ok()?;
+    Some(Value::Number(text.as_str().parse::<f64>().ok()?))
 }
 
 /// Leaves each key once, at its first place and with its last value. `keeps-last` and `comes-once` in `specs/Laws.antt` say

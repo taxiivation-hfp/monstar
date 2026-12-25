@@ -2,7 +2,8 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Numbers.FloatText use binary64, float_of
 from Rattle.core.specs.Traits.Cmp use is_eq, list_cmp, nat_cmp
-from Rattle.documents.specs use Tree, Trees, branch, more, nil, quote, same as same_text, word
+from Rattle.documents.specs use Tree, Trees, branch, more, nil, quote, same as same_text
+pub from Rattle.documents.specs use word
 from RattleIeee.Float use Float
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌

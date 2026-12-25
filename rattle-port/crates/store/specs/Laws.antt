@@ -61,7 +61,9 @@ pub kept : (x : Float) → is_level x (float_as_unsigned 64 x) ≡ true
     → (n : ℕ) → n < 2 ^ 32 → eqb (float_as_unsigned 64 x) n ≡ is_level x n
 kept x is n small =
     by-truth
-      (λ same. ap (is_level x) (sym (grind_qf only same)) ∙ is)
+      (λ same.
+        let whole : float_as_unsigned 64 x ≡ n = grind_qf only same in
+        ap (is_level x) (sym whole) ∙ is)
       (λ level. grind_qf only (cut x n small level))
 
 -- And if not, then no level equals it.

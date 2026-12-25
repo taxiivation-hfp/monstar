@@ -4,10 +4,16 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use with_lists
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
-from Rattle.documents.specs use same as same_text
-from RattleGenerated.Prelude use List, [], refl, ℕ, ◌∷◌, ◌≡◌
+from Rattle.documents.specs use Tree, branch, same as same_text, trees, word
+from Rattle.json.crate.needs use tree-returns-goal
+from Rattle.json.specs use
+    ShowFields, ShowValues, Shows, Value, array, boolean, chars, fields, keys, null, number, object, values
+from RattleGenerated.Prelude use Bool, List, [], cond, inl, inr, refl, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from RattleIeee.Float use Float
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from text.TextBytes use bytes
 
 pub eq-is-same : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ same_text xs ys
 eq-is-same [] [] = refl
@@ -16,3 +22,58 @@ eq-is-same (x ∷ xs) [] = refl
 eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
 
 pub ruleset default_tactic = (with_lists, append-nil, append_assoc, drop_next, drop_of_length-le, eq-is-same)
+
+-- ---- What a loop over the parts shows of the whole
+
+show-array : (v : Value) (t : Tree) (all left : List Value) (names : List (List ℕ)) (items : List Tree)
+    → v ≡ array (values all)
+    → t ≡ branch false names (trees items)
+    → names ≡ []
+    → left ≡ []
+    → ((rest : List Tree) → ShowValues (values left) (trees rest) → ShowValues (values all) (trees (items ++ rest)))
+    → Shows v t
+show-array v t all left names items is made none done so_far =
+    let start : ShowValues (values left) (trees []) = subst (λ it. ShowValues (values it) (trees [])) (sym done) refl in
+    let shown = subst (λ it. ShowValues (values all) (trees it)) (append-nil items) (so_far [] start) in
+    subst (λ it. Shows it t) (sym is) (trees items, made ∙ ap (λ it. branch false it (trees items)) none, shown)
+
+show-object : (v : Value) (t : Tree) (all left : List (List ℕ × Value)) (names : List (List ℕ)) (items : List Tree)
+    → v ≡ object (fields all)
+    → t ≡ branch true names (trees items)
+    → left ≡ []
+    → names ++ keys (fields left) ≡ keys (fields all)
+    → ((rest : List Tree) → ShowFields (fields left) (trees rest) → ShowFields (fields all) (trees (items ++ rest)))
+    → Shows v t
+show-object v t all left names items is made done named so_far =
+    let start : ShowFields (fields left) (trees []) = subst (λ it. ShowFields (fields it) (trees [])) (sym done) refl in
+    let shown = subst (λ it. ShowFields (fields all) (trees it)) (append-nil items) (so_far [] start) in
+    let same : names ≡ keys (fields all) =
+      sym (append-nil names) ∙ ap (λ it. names ++ keys (fields it)) (sym done) ∙ named in
+    subst (λ it. Shows it t) (sym is) (trees items, made ∙ ap (λ it. branch true it (trees items)) same, shown)
+
+show-as : (v other : Value) (t : Tree) → v ≡ other → Shows other t → Shows v t
+show-as v other t is shown = subst (λ it. Shows it t) (sym is) shown
+
+pub tree-returns {𝓁} : tree-returns-goal {𝓁}
+tree-returns known = elim known.match-value.branch [
+  | inl h ↦
+      show-as _ null _ h.in-Null.is (grind_qf (h.value-is, h.to_vec.ensures.value))
+  | inr (inl h) ↦
+      show-as _ (boolean h.in-Bool.field-0) _ h.in-Bool.is
+        (h.value-is ∙ elim h.if-value.branch [
+          | inl b ↦ grind_qf (b.value-is, b.if-value.is, b.to_vec-then-value.ensures.value)
+          | inr b ↦ grind_qf (b.value-is, b.if-value.is, b.to_vec-else-value.ensures.value)
+        ])
+  | inr (inr (inl h)) ↦
+      show-as _ (number h.in-Number.field-0) _ h.in-Number.is (h.into_bytes.result, h.value-is)
+  | inr (inr (inr (inl h))) ↦
+      show-as _ (chars h.in-String.field-0) _ h.in-String.is
+        (grind_qf (h.value-is, h.to_vec-in-String.ensures.value, h.as_bytes.ensures.same))
+  | inr (inr (inr (inr (inl h)))) ↦
+      show-array _ _ _ h.loop-item.item-iterator h.new.result h.loop-item.items h.in-Array.is h.value-is
+        h.new.ensures.value (grind_qf (h.next.ensures.value, h.in-None.is)) h.loop-item.invariant
+  | inr (inr (inr (inr (inr h)))) ↦
+      show-object _ _ _ h.loop-field.field-iterator h.loop-field.keys h.loop-field.items h.in-Object.is h.value-is
+        (grind_qf (h.next-in-Object.ensures.value, h.in-None-next.is)) h.loop-field.invariant.0
+        h.loop-field.invariant.1
+]
