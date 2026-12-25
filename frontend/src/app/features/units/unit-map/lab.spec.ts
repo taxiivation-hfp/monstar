@@ -29,7 +29,7 @@ describe('LAB unit map', () => {
       for (let i = 0; i < 10; i++) { fixture.detectChanges(); await new Promise((r) => setTimeout(r, 100)); }
       window.onerror = old;
       const el = fixture.nativeElement as HTMLElement;
-      const nodes = [...el.querySelectorAll('g.nodes > g')].map((g) => `${g.textContent?.trim()}@${g.getAttribute('transform')}`);
+      const nodes = Array.from(el.querySelectorAll('g.nodes > g')).map((g) => `${g.textContent?.trim()}@${g.getAttribute('transform')}`);
       const links = el.querySelectorAll('g.link-group').length;
       console.log('LAB ' + name + ' error=' + error + ' links=' + links + ' nodes=' + JSON.stringify(nodes));
       expect(true).toBeTrue();
