@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.requisites.crate.given use
+    codes-insert-given, codes-less-given, codes-prohibitions-given, codes-same-given, codes-sorted_units-given,
+    scan-colon-given, scan-copy-given, scan-cut-given, scan-has_code-given, scan-named_units-given, scan-number-given,
+    scan-replace_or-given, scan-trim-given, scan-unit_list-given
+from Rattle.requisites.specs use
+    arrange, before, cut, digits, gather, has_code, insert, less, named_units, number, place, prohibitions, replace_or,
+    same, scan, trim_all, trim_back, trim_front, unit_list, units_among
+from Rattle.requisites.specs.Steps use glue
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+
+abbrev pub scan-copy {𝓁} : scan-copy-given {𝓁, _}
+scan-copy = record {
+  loop-byte = λ now. now.all ++ now.byte-iterator ≡ now.text.now;
+}
+
+abbrev pub scan-has_code {𝓁} : scan-has_code-given {𝓁, _}
+scan-has_code = record {
+  loop-i = λ now. (now.i ≤ length now.text.now) × (has_code (drop now.i now.text.now) ≡ has_code now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub scan-named_units {𝓁} : scan-named_units-given {𝓁, _}
+scan-named_units = record {
+  loop-i = λ now.
+      (now.i ≤ length now.text.now) × (now.found ++ scan 0 (drop now.i now.text.now) ≡ named_units now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+-- `left` more digits may follow those in `value`.
+abbrev pub scan-number {𝓁} : scan-number-given {𝓁, _}
+scan-number = record {
+  loop-i = λ now. (now.i ≤ length now.text.now) × (number (drop now.i now.text.now) ≡ number now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+  loop-left = λ now.
+      (now.i ≤ length now.text.now) × (digits now.left now.value (drop now.i now.text.now) ≡ number now.text.now)
+      × (((now.left ≡ 3) × (now.value ≡ 0)) ⊎ ((now.left ≡ 2) × (now.value < 10))
+          ⊎ ((now.left ≡ 1) × (now.value < 100)) ⊎ ((now.left ≡ 0) × (now.value < 1000)));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub scan-colon {𝓁} : scan-colon-given {𝓁, _}
+scan-colon = record {
+  loop-i = λ now.
+      (now.i ≤ length now.text.now) × (now.i + length (before (drop now.i now.text.now)) ≡ length (before now.text.now));
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub scan-replace_or {𝓁} : scan-replace_or-given {𝓁, _}
+scan-replace_or = record {
+  loop-i = λ now.
+      (now.i ≤ length now.text.now) × (now.all ++ replace_or (drop now.i now.text.now) ≡ replace_or now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub scan-cut {𝓁} : scan-cut-given {𝓁, _}
+scan-cut = record {
+  loop-i = λ now.
+      (now.i ≤ length now.text.now) × (now.parts ++ glue now.part (cut (drop now.i now.text.now)) ≡ cut now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub scan-trim {𝓁} : scan-trim-given {𝓁, _}
+scan-trim = record {
+  loop-start = λ now.
+      (now.start ≤ length now.text.now) × (trim_front (drop now.start now.text.now) ≡ trim_front now.text.now);
+  loop-start-measure = λ now. length now.text - now.start;
+  loop-end = λ now.
+      (now.start ≤ now.end) × (now.end ≤ length now.text.now)
+      × (trim_back (drop now.start (take now.end now.text.now)) ≡ trim_back (trim_front now.text.now));
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub scan-unit_list {𝓁} : scan-unit_list-given {𝓁, _}
+scan-unit_list = record {
+  loop-part = λ now. now.units ++ trim_all now.part-iterator ≡ unit_list now.text.now;
+}
+
+abbrev pub codes-less {𝓁} : codes-less-given {𝓁, _}
+codes-less = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now) × (now.i ≤ length now.b.now)
+      × (less (drop now.i now.a.now) (drop now.i now.b.now) ≡ less now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub codes-same {𝓁} : codes-same-given {𝓁, _}
+codes-same = record {
+  loop-i = λ now.
+      (length now.a.now ≡ length now.b.now) × (same (drop now.i now.a.now) (drop now.i now.b.now) ≡ same now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub codes-insert {𝓁} : codes-insert-given {𝓁, _}
+codes-insert = record {
+  loop-i = λ now.
+      (now.i ≤ length now.codes.old)
+      × (take now.i now.codes.old ++ insert now.code.now (drop now.i now.codes.old) ≡ insert now.code.now now.codes.old);
+  loop-i-measure = λ now. length now.codes - now.i;
+}
+
+abbrev pub codes-sorted_units {𝓁} : codes-sorted_units-given {𝓁, _}
+codes-sorted_units = record {
+  loop-item = λ now. arrange (units_among now.item-iterator) now.sorted ≡ arrange (units_among now.items.now) [];
+  loop-i = λ now.
+      (now.i ≤ length now.sorted)
+      × (take now.i now.sorted ++ place now.item.now (drop now.i now.sorted) ≡ place now.item.now now.sorted);
+  loop-i-measure = λ now. length now.sorted - now.i;
+}
+
+abbrev pub codes-prohibitions {𝓁} : codes-prohibitions-given {𝓁, _}
+codes-prohibitions = record {
+  loop-code = λ now.
+      gather now.unit.now (now.code-iterator ++ now.handbook.now) now.all
+      ≡ prohibitions now.unit.now (now.monplan.now ++ now.handbook.now);
+  loop-code-2 = λ now.
+      gather now.unit.now now.code-iterator now.all ≡ prohibitions now.unit.now (now.monplan.now ++ now.handbook.now);
+}

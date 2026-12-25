@@ -1,0 +1,274 @@
+-- What the loops of src/ rest on: one step of each.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.requisites.specs use
+    after, before, cut, digits, has_code, is_digit, is_space, less, number, onto, replace_or, same, scan, starts,
+    trim_back, unless_blank
+from Rattle.requisites.specs.Laws use cut-some
+from native.Bool use eqb, eqb-eq-false_iff, ltb
+from native.List use drop, drop-drop, drop-take, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+and-false : (b : Bool) → (b && false) ≡ false
+and-false true = refl
+and-false false = refl
+
+pub same-length : (xs ys : List ℕ) → length xs ≢ length ys → same xs ys ≡ false
+same-length [] [] h = absurd (h refl)
+same-length [] (y ∷ ys) h = refl
+same-length (x ∷ xs) [] h = refl
+same-length (x ∷ xs) (y ∷ ys) h =
+    ap (eqb x y &&◌) (same-length xs ys λ e. h (ap suc e)) ∙ and-false (eqb x y)
+
+pub less-end-left : (ys : List ℕ) → less [] ys ≡ ltb 0 (length ys)
+less-end-left [] = grind
+less-end-left (y ∷ ys) = grind
+
+pub some-at : (text : List ℕ) (i : ℕ) → i < length text → (x : ℕ) × (drop i text ≡ x ∷ drop (i + 1) text)
+some-at [] i h = absurd (omega h)
+some-at (x ∷ xs) zero h = (x, refl)
+some-at (x ∷ xs) (suc i) h =
+    let later = some-at xs i (omega h) in
+    let e : suc (i + 1) ≡ suc i + 1 = omega in
+    (later.0, later.1 ∙ ap (λ n. later.0 ∷ drop n (x ∷ xs)) e)
+
+-- ---- Around a colon
+
+pub take-before : (text : List ℕ) → take (length (before text)) text ≡ before text
+take-before [] = refl
+take-before (x ∷ xs) = go (eqb x 58) (take-before xs)
+  where
+    go : (b : Bool) → take (length (before xs)) xs ≡ before xs
+        → take (length (cond b [] (x ∷ before xs))) (x ∷ xs) ≡ cond b [] (x ∷ before xs)
+    go true h = refl
+    go false h = ap (x ∷◌) h
+
+past-before : (text : List ℕ) → drop (suc (length (before text))) text ≡ after text
+past-before [] = refl
+past-before (x ∷ xs) = go (eqb x 58) (past-before xs)
+  where
+    go : (b : Bool) → drop (suc (length (before xs))) xs ≡ after xs
+        → drop (suc (length (cond b [] (x ∷ before xs)))) (x ∷ xs) ≡ cond b xs (after xs)
+    go true h = refl
+    go false h = h
+
+pub drop-before : (text : List ℕ) → drop (length (before text) + 1) text ≡ after text
+drop-before text =
+    let e : length (before text) + 1 ≡ suc (length (before text)) = omega in
+    ap (λ n. drop n text) e ∙ past-before text
+
+-- ---- Codes
+
+pub starts-long : (text : List ℕ) → starts text ≡ true → 7 ≤ length text
+starts-long [] h = absurd (grind only (h))
+starts-long (a ∷ []) h = absurd (grind only (h))
+starts-long (a ∷ b ∷ []) h = absurd (grind only (h))
+starts-long (a ∷ b ∷ c ∷ []) h = absurd (grind only (h))
+starts-long (a ∷ b ∷ c ∷ d ∷ []) h = absurd (grind only (h))
+starts-long (a ∷ b ∷ c ∷ d ∷ e ∷ []) h = absurd (grind only (h))
+starts-long (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) h = absurd (grind only (h))
+starts-long (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ rest) h = omega only
+
+pub code-fits : (text : List ℕ) (i : ℕ) → i < length text → starts (drop i text) ≡ true → i + 7 ≤ length text
+code-fits [] i h fits = absurd (omega h)
+code-fits (x ∷ xs) zero h fits = omega only (starts-long (x ∷ xs) fits)
+code-fits (x ∷ xs) (suc i) h fits = go (length xs) (omega h) (λ below. code-fits xs i below fits)
+  where
+    go : (n : ℕ) → i < n → (i < n → i + 7 ≤ n) → suc i + 7 ≤ suc n
+    go n below later = omega only (later below)
+
+scan-skip : (n : ℕ) (xs : List ℕ) → scan n xs ≡ scan 0 (drop n xs)
+scan-skip zero xs = refl
+scan-skip (suc n) [] = refl
+scan-skip (suc n) (x ∷ xs) = scan-skip n xs
+
+scan-front : (xs : List ℕ) → starts xs ≡ true → scan 0 xs ≡ take 7 xs ∷ scan 0 (drop 7 xs)
+scan-front [] h = absurd (grind only (h))
+scan-front (x ∷ rest) h =
+    ap (λ b. cond b (take 7 (x ∷ rest) ∷ scan 6 rest) (scan 0 rest)) h
+    ∙ ap (take 7 (x ∷ rest) ∷◌) (scan-skip 6 rest)
+
+pub scan-hit : (text : List ℕ) (i : ℕ)
+    → starts (drop i text) ≡ true
+    → scan 0 (drop i text) ≡ take 7 (drop i text) ∷ scan 0 (drop (i + 7) text)
+scan-hit text i h =
+    scan-front (drop i text) h ∙ ap (λ rest. take 7 (drop i text) ∷ scan 0 rest) (drop-drop 7 i text)
+
+pub scan-miss : (text : List ℕ) (i : ℕ)
+    → i < length text
+    → starts (drop i text) ≡ false
+    → scan 0 (drop i text) ≡ scan 0 (drop (i + 1) text)
+scan-miss text i h no_code =
+    let here = some-at text i h in
+    let rest = drop (i + 1) text in
+    ap (scan 0) here.1
+    ∙ ap (λ b. cond b (take 7 (here.0 ∷ rest) ∷ scan 6 rest) (scan 0 rest)) (ap starts (sym here.1) ∙ no_code)
+
+pub code-between : (text : List ℕ) (i : ℕ) → drop i (take (i + 7) text) ≡ take 7 (drop i text)
+code-between text i =
+    let e : i + 7 - i ≡ 7 = omega in
+    drop-take i (i + 7) text ∙ ap (λ n. take n (drop i text)) e
+
+pub has-miss : (text : List ℕ) (i : ℕ)
+    → i < length text
+    → starts (drop i text) ≡ false
+    → has_code (drop i text) ≡ has_code (drop (i + 1) text)
+has-miss text i h no_code =
+    let here = some-at text i h in
+    ap has_code here.1
+    ∙ ap (λ b. b || has_code (drop (i + 1) text)) (ap starts (sym here.1) ∙ no_code)
+
+pub has-hit : (text : List ℕ) → starts text ≡ true → has_code text ≡ true
+has-hit [] h = absurd (grind only (h))
+has-hit (x ∷ rest) h = ap (λ b. b || has_code rest) h
+
+-- ---- Digits
+
+pub digits-step : (left value x : ℕ) (rest : List ℕ)
+    → 0 < left
+    → is_digit x ≡ true
+    → digits left value (x ∷ rest) ≡ digits (left - 1) (value * 10 + (x - 48)) rest
+digits-step zero value x rest h d = absurd (omega h)
+digits-step (suc left) value x rest h d =
+    let e : left ≡ suc left - 1 = omega in
+    ap (λ b. cond b (digits left (value * 10 + (x - 48)) rest) value) d
+    ∙ ap (λ n. digits n (value * 10 + (x - 48)) rest) e
+
+pub digits-zero : (left value : ℕ) (text : List ℕ) → left ≡ 0 → digits left value text ≡ value
+digits-zero zero value text h = refl
+digits-zero (suc left) value text h = absurd (omega h)
+
+pub digits-none : (left value : ℕ) → digits left value [] ≡ value
+digits-none zero value = refl
+digits-none (suc left) value = refl
+
+pub digits-other : (left value x : ℕ) (rest : List ℕ) → is_digit x ≡ false → digits left value (x ∷ rest) ≡ value
+digits-other zero value x rest h = refl
+digits-other (suc left) value x rest h = ap (λ b. cond b (digits left (value * 10 + (x - 48)) rest) value) h
+
+pub number-digits : (x : ℕ) (rest : List ℕ) → is_digit x ≡ true → number (x ∷ rest) ≡ digits 3 0 (x ∷ rest)
+number-digits x rest h =
+    let e : x - 48 ≡ 0 * 10 + (x - 48) = omega in
+    ap (λ b. cond b (digits 2 (x - 48) rest) (number rest)) h
+    ∙ ap (λ v. digits 2 v rest) e
+    ∙ sym (ap (λ b. cond b (digits 2 (0 * 10 + (x - 48)) rest) 0) h)
+
+-- ---- " or"
+
+off : (a b : ℕ) → a ≢ b → eqb a b ≡ false
+off a b h = (eqb-eq-false_iff a b).1 h
+
+pub replace-first : (x : ℕ) (ys : List ℕ) → x ≢ 32 → replace_or (x ∷ ys) ≡ x ∷ replace_or ys
+replace-first x [] h = refl
+replace-first x (y ∷ []) h = refl
+replace-first x (y ∷ z ∷ zs) h =
+    ap (λ b. cond (b && (eqb y 111 && eqb z 114)) (44 ∷ replace_or zs) (x ∷ replace_or (y ∷ z ∷ zs))) (off x 32 h)
+
+pub replace-second : (x y : ℕ) (zs : List ℕ) → y ≢ 111 → replace_or (x ∷ y ∷ zs) ≡ x ∷ replace_or (y ∷ zs)
+replace-second x y [] h = refl
+replace-second x y (z ∷ zs) h =
+    ap (λ b. cond (eqb x 32 && (b && eqb z 114)) (44 ∷ replace_or zs) (x ∷ replace_or (y ∷ z ∷ zs))) (off y 111 h)
+    ∙ ap (λ b. cond b (44 ∷ replace_or zs) (x ∷ replace_or (y ∷ z ∷ zs))) (and-false (eqb x 32))
+
+pub replace-third : (x y z : ℕ) (zs : List ℕ)
+    → z ≢ 114 → replace_or (x ∷ y ∷ z ∷ zs) ≡ x ∷ replace_or (y ∷ z ∷ zs)
+replace-third x y z zs h =
+    ap (λ b. cond (eqb x 32 && b) (44 ∷ replace_or zs) (x ∷ replace_or (y ∷ z ∷ zs)))
+      (ap (eqb y 111 &&◌) (off z 114 h) ∙ and-false (eqb y 111))
+    ∙ ap (λ b. cond b (44 ∷ replace_or zs) (x ∷ replace_or (y ∷ z ∷ zs))) (and-false (eqb x 32))
+
+pub replace-short : (x : ℕ) (ys : List ℕ) → length ys < 2 → replace_or (x ∷ ys) ≡ x ∷ replace_or ys
+replace-short x [] h = refl
+replace-short x (y ∷ []) h = refl
+replace-short x (y ∷ z ∷ zs) h = absurd (omega h)
+
+-- ---- ", "
+
+-- The parts of a text whose first bytes were read already.
+abbrev pub glue : List ℕ → List (List ℕ) → List (List ℕ)
+glue read [] = [ read ]
+glue read (part ∷ parts) = (read ++ part) ∷ parts
+
+pub glue-onto : (read : List ℕ) (x : ℕ) (parts : List (List ℕ)) → glue read (onto x parts) ≡ glue (read ++ [ x ]) parts
+glue-onto read x [] = refl
+glue-onto read x (part ∷ parts) = ap (λ p. p ∷ parts) (sym (append_assoc read [ x ] part))
+
+glue-nothing : (parts : List (List ℕ)) → 1 ≤ length parts → glue [] parts ≡ parts
+glue-nothing [] h = absurd (omega h)
+glue-nothing (part ∷ parts) h = refl
+
+pub glue-cut : (text : List ℕ) → glue [] (cut text) ≡ cut text
+glue-cut text = glue-nothing (cut text) (cut-some text)
+
+pub glue-end : (read : List ℕ) (parts : List (List ℕ)) → glue read ([] ∷ parts) ≡ read ∷ parts
+glue-end read parts = ap (λ p. p ∷ parts) (append-nil read)
+
+pub cut-first : (x : ℕ) (ys : List ℕ) → x ≢ 44 → cut (x ∷ ys) ≡ onto x (cut ys)
+cut-first x [] h = refl
+cut-first x (y ∷ ys) h =
+    ap (λ b. cond (b && eqb y 32) ([] ∷ cut ys) (onto x (cut (y ∷ ys)))) (off x 44 h)
+
+pub cut-second : (x y : ℕ) (ys : List ℕ) → y ≢ 32 → cut (x ∷ y ∷ ys) ≡ onto x (cut (y ∷ ys))
+cut-second x y ys h =
+    ap (λ b. cond (eqb x 44 && b) ([] ∷ cut ys) (onto x (cut (y ∷ ys)))) (off y 32 h)
+    ∙ ap (λ b. cond b ([] ∷ cut ys) (onto x (cut (y ∷ ys)))) (and-false (eqb x 44))
+
+pub cut-last : (x : ℕ) (ys : List ℕ) → length ys < 1 → cut (x ∷ ys) ≡ onto x (cut ys)
+cut-last x [] h = refl
+cut-last x (y ∷ ys) h = absurd (omega h)
+
+-- ---- Trimming. `text[start..end]` loses its last byte.
+
+split : (text : List ℕ) (start n : ℕ) {x : ℕ}
+    → start ≤ n
+    → get_elem? text n ≡ some x
+    → drop start (take (suc n) text) ≡ drop start (take n text) ++ [ x ]
+split [] start n h at = absurd (grind only (at))
+split (y ∷ ys) zero zero h at = grind only (at)
+split (y ∷ ys) zero (suc n) h at = ap (y ∷◌) (split ys zero n omega at)
+split (y ∷ ys) (suc start) zero h at = absurd (omega h)
+split (y ∷ ys) (suc start) (suc n) h at = split ys start n (omega h) at
+
+end-space : (xs : List ℕ) (x : ℕ) → is_space x ≡ true → trim_back (xs ++ [ x ]) ≡ trim_back xs
+end-space [] x h = ap (λ b. cond b [] [ x ]) h
+end-space (y ∷ ys) x h = ap (unless_blank y) (end-space ys x h)
+
+unless-some : (y : ℕ) (ys : List ℕ) (x : ℕ) → unless_blank y (ys ++ [ x ]) ≡ y ∷ (ys ++ [ x ])
+unless-some y [] x = refl
+unless-some y (z ∷ zs) x = refl
+
+end-other : (xs : List ℕ) (x : ℕ) → is_space x ≡ false → trim_back (xs ++ [ x ]) ≡ xs ++ [ x ]
+end-other [] x h = ap (λ b. cond b [] [ x ]) h
+end-other (y ∷ ys) x h = ap (unless_blank y) (end-other ys x h) ∙ unless-some y ys x
+
+pub back-space : (text : List ℕ) (start end x : ℕ)
+    → start < end
+    → get_elem? text (end - 1) ≡ some x
+    → is_space x ≡ true
+    → trim_back (drop start (take end text)) ≡ trim_back (drop start (take (end - 1) text))
+back-space text start end x h at space =
+    let e : end ≡ suc (end - 1) = omega h in
+    ap (λ n. trim_back (drop start (take n text))) e
+    ∙ ap trim_back (split text start (end - 1) (omega h) at)
+    ∙ end-space (drop start (take (end - 1) text)) x space
+
+pub back-other : (text : List ℕ) (start end x : ℕ)
+    → start < end
+    → get_elem? text (end - 1) ≡ some x
+    → is_space x ≡ false
+    → trim_back (drop start (take end text)) ≡ drop start (take end text)
+back-other text start end x h at other =
+    let e : end ≡ suc (end - 1) = omega h in
+    let parts : drop start (take end text) ≡ drop start (take (end - 1) text) ++ [ x ] =
+      ap (λ n. drop start (take n text)) e ∙ split text start (end - 1) (omega h) at in
+    ap trim_back parts ∙ end-other (drop start (take (end - 1) text)) x other ∙ sym parts
+
+pub back-none : (text : List ℕ) (start end : ℕ) → end ≤ start → drop start (take end text) ≡ []
+back-none text zero zero h = refl
+back-none text zero (suc end) h = absurd (omega h)
+back-none text (suc start) zero h = refl
+back-none [] (suc start) (suc end) h = refl
+back-none (y ∷ ys) (suc start) (suc end) h = back-none ys start end (omega h)

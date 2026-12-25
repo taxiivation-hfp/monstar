@@ -2,13 +2,78 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.requisites.crate.needs use
+    codes-less-returns-goal, group_from-returns-clause-listed-goal, group_from-returns-clause-needed-goal,
+    scan-has_code-loop-i-preserved-goal, scan-has_code-returns-then-starts_with_code-goal,
+    scan-named_units-index-then-starts_with_code-requires-goal, scan-named_units-loop-i-preserved-goal,
+    scan-named_units-overflow_add-i-goal, scan-trim-loop-end-init-goal, scan-trim-loop-end-preserved-goal,
+    scan-trim-returns-goal
+from Rattle.requisites.specs use after, starts
+from Rattle.requisites.specs.Steps use
+    back-none, back-other, back-space, code-between, code-fits, cut-first, cut-last, cut-second, digits-none, digits-other,
+    digits-step, digits-zero, drop-before, glue-cut, glue-end, glue-onto, has-hit, has-miss, less-end-left, number-digits,
+    replace-first, replace-second, replace-short, replace-third, same-length, scan-hit, scan-miss, take-before
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
     ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
-from native.List use drop_of_length-le
+from native.List use drop_of_length-le, length-drop, take-append-drop, take_of_length-le
 from std.List use append-nil, append_assoc, map
 from std.Path use ap, sym, ◌∙◌
 
-pub ruleset default_tactic = (auto)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, cut-first, cut-last, cut-second, digits-none, digits-other,
+    digits-step, digits-zero, drop_next, drop_of_length-le, glue-cut, glue-end, glue-onto, less-end-left, number-digits,
+    replace-first, replace-second, replace-short, replace-third, same-length, take-append-drop, take_next,
+    take_of_length-le)
+
+-- ---- Codes
+
+pub scan-has_code-returns-then-starts_with_code {𝓁} : scan-has_code-returns-then-starts_with_code-goal {𝓁}
+scan-has_code-returns-then-starts_with_code known =
+    grind_qf (has-hit (drop known.loop-i.i known.args.text.now))
+
+pub scan-has_code-loop-i-preserved {𝓁} : scan-has_code-loop-i-preserved-goal {𝓁}
+scan-has_code-loop-i-preserved known = grind_qf (has-miss known.args.text.now known.loop-i.i)
+
+pub scan-named_units-overflow_add-i {𝓁} : scan-named_units-overflow_add-i-goal {𝓁}
+scan-named_units-overflow_add-i known = grind_qf (code-fits known.args.text.now known.loop-i.i)
+
+pub scan-named_units-index-then-starts_with_code-requires {𝓁} :
+    scan-named_units-index-then-starts_with_code-requires-goal {𝓁}
+scan-named_units-index-then-starts_with_code-requires known =
+    grind_qf (code-fits known.args.text.now known.loop-i.i)
+
+pub scan-named_units-loop-i-preserved {𝓁} : scan-named_units-loop-i-preserved-goal {𝓁}
+scan-named_units-loop-i-preserved known =
+    grind (append_assoc, code-fits known.args.text.now known.loop-i.i, scan-hit known.args.text.now known.loop-i.i,
+      scan-miss known.args.text.now known.loop-i.i, code-between known.args.text.now known.loop-i.i)
+
+pub codes-less-returns {𝓁} : codes-less-returns-goal {𝓁}
+codes-less-returns known =
+    grind (drop_of_length-le, less-end-left (drop known.loop-i.i known.args.b.now),
+      length-drop known.loop-i.i known.args.a.now, length-drop known.loop-i.i known.args.b.now)
+
+-- ---- Trimming
+
+pub scan-trim-loop-end-init {𝓁} : scan-trim-loop-end-init-goal {𝓁}
+scan-trim-loop-end-init known =
+    grind (drop_next, drop_of_length-le, take_of_length-le known.args.text.now {i = known.len-end.result})
+
+pub scan-trim-loop-end-preserved {𝓁} : scan-trim-loop-end-preserved-goal {𝓁}
+scan-trim-loop-end-preserved known =
+    grind_qf (back-space known.args.text.now known.loop-start.start known.loop-end.end known.element-text.value)
+
+pub scan-trim-returns {𝓁} : scan-trim-returns-goal {𝓁}
+scan-trim-returns known =
+    grind (back-other known.args.text.now known.loop-start.start known.loop-end.end,
+      back-none known.args.text.now known.loop-start.start known.loop-end.end)
+
+-- ---- "N of: A, B or C"
+
+pub group_from-returns-clause-needed {𝓁} : group_from-returns-clause-needed-goal {𝓁}
+group_from-returns-clause-needed known group is = grind_qf (take-before known.args.text.now)
+
+pub group_from-returns-clause-listed {𝓁} : group_from-returns-clause-listed-goal {𝓁}
+group_from-returns-clause-listed known group is =
+    grind_qf (drop-before known.args.text.now, take-before (after known.args.text.now))

@@ -7,6 +7,7 @@ from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
 pub mod Laws
+pub mod Steps
 
 abbrev pub is_upper : ℕ → Bool
 is_upper b = leb 65 b && leb b 90
