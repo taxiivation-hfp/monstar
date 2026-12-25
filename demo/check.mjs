@@ -17,6 +17,12 @@ const VIEWPORTS = [
 ];
 const FORBIDDEN = /(^|\.)(wired\.org\.au|accounts\.google\.com|vercel\.app)$/;
 
+// Angular logs what a component throws as "ERROR TypeError: ..."
+const FATAL = /^(forbidden|uncaught|ERROR \w*Error):|501|no answer|NG0/;
+// On main too: the last step of a review focuses a p-button as if it were an
+// element (write-review-unit.component.ts). Take this out once it is fixed
+const KNOWN = /reading 'focus'/;
+
 const results = [];
 const hosts = new Set();
 const browser = await chromium.launch();
@@ -34,7 +40,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     if (!target.protocol.startsWith('http')) return;
     hosts.add(target.host);
     if (FORBIDDEN.test(target.host) || target.pathname.startsWith('/api/'))
-      problems.push(`request to ${request.url()}`);
+      problems.push(`forbidden: ${request.url()}`);
   });
   page.on('console', (message) => {
     if (message.type() === 'error') problems.push(message.text());
@@ -309,6 +315,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     );
     await page.locator('.panel .clear').click();
     await page.getByText('Notifications not cleared').first().waitFor();
+    await page.waitForTimeout(500);
     await shot('notifications-failed');
     expect((await cards.count()) === before - 1, 'the list still there');
     await page.evaluate(() => sessionStorage.removeItem('demo-fail'));
@@ -413,6 +420,26 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     expect((await page.locator('.bell').count()) === 0, 'no bell');
   });
 
+  await check('sign out on all devices', async () => {
+    await go('auth');
+    await page.getByRole('button', { name: 'Demo student' }).click();
+    await page.locator('.bell .count').waitFor();
+    await go('user/demo_student');
+    const button = page.getByRole('button', { name: 'Logout on all devices' });
+    await button.waitFor();
+    await shot('all-devices');
+    await button.click();
+    await page.waitForURL(url);
+    expect((await page.locator('.bell').count()) === 0, 'no bell');
+    await page.reload();
+    await page.locator('app-navbar .navbar-brand').waitFor();
+    await page.waitForTimeout(500);
+    expect(
+      (await page.locator('.bell').count()) === 0,
+      'no bell after a reload'
+    );
+  });
+
   await context.close();
 }
 
@@ -423,9 +450,7 @@ fs.writeFileSync(
 );
 console.log('hosts:', [...hosts].join(', '));
 const bad = results.filter(
-  (r) =>
-    !r.ok ||
-    r.problems.some((p) => /request to|501|no answer|uncaught|NG0/.test(p))
+  (r) => !r.ok || r.problems.some((p) => FATAL.test(p) && !KNOWN.test(p))
 );
 console.log(`${results.length - bad.length} of ${results.length} checks pass`);
 process.exit(bad.length ? 1 : 0);
