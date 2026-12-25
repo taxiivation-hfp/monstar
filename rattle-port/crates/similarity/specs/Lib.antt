@@ -8,6 +8,7 @@ from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 
 pub mod Laws
+pub mod Steps
 
 abbrev pub is_space : ℕ → Bool
 is_space b = eqb b 32 || (leb 9 b && leb b 13)

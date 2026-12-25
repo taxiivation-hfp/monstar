@@ -1,0 +1,154 @@
+-- What the loops of src/ rest on: one step of each.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.similarity.specs use
+    after, all_short, before, below, bigrams, dice, find_last, is_space, lower_all, nearest, normalise, normalise_all,
+    same, trim_end, trim_start
+from Rattle.similarity.specs.Laws use lower-trim_end, lower-trim_start
+from native.Bool use ltb, ltb-eq-true_iff
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, and-eq-true_iff, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Trimming. `text[start..end]` loses its last byte.
+
+split : (text : List ℕ) (start n : ℕ) {x : ℕ}
+    → start ≤ n
+    → get_elem? text n ≡ some x
+    → drop start (take (suc n) text) ≡ drop start (take n text) ++ [ x ]
+split [] start n h at = absurd (grind only (at))
+split (y ∷ ys) zero zero h at = grind only (at)
+split (y ∷ ys) zero (suc n) h at = ap (y ∷◌) (split ys zero n omega at)
+split (y ∷ ys) (suc start) zero h at = absurd (omega h)
+split (y ∷ ys) (suc start) (suc n) h at = split ys start n (omega h) at
+
+end-space : (xs : List ℕ) (x : ℕ) → is_space x ≡ true → trim_end (xs ++ [ x ]) ≡ trim_end xs
+end-space [] x h = ap (λ b. cond b [] [ x ]) h
+end-space (y ∷ ys) x h = ap (before y) (end-space ys x h)
+
+before-some : (y : ℕ) (ys : List ℕ) (x : ℕ) → before y (ys ++ [ x ]) ≡ y ∷ (ys ++ [ x ])
+before-some y [] x = refl
+before-some y (z ∷ zs) x = refl
+
+end-other : (xs : List ℕ) (x : ℕ) → is_space x ≡ false → trim_end (xs ++ [ x ]) ≡ xs ++ [ x ]
+end-other [] x h = ap (λ b. cond b [] [ x ]) h
+end-other (y ∷ ys) x h = ap (before y) (end-other ys x h) ∙ before-some y ys x
+
+pub back-space : (text : List ℕ) (start end x : ℕ)
+    → start < end
+    → get_elem? text (end - 1) ≡ some x
+    → is_space x ≡ true
+    → trim_end (drop start (take end text)) ≡ trim_end (drop start (take (end - 1) text))
+back-space text start end x h at space =
+    let e : end ≡ suc (end - 1) = omega h in
+    ap (λ n. trim_end (drop start (take n text))) e
+    ∙ ap trim_end (split text start (end - 1) (omega h) at)
+    ∙ end-space (drop start (take (end - 1) text)) x space
+
+pub back-other : (text : List ℕ) (start end x : ℕ)
+    → start < end
+    → get_elem? text (end - 1) ≡ some x
+    → is_space x ≡ false
+    → trim_end (drop start (take end text)) ≡ drop start (take end text)
+back-other text start end x h at other =
+    let e : end ≡ suc (end - 1) = omega h in
+    let parts : drop start (take end text) ≡ drop start (take (end - 1) text) ++ [ x ] =
+      ap (λ n. drop start (take n text)) e ∙ split text start (end - 1) (omega h) at in
+    ap trim_end parts ∙ end-other (drop start (take (end - 1) text)) x other ∙ sym parts
+
+pub back-none : (text : List ℕ) (start end : ℕ) → end ≤ start → drop start (take end text) ≡ []
+back-none text zero zero h = refl
+back-none text zero (suc end) h = absurd (omega h)
+back-none text (suc start) zero h = refl
+back-none [] (suc start) (suc end) h = refl
+back-none (y ∷ ys) (suc start) (suc end) h = back-none ys start end (omega h)
+
+-- The code trims first and then lowers, and the spec the other way round.
+pub normalise-late : (text : List ℕ) → lower_all (trim_end (trim_start text)) ≡ normalise text
+normalise-late text = lower-trim_end (trim_start text) ∙ ap trim_end (lower-trim_start text)
+
+-- ---- Lengths
+
+before-length : (x : ℕ) (xs : List ℕ) → length (before x xs) ≤ suc (length xs)
+before-length x [] = go (is_space x)
+  where
+    go : (b : Bool) → length (cond b [] [ x ]) ≤ 1
+    go true = omega
+    go false = omega
+before-length x (y ∷ ys) = omega
+
+end-length : (xs : List ℕ) → length (trim_end xs) ≤ length xs
+end-length [] = omega
+end-length (x ∷ xs) = omega (before-length x (trim_end xs), end-length xs)
+
+start-length : (xs : List ℕ) → length (trim_start xs) ≤ length xs
+start-length [] = omega
+start-length (x ∷ xs) = go (is_space x) (start-length xs)
+  where
+    go : (b : Bool) → length (trim_start xs) ≤ length xs
+        → length (cond b (trim_start xs) (x ∷ xs)) ≤ suc (length xs)
+    go true h = omega (h)
+    go false h = omega
+
+lower-length : (xs : List ℕ) → length (lower_all xs) ≡ length xs
+lower-length [] = refl
+lower-length (x ∷ xs) = ap suc (lower-length xs)
+
+pub normalise-length : (text : List ℕ) → length (normalise text) ≤ length text
+normalise-length text =
+    omega (end-length (trim_start (lower_all text)), start-length (lower_all text), lower-length text)
+
+short-both : (name : List ℕ) (names : List (List ℕ))
+    → all_short (name ∷ names) ≡ true
+    → (length name < 2 ^ 30) × (all_short names ≡ true)
+short-both name names h =
+    let parts = (and-eq-true_iff (ltb (length name) (2 ^ 30)) (all_short names)).0 h in
+    ((ltb-eq-true_iff (length name) (2 ^ 30)).0 parts.0, parts.1)
+
+pub normalise_all-short : (names : List (List ℕ)) → all_short names ≡ true → all_short (normalise_all names) ≡ true
+normalise_all-short [] h = refl
+normalise_all-short (name ∷ names) h =
+    let parts = short-both name names h in
+    let here : length (normalise name) < 2 ^ 30 = omega only (parts.0, normalise-length name) in
+    (and-eq-true_iff (ltb (length (normalise name)) (2 ^ 30)) (all_short (normalise_all names))).1
+      ((ltb-eq-true_iff (length (normalise name)) (2 ^ 30)).1 here, normalise_all-short names parts.1)
+
+either-short : (b : Bool) (one other : List ℕ)
+    → length one < 2 ^ 30 → length other < 2 ^ 30 → length (cond b one other) < 2 ^ 30
+either-short true one other p q = p
+either-short false one other p q = q
+
+pub nearest-short : (key : List ℕ) (names : List (List ℕ)) (best : List ℕ)
+    → all_short names ≡ true
+    → length best < 2 ^ 30
+    → length (nearest key names best) < 2 ^ 30
+nearest-short key [] best h short = short
+nearest-short key (name ∷ names) best h short =
+    let parts = short-both name names h in
+    nearest-short key names (cond (below (dice key best) (dice key name)) name best) parts.1
+      (either-short (below (dice key best) (dice key name)) name best parts.0 short)
+
+-- ---- The last name that is the key
+
+pub last-from : (key : List ℕ) (names : List (List ℕ)) (i j : ℕ)
+    → find_last key (drop i names) ≡ some j
+    → find_last key names ≡ some (i + j)
+last-from key names zero j h =
+    let e : j ≡ 0 + j = omega in
+    h ∙ ap some e
+last-from key [] (suc i) j h = absurd (grind only (h))
+last-from key (name ∷ names) (suc i) j h =
+    let e : suc (i + j) ≡ suc i + j = omega in
+    ap (λ found. after found (same name key)) (last-from key names i j h) ∙ ap some e
+
+pub last-all : (key : List ℕ) (names : List (List ℕ)) (i : ℕ)
+    → i ≤ 0
+    → find_last key (drop i names) ≡ find_last key names
+last-all key names zero h = refl
+last-all key names (suc i) h = absurd (omega h)
+
+pub bigrams-short : (text : List ℕ) → length text ≤ 1 → bigrams text ≡ []
+bigrams-short [] h = refl
+bigrams-short (x ∷ []) h = refl
+bigrams-short (x ∷ y ∷ rest) h = absurd (omega h)

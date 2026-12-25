@@ -1,8 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.similarity.crate.given use all_are_short-given, bigrams-given, take_one-given, normalise-given, find_last-given, nearest-given
-from Rattle.similarity.specs use all_short, dice, fraction, has, nearest as nearest_of, remove
+from Rattle.similarity.crate.given use all_are_short-given, bigrams-given, choose_all-given, find_last-given, nearest-given, normalise-given, shared-given, take_one-given
+from Rattle.similarity.specs use
+    all_short, bigrams as bigrams_of, choose_all as all_chosen, common, dice, find_last as last_of, fraction, has,
+    lower_all, nearest as nearest_of, normalise as normalised, normalise_all, remove, trim_end, trim_start
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -19,7 +21,7 @@ all_are_short = record {
 
 abbrev pub bigrams {𝓁} : bigrams-given {𝓁, _}
 bigrams = record {
-  loop-i = λ now. 1 ≤ now.i;
+  loop-i = λ now. (1 ≤ now.i) × (now.pairs ++ bigrams_of (drop (now.i - 1) now.text.now) ≡ bigrams_of now.text.now);
   loop-i-measure = λ now. length now.text - now.i;
 }
 
@@ -34,15 +36,19 @@ take_one = record {
 
 abbrev pub normalise {𝓁} : normalise-given {𝓁, _}
 normalise = record {
-  loop-start = λ now. now.start ≤ length now.text.now;
+  loop-start = λ now.
+      (now.start ≤ length now.text.now) × (trim_start (drop now.start now.text.now) ≡ trim_start now.text.now);
   loop-start-measure = λ now. length now.text - now.start;
-  loop-start-2 = λ now. (now.start ≤ now.end) × (now.end ≤ length now.text.now);
+  loop-start-2 = λ now.
+      (now.start ≤ now.end) × (now.end ≤ length now.text.now)
+      × (trim_end (drop now.start (take now.end now.text.now)) ≡ trim_end (trim_start now.text.now));
   loop-start-2-measure = λ now. now.end;
+  loop-byte = λ now. now.kept ++ lower_all now.byte-iterator ≡ normalised now.text.now;
 }
 
 abbrev pub find_last {𝓁} : find_last-given {𝓁, _}
 find_last = record {
-  loop-i = λ now. now.i ≤ length now.names.now;
+  loop-i = λ now. (now.i ≤ length now.names.now) × (last_of now.key.now (drop now.i now.names.now) ≡ None);
   loop-i-measure = λ now. now.i;
 }
 
@@ -52,4 +58,18 @@ nearest = record {
       (length now.key.now < 2 ^ 30) × (length now.best.now < 2 ^ 30) × (all_short now.name-iterator ≡ true)
       × (fraction now.top.part now.top.whole ≡ dice now.key.now now.best.now) × (now.top.part < 2 ^ 32) × (now.top.whole < 2 ^ 32)
       × (nearest_of now.key.now now.name-iterator now.best.now ≡ nearest_of now.key.now now.names.now []);
+}
+
+abbrev pub shared {𝓁} : shared-given {𝓁, _}
+shared = record {
+  loop-pair = λ now. now.pool ++ now.pair-iterator ≡ now.left.now;
+  loop-pair-2 = λ now. now.count + common now.pair-iterator now.pool ≡ common now.right.now now.left.now;
+}
+
+abbrev pub choose_all {𝓁} : choose_all-given {𝓁, _}
+choose_all = record {
+  loop-logo = λ now. now.names ++ normalise_all now.logo-iterator ≡ normalise_all now.logos.now;
+  loop-organisation = λ now.
+      (now.names ≡ normalise_all now.logos.now) × (all_short now.organisation-iterator ≡ true)
+      × (now.chosen ++ all_chosen now.organisation-iterator now.logos.now ≡ all_chosen now.organisations.now now.logos.now);
 }

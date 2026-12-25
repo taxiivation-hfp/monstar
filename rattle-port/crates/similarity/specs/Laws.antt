@@ -40,7 +40,7 @@ lower_all-twice : (xs : List ℕ) → lower_all (lower_all xs) ≡ lower_all xs
 lower_all-twice [] = refl
 lower_all-twice (x ∷ xs) = rw (lower-lower x, lower_all-twice xs) refl
 
-lower-trim_start : (xs : List ℕ) → lower_all (trim_start xs) ≡ trim_start (lower_all xs)
+pub lower-trim_start : (xs : List ℕ) → lower_all (trim_start xs) ≡ trim_start (lower_all xs)
 lower-trim_start [] = refl
 lower-trim_start (x ∷ xs) = rw (space-lower x) (go (is_space x) (lower-trim_start xs))
   where
@@ -59,7 +59,7 @@ lower-before x [] = rw (space-lower x) (go (is_space x))
     go false = refl
 lower-before x (y ∷ ys) = refl
 
-lower-trim_end : (xs : List ℕ) → lower_all (trim_end xs) ≡ trim_end (lower_all xs)
+pub lower-trim_end : (xs : List ℕ) → lower_all (trim_end xs) ≡ trim_end (lower_all xs)
 lower-trim_end [] = refl
 lower-trim_end (x ∷ xs) = lower-before x (trim_end xs) ∙ ap (before (lower x)) (lower-trim_end xs)
 
