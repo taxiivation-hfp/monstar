@@ -1,0 +1,460 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! JSON, which the original gets from JavaScript: `JSON.parse` and `JSON.stringify`.
+//!
+//! It differs from them in three ways. Keys keep their order even if they look like numbers, a lone
+//! surrogate in a `\u` escape becomes U+FFFD, and nesting stops at `MAX_DEPTH`.
+
+use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
+
+/// How many arrays and objects may be inside each other in a text.
+pub const MAX_DEPTH: usize = 128;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(String),
+    Array(Vec<Value>),
+    /// The parser gives each key once. As in JavaScript, a repeated key keeps its first place and
+    /// its last value.
+    Object(Vec<(String, Value)>),
+}
+
+/// What is wrong with a text, and the byte where it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Error {
+    pub at: usize,
+    pub message: &'static str,
+}
+
+impl Value {
+    /// A string value.
+    pub fn text(text: &str) -> Value {
+        Value::String(text.to_string())
+    }
+
+    /// An object from its fields, whose keys have to differ.
+    pub fn object(fields: Vec<(&str, Value)>) -> Value {
+        let mut all = Vec::new();
+        for (key, value) in fields {
+            all.push((key.to_string(), value));
+        }
+        Value::Object(all)
+    }
+
+    /// The field `key` of an object.
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        if let Value::Object(fields) = self {
+            for (name, value) in fields {
+                if name.as_str() == key {
+                    return Some(value);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Value::String(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Value::Number(number) => Some(*number),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Value::Bool(it) => Some(*it),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> Option<&[Value]> {
+        match self {
+            Value::Array(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+}
+
+/// `JSON.stringify(value)`
+pub fn stringify(value: &Value) -> String {
+    let mut out = String::new();
+    write_value(value, &mut out);
+    out
+}
+
+fn write_value(value: &Value, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(true) => out.push_str("true"),
+        Value::Bool(false) => out.push_str("false"),
+        Value::Number(number) => out.push_str(&number_text(*number)),
+        Value::String(text) => write_string(text, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_value(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(fields) => {
+            out.push('{');
+            for (i, (key, item)) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_string(key, out);
+                out.push(':');
+                write_value(item, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn write_string(text: &str, out: &mut String) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            _ if (c as u32) < 32 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// JavaScript's text for a number. It has an exponent from 1e21 up and below 1e-6.
+fn number_text(number: f64) -> String {
+    if !number.is_finite() {
+        return "null".to_string();
+    }
+    if number == 0.0 {
+        return "0".to_string();
+    }
+    let size = number.abs();
+    if size >= 1e-6 && size < 1e21 {
+        return format!("{}", number);
+    }
+    let text = format!("{:e}", number);
+    if size >= 1e21 { text.replace("e", "e+") } else { text }
+}
+
+/// `JSON.parse(text)`
+pub fn parse(text: &str) -> Result<Value, Error> {
+    let mut parser = Parser { text, bytes: text.as_bytes(), at: 0 };
+    parser.skip_spaces();
+    let value = parser.value(0)?;
+    parser.skip_spaces();
+    if parser.at < parser.bytes.len() {
+        return parser.fail("text after the value");
+    }
+    Ok(value)
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn fail<T>(&self, message: &'static str) -> Result<T, Error> {
+        Err(Error { at: self.at, message })
+    }
+
+    /// The next byte, or 0 at the end. A 0 in the text is refused wherever this is used.
+    fn peek(&self) -> u8 {
+        if self.at < self.bytes.len() { self.bytes[self.at] } else { 0 }
+    }
+
+    fn skip_spaces(&mut self) {
+        while matches!(self.peek(), b' ' | b'\t' | b'\n' | b'\r') {
+            self.at += 1;
+        }
+    }
+
+    fn eat(&mut self, byte: u8) -> bool {
+        let found = self.peek() == byte;
+        if found {
+            self.at += 1;
+        }
+        found
+    }
+
+    fn value(&mut self, depth: usize) -> Result<Value, Error> {
+        match self.peek() {
+            b'{' | b'[' if depth >= MAX_DEPTH => self.fail("nested too deeply"),
+            b'{' => self.object(depth + 1),
+            b'[' => self.array(depth + 1),
+            b'"' => Ok(Value::String(self.string()?)),
+            b't' => self.word("true", Value::Bool(true)),
+            b'f' => self.word("false", Value::Bool(false)),
+            b'n' => self.word("null", Value::Null),
+            b'-' | b'0'..=b'9' => self.number(),
+            _ => self.fail("expected a value"),
+        }
+    }
+
+    fn word(&mut self, word: &str, value: Value) -> Result<Value, Error> {
+        if !self.bytes[self.at..].starts_with(word.as_bytes()) {
+            return self.fail("expected a value");
+        }
+        self.at += word.len();
+        Ok(value)
+    }
+
+    fn digits(&mut self) -> Result<(), Error> {
+        if !self.peek().is_ascii_digit() {
+            return self.fail("expected a digit");
+        }
+        while self.peek().is_ascii_digit() {
+            self.at += 1;
+        }
+        Ok(())
+    }
+
+    fn number(&mut self) -> Result<Value, Error> {
+        let start = self.at;
+        self.eat(b'-');
+        if !self.eat(b'0') {
+            self.digits()?;
+        }
+        if self.eat(b'.') {
+            self.digits()?;
+        }
+        if self.eat(b'e') || self.eat(b'E') {
+            if !self.eat(b'+') {
+                self.eat(b'-');
+            }
+            self.digits()?;
+        }
+        match self.text[start..self.at].parse::<f64>() {
+            Ok(number) => Ok(Value::Number(number)),
+            Err(_) => self.fail("bad number"),
+        }
+    }
+
+    fn array(&mut self, depth: usize) -> Result<Value, Error> {
+        self.at += 1;
+        let mut items = Vec::new();
+        self.skip_spaces();
+        if self.eat(b']') {
+            return Ok(Value::Array(items));
+        }
+        loop {
+            self.skip_spaces();
+            items.push(self.value(depth)?);
+            self.skip_spaces();
+            if self.eat(b']') {
+                return Ok(Value::Array(items));
+            }
+            if !self.eat(b',') {
+                return self.fail("expected ',' or ']'");
+            }
+        }
+    }
+
+    fn object(&mut self, depth: usize) -> Result<Value, Error> {
+        self.at += 1;
+        let mut fields: Vec<(String, Value)> = Vec::new();
+        // Where each key is, so that a long object doesn't take quadratic time
+        // The keys can come from a request, and `HashMap::new` has a fixed seed in Rattle.
+        let mut places: HashMap<String, usize, RandomState> = HashMap::with_hasher(RandomState::new());
+        self.skip_spaces();
+        if self.eat(b'}') {
+            return Ok(Value::Object(fields));
+        }
+        loop {
+            self.skip_spaces();
+            if self.peek() != b'"' {
+                return self.fail("expected a key");
+            }
+            let key = self.string()?;
+            self.skip_spaces();
+            if !self.eat(b':') {
+                return self.fail("expected ':'");
+            }
+            self.skip_spaces();
+            let value = self.value(depth)?;
+            let place = places.get(&key).copied();
+            match place {
+                Some(place) => fields[place].1 = value,
+                None => {
+                    places.insert(key.clone(), fields.len());
+                    fields.push((key, value));
+                }
+            }
+            self.skip_spaces();
+            if self.eat(b'}') {
+                return Ok(Value::Object(fields));
+            }
+            if !self.eat(b',') {
+                return self.fail("expected ',' or '}'");
+            }
+        }
+    }
+
+    fn string(&mut self) -> Result<String, Error> {
+        self.at += 1;
+        let mut out = String::new();
+        loop {
+            // The bytes that stop this are ASCII, so the slice ends between characters
+            let start = self.at;
+            while self.at < self.bytes.len() && !matches!(self.bytes[self.at], b'"' | b'\\' | 0..=31) {
+                self.at += 1;
+            }
+            out.push_str(&self.text[start..self.at]);
+            if self.at == self.bytes.len() {
+                return self.fail("the string doesn't end");
+            }
+            if self.eat(b'"') {
+                return Ok(out);
+            }
+            if !self.eat(b'\\') {
+                return self.fail("control character in a string");
+            }
+            out.push(self.escape()?);
+        }
+    }
+
+    fn escape(&mut self) -> Result<char, Error> {
+        let c = match self.peek() {
+            b'"' => '"',
+            b'\\' => '\\',
+            b'/' => '/',
+            b'b' => '\u{8}',
+            b'f' => '\u{c}',
+            b'n' => '\n',
+            b'r' => '\r',
+            b't' => '\t',
+            b'u' => {
+                self.at += 1;
+                return self.unicode();
+            }
+            _ => return self.fail("bad escape"),
+        };
+        self.at += 1;
+        Ok(c)
+    }
+
+    fn unicode(&mut self) -> Result<char, Error> {
+        let first = self.hex()?;
+        if (0xd800..0xdc00).contains(&first) && self.bytes[self.at..].starts_with(b"\\u") {
+            let back = self.at;
+            self.at += 2;
+            let second = self.hex()?;
+            if (0xdc00..0xe000).contains(&second) {
+                let code = 0x10000 + (first - 0xd800) * 0x400 + (second - 0xdc00);
+                return Ok(char::from_u32(code).unwrap_or('\u{fffd}'));
+            }
+            self.at = back;
+        }
+        Ok(char::from_u32(first).unwrap_or('\u{fffd}'))
+    }
+
+    fn hex(&mut self) -> Result<u32, Error> {
+        let mut code = 0;
+        for _ in 0..4 {
+            let digit = match (self.peek() as char).to_digit(16) {
+                Some(digit) => digit,
+                None => return self.fail("expected four hex digits"),
+            };
+            code = code * 16 + digit;
+            self.at += 1;
+        }
+        Ok(code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What JavaScript gives for `JSON.stringify(JSON.parse(text))`.
+    fn again(text: &str) -> String {
+        stringify(&parse(text).unwrap())
+    }
+
+    #[test]
+    fn round_trips() {
+        let text = r#"{"b":[1,-2.5,true,false,null],"a":{"":"é 😀"},"c":[],"d":{}}"#;
+        assert_eq!(again(text), text);
+        assert_eq!(again(" { \"a\" : [ 1 , 2 ] }\r\n\t"), r#"{"a":[1,2]}"#);
+        assert_eq!(again(r#"{"a":1,"b":2,"a":3}"#), r#"{"a":3,"b":2}"#);
+    }
+
+    #[test]
+    fn strings() {
+        assert_eq!(stringify(&Value::text("\"\\/\u{8}\u{c}\n\r\t\u{1f}\u{7f}\u{2028}")), "\"\\\"\\\\/\\b\\f\\n\\r\\t\\u001f\u{7f}\u{2028}\"");
+        assert_eq!(parse(r#""\u0041\ud83d\ude00\/\n""#), Ok(Value::text("A😀/\n")));
+        assert_eq!(parse(r#""\ud83dx\ud83d\u0041""#), Ok(Value::text("\u{fffd}x\u{fffd}A")));
+    }
+
+    #[test]
+    fn numbers() {
+        for (text, expected) in [
+            ("0", "0"),
+            ("-0", "0"),
+            ("1.0", "1"),
+            ("1E3", "1000"),
+            ("0.1", "0.1"),
+            ("4.333333333333333", "4.333333333333333"),
+            ("123456789012345680000", "123456789012345680000"),
+            ("1e21", "1e+21"),
+            ("-1.5e300", "-1.5e+300"),
+            ("0.000001", "0.000001"),
+            ("0.00000015", "1.5e-7"),
+            ("1e999", "null"),
+        ] {
+            assert_eq!(again(text), expected);
+        }
+        assert_eq!(stringify(&Value::Number(f64::NAN)), "null");
+    }
+
+    #[test]
+    fn refuses() {
+        for text in [
+            "", " ", "{", "[1,]", "[1 2]", "{\"a\"}", "{\"a\":1,}", "{a:1}", "01", "1.", ".5", "+1", "-", "1e", "tru",
+            "nullx", "'a'", "\"a", "\"\\x\"", "\"\\u12g4\"", "\"\n\"", "[1]]", "\0", "1\0",
+        ] {
+            assert!(parse(text).is_err(), "{text:?}");
+        }
+        assert_eq!(parse("[1,]"), Err(Error { at: 3, message: "expected a value" }));
+    }
+
+    #[test]
+    fn depth() {
+        assert!(parse(&("[".repeat(MAX_DEPTH) + &"]".repeat(MAX_DEPTH))).is_ok());
+        assert!(parse(&("[".repeat(MAX_DEPTH + 1) + &"]".repeat(MAX_DEPTH + 1))).is_err());
+    }
+
+    #[test]
+    fn accessors() {
+        let value = Value::object(vec![("name", Value::text("FIT1045")), ("tags", Value::Array(vec![Value::Bool(true)]))]);
+        assert_eq!(value.get("name").and_then(|it| it.as_str()), Some("FIT1045"));
+        assert_eq!(value.get("tags").and_then(|it| it.as_array()).map(|it| it.len()), Some(1));
+        assert!(value.get("nope").is_none() && value.as_str().is_none());
+        assert_eq!(parse("2.5").unwrap().as_f64(), Some(2.5));
+        assert_eq!(parse("true").unwrap().as_bool(), Some(true));
+    }
+}
