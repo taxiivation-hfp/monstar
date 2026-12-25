@@ -77,7 +77,9 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
 
   await check('home', async () => {
     await go('');
-    await page.locator('app-unit-card').first().waitFor();
+    // The carousel keeps hidden copies at both ends
+    const card = page.locator('app-unit-card').locator('visible=true').first();
+    await card.waitFor();
     expect(
       /noindex/.test(
         await page.locator('meta[name=robots]').getAttribute('content')
@@ -86,7 +88,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     );
     await page.locator('#demo-banner a').waitFor();
     await shot('home');
-    await page.locator('app-unit-card').first().scrollIntoViewIfNeeded();
+    await card.scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
     await shot('home-units');
   });
@@ -128,7 +130,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     const quarter = await total();
     await page.locator('button.clear').click();
     await page.waitForTimeout(500);
-    await page.locator('#sortByDropdown').click();
+    await page.locator('p-dropdown#sortByDropdown').click();
     await page.locator('.p-dropdown-item', { hasText: 'Highest' }).click();
     await page.waitForTimeout(500);
     await total();
@@ -147,9 +149,9 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('unit page, signed out', async () => {
-    await go('unit/fit2004');
+    await go('unit/fit3171');
     await page.locator('app-review-card .review-card').first().waitFor();
-    expect((await page.title()).includes('FIT2004'), 'FIT2004 in the title');
+    expect((await page.title()).includes('FIT3171'), 'FIT3171 in the title');
     await shot('unit');
   });
 
@@ -181,7 +183,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
 
   await check('title resets when leaving a page (#523)', async () => {
     const titles = [];
-    for (const from of ['unit/fit2004', 'jobs']) {
+    for (const from of ['unit/fit3171', 'jobs']) {
       await go(from);
       await page.waitForFunction(() => !/unofficial/.test(document.title));
       const before = await page.title();
@@ -224,7 +226,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('write a review', async () => {
-    await go('unit/fit2004');
+    await go('unit/fit3171');
     await page.locator('app-review-card .review-card').first().waitFor();
     await page.getByRole('button', { name: 'Review', exact: true }).click();
     const next = async () => {
@@ -290,7 +292,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await cards.first().waitFor();
     const before = await cards.count();
     expect(
-      (await cards.first().innerText()).includes('FIT2004'),
+      (await cards.first().innerText()).includes('FIT3171'),
       'the like of the new review first'
     );
     await page.waitForTimeout(300);
@@ -335,7 +337,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('unit map', async () => {
-    await go('map/fit2004');
+    await go('map/fit3171');
     await page.locator('ngx-graph g.node').nth(2).waitFor();
     await page.waitForTimeout(1200);
     await shot('map');
@@ -344,9 +346,9 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
 
   await check('unit map: loading, failure and 404 (#526)', async () => {
     await page.evaluate(() =>
-      sessionStorage.setItem('demo-fail', 'GET /units/fit2004')
+      sessionStorage.setItem('demo-fail', 'GET /units/fit3171')
     );
-    await go('map/fit2004');
+    await go('map/fit3171');
     await page.getByText('This map could not be loaded').waitFor();
     await shot('map-failed');
     await page.evaluate(() => sessionStorage.removeItem('demo-fail'));
@@ -354,10 +356,10 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     // Holds back the unit data, so the loading state stays
     await page.route('**/demo/units.json', async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 3000));
-      await route.continue();
+      await route.continue().catch(() => {}); // the page has moved on
     });
     // Without the wait for `load`, which comes after the data
-    await page.goto(url + 'map/fit2004', { waitUntil: 'commit' });
+    await page.goto(url + 'map/fit3171', { waitUntil: 'commit' });
     await page.getByText('Loading Unit Map').waitFor();
     await shot('map-loading');
     await page.unroute('**/demo/units.json');
@@ -418,7 +420,9 @@ fs.writeFileSync(
 );
 console.log('hosts:', [...hosts].join(', '));
 const bad = results.filter(
-  (r) => !r.ok || r.problems.some((p) => /request to|501|no answer|uncaught|NG0/.test(p))
+  (r) =>
+    !r.ok ||
+    r.problems.some((p) => /request to|501|no answer|uncaught|NG0/.test(p))
 );
 console.log(`${results.length - bad.length} of ${results.length} checks pass`);
 process.exit(bad.length ? 1 : 0);

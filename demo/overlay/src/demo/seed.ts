@@ -16,7 +16,7 @@ const ANIMALS = [
 // Reviewed units, most reviews first. Codes missing from the data are skipped
 // prettier-ignore
 const REVIEWED = [
-  'fit1045', 'fit2004', 'fit1047', 'mat1830', 'fit1008', 'psy1011', 'eng1005',
+  'fit1045', 'fit1047', 'mat1830', 'psy1011', 'eng1005',
   'fit2099', 'acb1020', 'bio1011', 'mth1030', 'fit3171', 'chm1011', 'ecc1000',
   'fit2102', 'law1111', 'mat1841', 'fit3155', 'fit2001', 'phs1011', 'mkf1120',
   'fit1049', 'eng1014', 'ats1261', 'acc1100', 'fit2014', 'bfc2140', 'psy2042',
