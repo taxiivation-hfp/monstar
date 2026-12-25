@@ -104,7 +104,7 @@ keep_last-in_bounds-value generics known =
       known.get.ensures.value in
     let is : seen known.get.result ≡ Some at = grind_qf (known.copied.ensures.value, known.in-Some-copied.is) in
     let there : place_of key known.loop-field.fields ≡ Some at =
-      sym (known.loop-field.invariant.1.0 key)
+      sym (known.loop-field.invariant.1 key)
       ∙ ap (λ it. lookup (list_cmp nat_cmp it) known.loop-field.places) (sym known.as_str.ensures.value)
       ∙ sym got ∙ is in
     let same-fields : known.deref_mut.result.old ≡ known.loop-field.fields = grind_qf (known.deref_mut.ensures.before) in
@@ -120,7 +120,7 @@ keep_last-loop-field-preserved generics known =
       grind_qf (known.next.ensures.value, known.in-Some.is) in
     let got : seen known.get.result ≡ lookup (list_cmp nat_cmp known.as_str.result.now) places = known.get.ensures.value in
     let looked : place_of field.0 fields ≡ seen known.get.result =
-      sym (known.loop-field.invariant.1.0 field.0)
+      sym (known.loop-field.invariant.1 field.0)
       ∙ ap (λ it. lookup (list_cmp nat_cmp it) places) (sym known.as_str.ensures.value)
       ∙ sym got in
     elim known.match-copied.branch [
