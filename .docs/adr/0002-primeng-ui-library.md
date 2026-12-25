@@ -19,3 +19,4 @@ Adopt PrimeNG as the component library and phase Bootstrap out over time. The te
 
 - PrimeNG gave the team dialogs, accordions, and sidebars without custom builds.
 - The team has not finished the Bootstrap phase-out: as of 2026, `bootstrap`, `bootstrap-icons`, and `primeng` all remain in `package.json`. The dual dependency is drift from this decision's intent. Finishing the migration, or reversing this ADR, remains open.
+- [ADR 0017](0017-stay-on-primeng-21.md) replaces the CSS layer setup and `provideAnimations()` described above, and sets the last PrimeNG version we can use.
