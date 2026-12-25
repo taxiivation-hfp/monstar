@@ -148,7 +148,10 @@ pub fn only_allowed(fields: &[Vec<u8>]) -> bool
 mod tests {
     use super::*;
 
-    fn state(liked: bool, disliked: bool, likes: u64, dislikes: u64) -> Reactions {
+    fn state(liked: bool, disliked: bool, likes: u64, dislikes: u64) -> Reactions
+        ensures flags { (result.liked ≡ liked) × (result.disliked ≡ disliked) }
+        ensures counts { (result.likes ≡ likes) × (result.dislikes ≡ dislikes) }
+    {
         Reactions { liked, disliked, likes, dislikes }
     }
 
