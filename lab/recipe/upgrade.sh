@@ -34,10 +34,10 @@ npm pkg delete dependencies.primeng-sass-theme; npm pkg set dependencies.primeng
 install; save "build(frontend): update primeng to 18 and drop the sass theme"
 node "$here/primeng-codemod.mjs"; npx prettier --write $(git diff --name-only --relative -- src) > /dev/null
 save "refactor(frontend): rename primeng 17 parts to their primeng 18 names"
-git am -3 "$here/1-aura-preset.patch"
+git am -3 "$here/1-aura-preset.patch" "$here/3-script-spec.patch"
 check 18
 major 18 19 19.2.25 19.2.27 "$(npm view @angular/cdk@19 version --json | tr -d '[]" \n' | awk -F, '{print $NF}')" 19.8.1 5.8.3 0.15.1 19.1.4 dependencies.@primeng/themes=19.1.4 dependencies.@swimlane/ngx-graph=13.0.0
-git am -3 "$here/2-popup-focus.patch" "$here/3-script-spec.patch"
+git am -3 "$here/2-popup-focus.patch"
 check 19
 npm pkg delete dependencies.@primeng/themes
 sed -i "s#@primeng/themes#@primeuix/themes#" src/app/primeng-theme.ts
