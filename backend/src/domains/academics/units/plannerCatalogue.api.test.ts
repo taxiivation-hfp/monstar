@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import request from 'supertest';
 
 import Unit from './unit.model';
@@ -18,29 +19,34 @@ const offering = (period: string, location: string) => ({
 
 describe('GET /api/v2/units/planner', () => {
   it('sends every unit, reduced to what the planner checks', async () => {
-    await Unit.create(
-      {
-        ...base,
-        unitCode: 'zzz1001',
-        name: 'Ruled',
-        description: 'Not sent',
-        handbookYear: 2027,
-        offerings: [
-          offering('First semester', 'Clayton'),
-          offering('First semester', 'Clayton'),
-          offering('First semester', 'Malaysia'),
-          offering('Winter semester', 'Clayton'),
-        ],
-        requisites: {
-          permission: true,
-          prohibitions: ['ZZZ1002'],
-          prerequisites: [{ NumReq: 2, units: ['FIT1045', 'ATS1…'] }],
-          corequisites: [{ NumReq: 1, units: ['FIT1047'] }],
-          cpRequired: 48,
-        },
+    await Unit.create({
+      ...base,
+      unitCode: 'zzz1001',
+      name: 'Ruled',
+      description: 'Not sent',
+      handbookYear: 2027,
+      avgOverallRating: 4.25,
+      reviews: [new Types.ObjectId(), new Types.ObjectId()],
+      offerings: [
+        offering('First semester', 'Clayton'),
+        offering('First semester', 'Clayton'),
+        offering('First semester', 'Malaysia'),
+        offering('Winter semester', 'Clayton'),
+      ],
+      requisites: {
+        permission: true,
+        prohibitions: ['ZZZ1002'],
+        prerequisites: [{ NumReq: 2, units: ['FIT1045', 'ATS1…'] }],
+        corequisites: [{ NumReq: 1, units: ['FIT1047'] }],
+        cpRequired: 48,
       },
-      { ...base, unitCode: 'zzz1002', name: 'Plain', discontinued: true }
-    );
+    });
+    await Unit.create({
+      ...base,
+      unitCode: 'zzz1002',
+      name: 'Plain',
+      discontinued: true,
+    });
 
     const res = await request(global.app).get('/api/v2/units/planner');
 
@@ -62,6 +68,8 @@ describe('GET /api/v2/units/planner', () => {
       prohibitions: ['ZZZ1002'],
       cpRequired: 48,
       permission: true,
+      rating: 4.3,
+      reviews: 2,
     });
     expect(sent('ZZZ1002')).toEqual({
       code: 'ZZZ1002',

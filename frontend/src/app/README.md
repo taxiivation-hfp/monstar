@@ -8,6 +8,7 @@ Angular 18, standalone components only (no NgModules). Code is grouped by featur
   - [users/](features/users/): the sign-in and profile pages, the signed-in user and the auth interceptor.
   - [saves/](features/saves/): keeps marks and course plans in the account, or in the browser of a signed-out student. It has no page of its own.
   - [notifications/](features/notifications/): the popup in the navbar and its cards.
+  - [planner/](features/planner/): the course planner. [engine/](features/planner/engine/) holds its rules and auto-planner, which know nothing about Angular.
   - [jobs/](features/jobs/): the student roles board.
   - [grades/](features/grades/): the grade calculator. [saves/](features/saves/) keeps the marks; the maths is in [grade-math.ts](features/grades/engine/grade-math.ts).
   - [home/](features/home/): the landing page.
