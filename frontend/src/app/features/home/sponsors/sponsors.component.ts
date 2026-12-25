@@ -8,7 +8,6 @@ import {
 
 @Component({
   selector: 'app-sponsors',
-  standalone: true,
   templateUrl: './sponsors.component.html',
   styleUrl: './sponsors.component.scss',
 })

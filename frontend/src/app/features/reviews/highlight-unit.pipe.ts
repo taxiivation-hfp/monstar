@@ -16,7 +16,6 @@ const UNIT_CODE_REGEX = /\b[a-zA-Z]{3}\d{4}\b/gi;
  */
 @Pipe({
   name: 'HighlightUnitPipe',
-  standalone: true,
 })
 export class HighlightUnitPipe implements PipeTransform {
   constructor(private sanitizer: DomSanitizer) {}

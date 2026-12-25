@@ -12,7 +12,6 @@ const UNITS: [number, Intl.RelativeTimeFormatUnit][] = [
 
 @Component({
   selector: 'app-notification-card',
-  standalone: true,
   templateUrl: './notification-card.component.html',
   styleUrl: './notification-card.component.scss',
 })

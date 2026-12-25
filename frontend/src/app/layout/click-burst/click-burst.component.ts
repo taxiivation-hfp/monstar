@@ -3,7 +3,6 @@ import { Component, HostListener, ViewEncapsulation } from '@angular/core';
 // Eight pink dots fly out from the pointer and fade on every mouse or touch click.
 @Component({
   selector: 'app-click-burst',
-  standalone: true,
   template: '',
   styleUrl: './click-burst.component.scss',
   // The dots live on <body>, outside this component's view, so its styles must be global

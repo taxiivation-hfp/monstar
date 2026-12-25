@@ -11,7 +11,6 @@ const RESET_DELAY_MS = 3000;
 
 @Component({
   selector: 'app-delete-account-button',
-  standalone: true,
   templateUrl: './delete-account-button.component.html',
   styleUrl: './delete-account-button.component.scss',
 })

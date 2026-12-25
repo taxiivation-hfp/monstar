@@ -11,7 +11,6 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { UnitDiscoveryService } from './unit-discovery.service';
 
 @Component({
-  standalone: true,
   template: '',
   providers: [UnitDiscoveryService],
 })
@@ -19,7 +18,7 @@ class ListPage {
   discovery = inject(UnitDiscoveryService);
 }
 
-@Component({ standalone: true, template: '' })
+@Component({ template: '' })
 class OtherPage {}
 
 const toFilter = (req: HttpRequest<unknown>) =>
