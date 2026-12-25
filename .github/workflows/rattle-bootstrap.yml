@@ -27,6 +27,7 @@ env:
   RESUME: "51805213449" # the run whose state-bootstrap has the compiler
   BAZEL_FROM: "51805213449" # the run whose bazel-cache has what Bazel built and proved
   ONLY: servers # `servers` only compares the servers, in minutes and without a proof. Empty does everything.
+  TRY: catalogue reactions identity cache store services web # what a run that only compares the servers tries to prove
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
@@ -151,6 +152,8 @@ jobs:
           BAZEL_CACHE: /home/runner/bazel
         run: |
           cp $RATTLE/rattle/build/stage2/rattle $RATTLE/rattle/build/rattle
+          # Trials of the proofs take seconds. Their failures are only reported here, since a trial is no verdict.
+          [ -z "$TRY" ] || rattle-port/tools/check-code.sh dev $TRY || true
           rattle-port/tools/check-code.sh program server_main
           cd backend && npm ci --no-audit --no-fund > $WORK/npm-backend.log 2>&1 || { tail -30 $WORK/npm-backend.log; exit 1; }
       - name: Compare the servers
