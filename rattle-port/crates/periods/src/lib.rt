@@ -175,26 +175,37 @@ mod tests {
         short_period_names(names.as_slice())
     }
 
+    fn are(names: &[String], wanted: &[&str]) -> bool {
+        let mut i = 0;
+        while i < names.len() && i < wanted.len() {
+            if names[i].as_str() != wanted[i] {
+                return false;
+            }
+            i += 1;
+        }
+        names.len() == wanted.len()
+    }
+
     #[test]
     fn shortens_each_period_once() {
-        assert!(shown(&["First semester", "First semester", "Teaching period 3"]) == ["TP 3", "Sem 1"]);
+        assert!(are(shown(&["First semester", "First semester", "Teaching period 3"]).as_slice(), &["TP 3", "Sem 1"]));
     }
 
     #[test]
     fn shortest_first_then_the_list() {
         let names = shown(&["Full year", "Winter semester", "Trimester 2", "Second semester", "First semester"]);
-        assert!(names == ["Sem 1", "Sem 2", "Tri 2", "Winter", "Full Year"]);
+        assert!(are(names.as_slice(), &["Sem 1", "Sem 2", "Tri 2", "Winter", "Full Year"]));
     }
 
     #[test]
     fn unknown_after_known_of_its_length() {
-        assert!(shown(&["Other", "Second semester"]) == ["Sem 2", "Other"]);
+        assert!(are(shown(&["Other", "Second semester"]).as_slice(), &["Sem 2", "Other"]));
     }
 
     /// Two unknown names of one length keep the order in which they came.
     #[test]
     fn unknown_names_are_stable() {
-        assert!(shown(&["Zebra", "Apple"]) == ["Zebra", "Apple"]);
+        assert!(are(shown(&["Zebra", "Apple"]).as_slice(), &["Zebra", "Apple"]));
     }
 
     #[test]

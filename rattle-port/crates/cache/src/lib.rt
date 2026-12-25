@@ -251,7 +251,9 @@ pub fn decide(lookup: Lookup, fetched: Fetched) -> Action
 mod tests {
     use super::*;
 
-    fn key_of(epoch_ms: u64, offset: u32) -> Vec<u8> {
+    fn key_of(epoch_ms: u64, offset: u32) -> Vec<u8>
+        requires { (epoch_ms / 60000 + offset) / 1440 < 2932897 }
+    {
         date_key(civil_date(local_day(epoch_ms, offset) as u32))
     }
 
