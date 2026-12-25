@@ -8,7 +8,7 @@ import { ReviewService } from '@features/reviews/review.service';
 import { UserService } from '@features/users/user.service';
 import { of, Subject } from 'rxjs';
 import { GetUnitService } from '../get-unit.service';
-import { holdReview, unitMayExist } from './prerendered-unit';
+import { unitMayExist } from './prerendered-unit';
 import { UnitOverviewComponent } from './unit-overview.component';
 
 describe('UnitOverviewComponent on a page the server rendered', () => {
@@ -94,21 +94,138 @@ describe('UnitOverviewComponent on a page the server rendered', () => {
     expect(text(harness)).toContain('abcd0001');
   });
 
-  it('keeps a review in its own card when the API has a new one above it', async () => {
+  it('does not count reviews it cannot show, whose author is gone', async () => {
+    const answer = new Subject<object>();
+    const harness = await open(unit('From HTML'), answer);
+    const fresh = unit('From API', { _id: 'u1', username: 'abcd0001' });
+    const [review] = fresh.reviews;
+    const orphan = { ...review, _id: 'r2', author: null as never };
+    answer.next({ ...fresh, reviews: [review, orphan] });
+    harness.detectChanges();
+
+    const page = harness.fixture.nativeElement as HTMLElement;
+    expect(page.querySelectorAll('.review-card').length).toBe(1);
+    expect(page.querySelector('.review-count')!.textContent).toContain(
+      '1 review'
+    );
+  });
+
+  // At its worst: the first review on screen, below something else on screen
+  it('moves nothing when the API has other reviews than the HTML', async () => {
+    const answer = new Subject<object>();
+    const sent = unit('From HTML');
+    const [review] = sent.reviews;
+    const withId = (_id: string, likes: number) => ({ ...review, _id, likes });
+    sent.reviews = [5, 9, 7, 4, 8, 6].map((likes) =>
+      withId(`r${likes}`, likes)
+    );
+    const harness = await open(sent, answer);
+    const page = harness.fixture.nativeElement as HTMLElement;
+    const cards = () =>
+      Array.from(page.querySelectorAll<HTMLElement>('app-review-card'));
+    const before = cards();
+    const seen = [
+      ...Array.from(
+        page.querySelectorAll(
+          '.unit-review-header, .unit-review-header .actions'
+        )
+      ),
+      ...before.map((card) => card.querySelector('.review-card')!),
+    ];
+    const tops = () =>
+      seen.map((e) => Math.round(e.getBoundingClientRect().top));
+    window.scrollTo({
+      top: before[0].getBoundingClientRect().top - window.innerHeight * 0.6,
+      behavior: 'instant',
+    });
+    const places = tops();
+
+    // r9 is deleted, r4 passes the others in likes and two are new
+    const author = { _id: 'u1', username: '\u200b' };
+    const reviews = [
+      ...[8, 7, 6, 5].map((likes) => withId(`r${likes}`, likes)),
+      withId('r4', 50),
+      withId('new1', 99),
+      withId('new2', 98),
+    ].map((r) => ({ ...r, author }));
+    answer.next({ ...sent, reviews });
+    harness.detectChanges();
+
+    expect(tops()).toEqual(places);
+    expect(cards().slice(0, 6)).toEqual(before);
+    expect(cards().length).toBe(8);
+    expect(getComputedStyle(seen[2]).visibility).toBe('hidden');
+    expect(page.querySelector('.review-count')!.textContent).toContain(
+      '7 reviews'
+    );
+
+    // Sorting asks for another order, so the places are free again
+    harness.routeDebugElement!.componentInstance.setSort('most-likes');
+    harness.detectChanges();
+    expect(cards().length).toBe(7);
+    expect(page.querySelector('.is-gone')).toBeNull();
+    expect(cards()[2]).toBe(before[5]);
+  });
+
+  it('shows the usual order when the reviews are still below the screen', async () => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
     const answer = new Subject<object>();
     const harness = await open(unit('From HTML'), answer);
     const page = harness.fixture.nativeElement as HTMLElement;
-    const card = page.querySelector('app-review-card');
+    page.querySelector<HTMLElement>('.right-column')!.style.marginTop = '100vh';
 
     const fresh = unit('From API', { _id: 'u1', username: 'abcd0001' });
-    const [review] = fresh.reviews;
-    fresh.reviews = [review, { ...review, _id: 'r2', title: 'New', likes: 5 }];
+    fresh.reviews = [{ ...fresh.reviews[0], _id: 'r2', title: 'New' }];
     answer.next(fresh);
     harness.detectChanges();
 
-    const cards = page.querySelectorAll('app-review-card');
-    expect(cards[0].textContent).toContain('New');
-    expect(cards[1]).toBe(card!);
+    expect(page.querySelectorAll('app-review-card').length).toBe(1);
+    expect(page.querySelector('app-review-card')!.textContent).toContain('New');
+  });
+
+  it('keeps the places in an order chosen before the API answers', async () => {
+    const answer = new Subject<object>();
+    const sent = unit('From HTML');
+    const [review] = sent.reviews;
+    sent.reviews = [3, 1, 2].map((n) => ({
+      ...review,
+      _id: `r${n}`,
+      likes: n,
+    }));
+    const harness = await open(sent, answer);
+    const page = harness.fixture.nativeElement as HTMLElement;
+    const cards = () => Array.from(page.querySelectorAll('app-review-card'));
+    const [r3, r2, r1] = cards();
+    r1.scrollIntoView({ behavior: 'instant' });
+    harness.routeDebugElement!.componentInstance.setSort('most-dislikes');
+    harness.detectChanges();
+    expect(cards()).toEqual([r1, r2, r3]);
+
+    const author = { _id: 'u1', username: 'abcd0001' };
+    const added = { ...review, _id: 'new', likes: -5 };
+    const reviews = [...sent.reviews, added].map((r) => ({ ...r, author }));
+    answer.next({ ...sent, reviews });
+    harness.detectChanges();
+    expect(cards().slice(0, 3)).toEqual([r1, r2, r3]);
+  });
+
+  it('leaves no gap once the reviews load again', async () => {
+    const answer = new Subject<object>();
+    const harness = await open(unit('From HTML'), answer);
+    const page = harness.fixture.nativeElement as HTMLElement;
+    page
+      .querySelector('app-review-card')!
+      .scrollIntoView({ behavior: 'instant' });
+    const empty = { ...unit('From API'), reviews: [] };
+    answer.next(empty);
+    harness.detectChanges();
+    expect(page.querySelectorAll('.is-gone').length).toBe(1);
+
+    // As after posting, editing or deleting a review
+    harness.routeDebugElement!.componentInstance['refreshReviews$'].next();
+    answer.next(empty);
+    harness.detectChanges();
+    expect(page.querySelector('app-review-card')).toBeNull();
   });
 
   it('keeps the page when the API fails', async () => {
@@ -158,70 +275,5 @@ describe('UnitOverviewComponent on a page the server rendered', () => {
     const harness = await open(null, new Subject());
 
     expect(text(harness)).toContain('404 Not Found');
-  });
-});
-
-describe('holdReview', () => {
-  let page: HTMLElement;
-  let reviews: HTMLElement;
-
-  const card = () => {
-    const element = document.createElement('div');
-    element.className = 'review-card';
-    element.style.height = '300px';
-    return element;
-  };
-  const top = (element: Element) => element.getBoundingClientRect().top;
-
-  beforeEach(() => {
-    page = document.createElement('div');
-    page.style.cssText = 'position: fixed; inset: 0';
-    // Without the browser's own help
-    page.innerHTML = `
-      <div class="right-column reviews-scroll" style="height: 100%">
-        <div class="p-scrollpanel-content" style="height: 100%; overflow: auto; overflow-anchor: none"></div>
-      </div>`;
-    document.body.append(page);
-    reviews = page.querySelector('.p-scrollpanel-content')!;
-    reviews.append(...Array.from({ length: 20 }, card));
-    reviews.scrollTop = 1500;
-  });
-
-  afterEach(() => page.remove());
-
-  const middleCard = () =>
-    Array.from(reviews.children).find(
-      (c) => c.getBoundingClientRect().bottom > window.innerHeight / 2
-    )!;
-
-  it('keeps the review being read in place when others appear above it', () => {
-    const read = middleCard();
-    const before = top(read);
-    const putBack = holdReview(page, true);
-    reviews.prepend(card(), card());
-    putBack();
-
-    expect(top(read)).toBeCloseTo(before, 0);
-  });
-
-  it('puts the next review in the place of the one being read if that is gone', () => {
-    const read = middleCard();
-    const next = read.nextElementSibling!;
-    const before = top(read);
-    const putBack = holdReview(page, true);
-    reviews.prepend(card());
-    read.remove();
-    putBack();
-
-    expect(top(next)).toBeCloseTo(before, 0);
-  });
-
-  it('shows new reviews to someone at the top', () => {
-    reviews.scrollTop = 0;
-    const putBack = holdReview(page, true);
-    reviews.prepend(card());
-    putBack();
-
-    expect(reviews.scrollTop).toBe(0);
   });
 });

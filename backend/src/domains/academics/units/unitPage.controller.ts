@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 
+import { tagUnitPage } from '@infrastructure/cache/unitLists';
 import { dbConnect } from '@infrastructure/database/mongodb';
 
 import UnitRepository from './unit.repository';
@@ -11,8 +12,8 @@ export interface UnitPages {
   renderNotFoundPage(): string;
 }
 
-// The CDN answers for five minutes and never with an older copy, so a deleted
-// review is gone from the HTML by then. It also bounds how long a new unit is
+// The CDN answers for five minutes and never with an older copy. A changed
+// review removes the page at once, and if that fails it is gone by then. This also bounds how long a new unit is
 // missing after a sync.
 const CACHE = 's-maxage=300';
 
@@ -42,6 +43,7 @@ export const getUnitPage: RequestHandler = async (req, res, next) => {
         .send(pages.renderNotFoundPage());
       return;
     }
+    tagUnitPage(res, unit._id);
     res.set('Cache-Control', CACHE).send(pages.renderUnitPage(unit));
   } catch (error) {
     // The plain app still loads, and a crawler knows to come back later

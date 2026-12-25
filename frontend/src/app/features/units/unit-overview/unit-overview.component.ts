@@ -1,13 +1,11 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
-  afterNextRender,
   AfterViewInit,
   Component,
   DestroyRef,
   ElementRef,
   inject,
-  Injector,
   OnDestroy,
   OnInit,
   TransferState,
@@ -53,8 +51,9 @@ import { UnitReviewHeaderComponent } from './unit-review-header/unit-review-head
 import { getUnitPageMeta } from './unit-overview.seo';
 import { unitJsonLd } from './unit-json-ld';
 import {
-  holdReview,
+  keepPlaces,
   keepScrollPosition,
+  PlacedReview,
   takePrerenderedUnit,
 } from './prerendered-unit';
 
@@ -82,7 +81,6 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
   splitViewMinWidth: number = 1414;
 
   private destroyRef = inject(DestroyRef);
-  private injector = inject(Injector);
 
   private resizeHandler = () => {
     this.isSplitView = window.innerWidth >= this.splitViewMinWidth;
@@ -100,6 +98,9 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
 
   // Whether this page arrived with the unit already in its HTML
   private isPrerendered = false;
+  // Its reviews in the order of the HTML, until the visitor sorts or changes them
+  private sentReviews: IReviewAuthorPopulated[] = [];
+  private hasAnswer = false;
 
   loadFailed = false;
 
@@ -122,6 +123,7 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
       const prerendered = takePrerenderedUnit(this.transferState, code);
       if (prerendered) {
         this.isPrerendered = true;
+        this.sentReviews = [...prerendered.reviews].sort(byMostLikes);
         this.updateMetaTags(prerendered);
       }
 
@@ -130,14 +132,20 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
       const unit$ = this.getUnitService
         .getByUnitcode(code, populateReviews, populateReviewsAuthor)
         .pipe(
+          // Review cards need an author, so do not count a review without one.
+          // The server leaves them out of the HTML too (findForPage)
+          map((unit) => ({
+            ...unit,
+            reviews: unit.reviews.filter((review) => review.author),
+          })),
           tap((unit) => {
+            this.hasAnswer = true;
             this.updateMetaTags(unit);
             // The visitor may have started reading the prerendered page
-            if (prerendered) {
-              const page = this.unitOverviewContainer.nativeElement;
-              const putBack = holdReview(page, this.isSplitView);
-              afterNextRender(putBack, { injector: this.injector });
-            } else this.resetScrollPosition();
+            if (!prerendered) {
+              this.sentReviews = [];
+              this.resetScrollPosition();
+            } else if (this.isListBelowScreen()) this.sentReviews = [];
             this.updateContainerHeight();
           }),
           catchError((error: HttpErrorResponse) => {
@@ -160,16 +168,13 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
     shareReplay(1)
   );
 
-  unitData$: Observable<IUnitDeeplyPopulated | null> = combineLatest([
-    this.rawUnit$,
-    this.sortCriteria$,
-  ]).pipe(
+  unitData$: Observable<
+    (IUnitDeeplyPopulated & { cards: PlacedReview[] }) | null
+  > = combineLatest([this.rawUnit$, this.sortCriteria$]).pipe(
     map(([unit, criteria]) => {
       if (!unit) return null;
-      return {
-        ...unit,
-        reviews: this.sortReviews(unit.reviews, criteria),
-      };
+      const reviews = this.sortReviews(unit.reviews, criteria);
+      return { ...unit, reviews, cards: keepPlaces(this.sentReviews, reviews) };
     })
   );
 
@@ -189,6 +194,10 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   setSort(criteria: string): void {
+    // Before the API answers, its reviews still have to fit the order chosen
+    this.sentReviews = this.hasAnswer
+      ? []
+      : this.sortReviews(this.sentReviews, criteria);
     this.sortCriteria$.next(criteria);
   }
 
@@ -325,6 +334,13 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
       this.unitOverviewContainer.nativeElement.style.height = '100%';
       this.unitOverviewContainer.nativeElement.style.overflow = '';
     }
+  }
+
+  /** Whether the reviews can change without anything on the screen moving. */
+  private isListBelowScreen(): boolean {
+    const page: HTMLElement = this.unitOverviewContainer.nativeElement;
+    const list = page.querySelector('.reviews-container');
+    return !!list && list.getBoundingClientRect().top >= window.innerHeight;
   }
 
   /**

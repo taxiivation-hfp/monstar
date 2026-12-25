@@ -1,9 +1,13 @@
 import { dangerouslyDeleteByTag } from '@vercel/functions';
 import type { Response } from 'express';
 
+import type { Id } from '@shared/types';
+
 import CacheProvider from './cache';
 
 const CDN_TAG = 'unit-lists';
+const ALL_PAGES_TAG = 'unit-pages';
+const pageTag = (unitId: Id) => `unit-page-${unitId}`;
 
 export const POPULAR_UNITS_KEY = 'units:popular-cards';
 
@@ -22,6 +26,11 @@ export function storeUnitListOnCdn(res: Response) {
   });
 }
 
+/** Name a unit page for the CDN, so that a changed review can remove it. */
+export function tagUnitPage(res: Response, unitId: Id) {
+  res.set('Vercel-Cache-Tag', `${ALL_PAGES_TAG},${pageTag(unitId)}`);
+}
+
 /**
  * Vercel hands each request a purge function. `@vercel/functions` skips the
  * purge in silence without it, so then nothing may be stored either.
@@ -32,16 +41,25 @@ function canPurge() {
 }
 
 /**
- * Forget every stored unit list. Await it after a change the lists show, such
- * as a review, so that whoever made the change sees it. Does nothing outside
- * Vercel. If it fails, the lists catch up when their copies expire,
- * after an hour each.
+ * Forget every stored unit list, and the page of the given unit. Without a unit
+ * it forgets every unit page, for changes that touch several. Await it after a
+ * change they show, such as a review, so that whoever made the change sees it.
+ * Does nothing outside Vercel. If it fails, the copies expire on their own: the
+ * lists after an hour each, the pages after five minutes.
  */
-export async function clearUnitLists() {
-  await CacheProvider.invalidate(POPULAR_UNITS_KEY);
+export async function clearUnitLists(unitId?: Id) {
+  try {
+    await CacheProvider.invalidate(POPULAR_UNITS_KEY);
+  } catch (error) {
+    // The CDN's copies still have to go
+    console.error('Redis purge error', error);
+  }
   try {
     // "Invalidate" would still show the old list once, to the reviewer
-    await dangerouslyDeleteByTag(CDN_TAG);
+    await dangerouslyDeleteByTag([
+      CDN_TAG,
+      unitId ? pageTag(unitId) : ALL_PAGES_TAG,
+    ]);
   } catch (error) {
     console.error('CDN purge error', error);
   }

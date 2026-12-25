@@ -23,6 +23,7 @@ The Express function answers `/unit/:code` with the built `index.html`, filled w
 - The content sits inside `<app-root>`, which Angular empties when it starts. The unit travels along as JSON for Angular's `TransferState`, so Angular draws the same page at once and then asks the API for fresh numbers.
 - The CDN keeps a page for five minutes and never serves an older copy. An unknown code gets a 404, kept as long.
 - Reviews ship without their authors. Names appear once the API answers.
+- Reviews keep their places when the API's list differs from the HTML: new ones go last and a deleted one leaves a marked gap, until the visitor sorts or loads the page again. While the list is still below the screen, it simply takes the API's order. Correcting the scroll position instead cannot hold everything on the screen when something above the first review is visible too.
 - The page holds at most 2 MB of reviews, most liked first. If some do not fit, Angular gets no unit with the page and loads it from the API, as it did before. Vercel [answers 500](https://vercel.com/docs/functions/limitations#response-body-size) to a function response over 4.5 MB. Two reviews at the API's 100 KB limit can pass that, because each unit code in them becomes a link.
 
 ## Consequences
@@ -30,5 +31,5 @@ The Express function answers `/unit/:code` with the built `index.html`, filled w
 - Anything that reads HTML gets the unit's title, description, ratings and reviews, and unknown codes answer 404.
 - The renderer repeats the markup of the unit page's components. A change to their templates needs the same change in `render.ts`, or the page moves when Angular starts.
 - Every value goes through the `markup` template tag, which escapes it. Nothing else may build HTML there.
-- A deleted or edited review can stay in the HTML for up to five minutes. A search engine's own copy lasts until it visits again.
+- Adding, editing or deleting a review removes the unit's page from the CDN by tag. If that fails, or a request was rendering at that moment, the old page lasts up to five minutes. A search engine's own copy lasts until it visits again.
 - `ng serve` still serves the empty page, because only `backend/index.js` loads the renderer.
