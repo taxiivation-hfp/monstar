@@ -80,6 +80,10 @@ const randomFrom = (seed: bigint) => (count: number) => {
 /** Differences that are known, by the text that names them */
 const EXPECTED: [RegExp, string][] = [
   [/\.description: port "", original absent$/, 'the port has no unit without a description, only an empty one'],
+  [/, \.message of a 500: port string, original string$/, "both refuse it, and the original's words are its library's"],
+  [/^writing a review, status 500 vs 201 \(Cast to whole number failed at path "year"\)/, 'the port has no year such as -5 or 2025.5'],
+  [/^writing a review, status 500 vs 201 \(Path `overallRating` has to be in half stars\.\)/, 'the port has no rating such as 3.7'],
+  [/^renaming, status 400 vs 500 \(Username is required to update\)/, 'the original fails on a username that is not a text'],
 ];
 
 it('answers like the original', { timeout: 1_800_000 }, async () => {
@@ -222,10 +226,13 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       headers: { Cookie: mine.join('; '), 'X-CSRF-Token': token },
       body,
     });
+    // What only one side has made, only that side can remove.
+    const [here, there] = [saved[/^.*\{(\w+)\}$/.exec(step.path)?.[1] ?? '']].flatMap((it) => it ?? ['', '']);
+    if (!here !== !there) return;
     if (hasContent(port) && hasContent(original)) filled.set(step.kind, (filled.get(step.kind) ?? 0) + 1);
     if (step.save) saved[step.save] = [port.body?._id, original.body?._id];
     if (port.status !== original.status) {
-      report(step, `status ${port.status} vs ${original.status}`, port.body, original.body);
+      report(step, `status ${port.status} vs ${original.status} (${port.body?.message ?? port.body?.error ?? ''})`, port.body, original.body);
       return;
     }
     if (step.by && Array.isArray(port.body) && Array.isArray(original.body)) {
@@ -234,6 +241,11 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
       const inHex = port.body.map((it) => ({ ...it, portId: it._id, _id: hex(it._id) }));
       const [a, b] = [settled(inHex, by), settled(original.body, by)];
       compare(step, '', '', a.map(({ portId, ...it }) => ({ ...it, _id: portId })), b);
+      return;
+    }
+    if (port.status === 500 && typeof port.body?.message === 'string' && typeof original.body?.message === 'string') {
+      if (port.body.message !== original.body.message) report(step, '.message of a 500', port.body.message, original.body.message);
+      compare(step, '', '', { ...port.body, message: '' }, { ...original.body, message: '' });
       return;
     }
     compare(step, '', '', port.body, original.body);
@@ -328,7 +340,7 @@ it('answers like the original', { timeout: 1_800_000 }, async () => {
     for (const path of ['/api/v2/units/abc9999', '/api/v2/units/abc9999/required-by', '/api/v2/units/%20', '/api/v2/units/a%2Fb', '/api/v2/reviews/abc9999',
       '/api/v2/reviews/user/xyz', '/api/v2/users/nobody', '/api/v2/users/validate', '/api/v2/users/me', '/api/v2/users', '/api/v2/units', '/api/v2/reviews',
       '/api/v2/nothing', '/api/v2/units/a/b/c', '/api/v2/units/', '/api/v2/units/popular/', '/API/V2/UNITS/POPULAR', `/api/v2/notifications/user/{#${one}}`])
-      await ask({ kind: 'refusals', path });
+      await ask({ kind: 'refusals', path, by: /popular/i.test(path) ? 'reviewCount' : undefined });
     await ask({ kind: 'refusals', path: '/api/v2/units', as: one });
     await ask({ kind: 'refusals', path: '/api/v2/users', as: one });
     await ask({ kind: 'refusals', path: `/api/v2/notifications/user/{#${two}}`, as: one });
