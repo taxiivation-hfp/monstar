@@ -1,0 +1,79 @@
+name: Angular lab
+on: { push: { branches: ['angular-lab*'] } }
+permissions: { contents: read }
+env: { NG_CLI_ANALYTICS: 'false' }
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { job: "${{ steps.j.outputs.job }}" }
+    steps:
+      - uses: actions/checkout@v7
+      - id: j
+        run: echo "job=$(jq -c . lab/job.json)" >> "$GITHUB_OUTPUT"
+  step:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.job).kind == 'step'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: lab }
+      - uses: actions/checkout@v7
+        with: { path: app, ref: "${{ fromJSON(needs.plan.outputs.job).ref }}", fetch-depth: 1 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: |
+          mkdir -p "$RUNNER_TEMP/out"; export OUT="$RUNNER_TEMP/out"
+          git config --global user.name lab; git config --global user.email lab@example.invalid
+          base=$(git rev-parse HEAD)
+          set +e; bash -x "$GITHUB_WORKSPACE/lab/lab/step.sh" 2>&1 | tee "$OUT/step.log"; code=${PIPESTATUS[0]}; set -e
+          git add -A . ; git diff --cached --quiet || git commit -qm "rest"
+          git format-patch -o "$OUT/patches" "$base" >/dev/null; ls "$OUT/patches"; exit $code
+        working-directory: app/frontend
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: step, path: "${{ runner.temp }}/out" }
+  build:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.job).kind == 'shots'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { side: ['before', 'after'] } }
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: lab }
+      - uses: actions/checkout@v7
+        with: { path: app, ref: "${{ fromJSON(needs.plan.outputs.job)[matrix.side] }}" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/frontend/package-lock.json }
+      - run: |
+          mkdir -p "$RUNNER_TEMP/out"; cd app/frontend; npm ci --no-audit --no-fund
+          (npm audit --json || true) > "$RUNNER_TEMP/out/audit.json"; (npm audit --omit=dev --json || true) > "$RUNNER_TEMP/out/audit-prod.json"
+          for i in 1 2 3; do rm -rf .angular dist; /usr/bin/time -f "%e s %M KB" -a -o "$RUNNER_TEMP/out/time.txt" npx ng build > "$RUNNER_TEMP/out/build.log" 2>&1 || { cat "$RUNNER_TEMP/out/build.log"; exit 1; }; done
+          tail -60 "$RUNNER_TEMP/out/build.log"; dist=$(dirname "$(find dist -name index.html | head -1)"); cp -r "$dist" "$RUNNER_TEMP/out/dist"
+          node ../../lab/lab/size.mjs "$dist" | tee "$RUNNER_TEMP/out/size.json"; cat "$RUNNER_TEMP/out/time.txt"
+          jq -c '.metadata.vulnerabilities' "$RUNNER_TEMP/out/audit.json" "$RUNNER_TEMP/out/audit-prod.json"; du -sm node_modules | tee "$RUNNER_TEMP/out/modules.txt"
+      - uses: actions/upload-artifact@v4
+        with: { name: "build-${{ matrix.side }}", path: "${{ runner.temp }}/out" }
+  shots:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { width: [390, 768, 1440] } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v5
+        with: { path: builds }
+      - run: npm i --no-save --no-audit --no-fund playwright-core@1.56.0 pngjs@7.0.0
+        working-directory: lab
+      - run: |
+          curl -sf "https://raw.githubusercontent.com/wiredmonash/monstar/ebade7e739e8bb9e119514bc2b9d72a586e417c9/vercel.json" -o vercel.json
+          only=$(jq -r '.only // ""' job.json)
+          node shots.mjs ../builds/build-before/dist out/before ${{ matrix.width }} "$only" & node shots.mjs ../builds/build-after/dist out/after ${{ matrix.width }} "$only" & wait
+          node compare.mjs out/before out/after out/diff ${{ matrix.width }} | tee out/report.txt
+        working-directory: lab
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-${{ matrix.width }}", path: lab/out }
