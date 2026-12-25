@@ -1,4 +1,4 @@
-import { AsyncPipe, DOCUMENT } from '@angular/common';
+import { AsyncPipe } from '@angular/common';
 import {
   Component,
   HostListener,
@@ -6,6 +6,7 @@ import {
   OnDestroy,
   OnInit,
   Renderer2,
+  DOCUMENT,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { ReviewCardComponent } from '@features/reviews/review-card/review-card.component';

@@ -1,5 +1,4 @@
-import { DOCUMENT } from '@angular/common';
-import { inject } from '@angular/core';
+import { inject, DOCUMENT } from '@angular/core';
 import { NavigationError, Router } from '@angular/router';
 
 // How Chrome and Firefox, then Safari, report a script that failed to download
