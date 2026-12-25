@@ -2,7 +2,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "store",
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//crates/ratings",
+        "@rattle//library/std",
+    ],
 )
 
 rattle_test(

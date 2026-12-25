@@ -1,8 +1,7 @@
 -- The claims behind the clauses that say more than "it computes the spec".
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.ratings.specs use all_valid, average, click, is_valid, star, sum
+from Rattle.ratings.specs use all_valid, click, is_valid, star, sum
 from native.Bool use eqb, leb
-from native.Nat use div-le_of_le-mul
 from native.List use length
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -14,15 +13,14 @@ and-left a b h = grind
 pub and-right : (a b : Bool) → (a && b) ≡ true → b ≡ true
 and-right a b h = grind
 
+pub sum-none : (xs : List ℕ) → length xs ≡ 0 → sum xs ≡ 0
+sum-none [] h = refl
+sum-none (x ∷ xs) h = absurd (omega h)
+
 -- A sum of valid ratings is at most ten each.
 pub sum-bound : (xs : List ℕ) → all_valid xs ≡ true → sum xs ≤ 10 * length xs
 sum-bound [] h = omega
 sum-bound (x ∷ xs) h = grind (sum-bound xs (and-right (is_valid x) (all_valid xs) h), h)
-
--- No average is above five stars.
-pub average-bound : (xs : List ℕ) → all_valid xs ≡ true → average xs ≤ 5000
-average-bound [] h = omega
-average-bound (x ∷ xs) h = div-le_of_le-mul (length (x ∷ xs)) (omega (sum-bound (x ∷ xs) h))
 
 pub star-small : (rating index : ℕ) → star rating index ≤ 2
 star-small rating index = grind

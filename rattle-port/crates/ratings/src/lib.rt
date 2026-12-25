@@ -1,8 +1,7 @@
 //! Rating arithmetic, from `review.service.ts` (`_recalculateUnitAverages`), `review.model.ts`
 //! and `rating.component.ts`.
 //!
-//! The site rates in half stars from 0 to 5. A rating here is its number of half stars, 0 to 10,
-//! and an average is in thousandths of a star, where the original keeps a double.
+//! The site rates in half stars from 0 to 5. A rating here is its number of half stars, 0 to 10.
 
 #![targets("x86_64-linux")]
 
@@ -14,33 +13,20 @@ pub fn is_valid(rating: u8) -> bool
     rating <= 10
 }
 
-/// The sum that `_recalculateUnitAverages` folds over a unit's reviews.
+/// The sum of half stars. The original's average is this, halved and divided by their number, as a double.
 #[total]
-pub fn sum(ratings: &[u8]) -> u64
-    requires valid { specs.all_valid ratings.now ≡ true }
-    requires short { length ratings.now < 2 ^ 32 }
-    ensures { result ≡ specs.sum ratings.now }
-{
-    let mut total: u64 = 0;
-    for &rating in ratings {
-        total += rating as u64;
-    }
-    total
-}
-
-/// The average in thousandths of a star, rounded down. No reviews average to 0, as in the original.
-#[total]
-pub fn average(ratings: &[u8]) -> u64
-    requires valid { specs.all_valid ratings.now ≡ true }
-    requires short { length ratings.now < 2 ^ 32 }
-    ensures value { result ≡ specs.average ratings.now }
-    ensures in_range { result ≤ 5000 }
+pub fn sum(ratings: &[u8]) -> u128
+    ensures value { result ≡ specs.sum ratings.now }
+    ensures small { result < 2 ^ 72 }
 {
     if ratings.len() == 0 {
-        0
-    } else {
-        sum(ratings) * 500 / ratings.len() as u64
+        return 0;
     }
+    let mut total: u128 = 0;
+    for &rating in ratings {
+        total += rating as u128;
+    }
+    total
 }
 
 /// How the star at `index` is drawn: 2 is full, 1 is half and 0 is empty (`getStarType`).
@@ -76,10 +62,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn averages() {
-        assert_eq!(average(&[]), 0);
-        assert_eq!(average(&[10, 7]), 4250);
-        assert_eq!(average(&[2, 2, 3]), 1166);
+    fn sums() {
+        assert!(sum(&[]) == 0);
+        assert!(sum(&[10, 7]) == 17);
     }
 
     #[test]

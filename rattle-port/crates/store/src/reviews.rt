@@ -88,28 +88,23 @@ pub fn find_by_id(db: &Db, id: Id) -> Option<&Review> {
     None
 }
 
-/// The averages of a unit's reviews, in stars. They are 0 if it has none.
+/// The average in stars of ratings in half stars, or 0 of none.
+pub fn mean(half_stars: &[u8]) -> f64 {
+    if half_stars.len() == 0 { 0.0 } else { ratings::sum(half_stars) as f64 / 2.0 / half_stars.len() as f64 }
+}
+
+/// The averages of a unit's reviews. They are 0 if it has none.
 pub fn averages(db: &Db, unit: Id) -> Averages {
-    let (mut overall, mut relevancy, mut faculty, mut content, mut count) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    let (mut overall, mut relevancy, mut faculty, mut content) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for review in &db.reviews {
         if review.unit == unit {
-            overall += review.ratings.overall as u32;
-            relevancy += review.ratings.relevancy as u32;
-            faculty += review.ratings.faculty as u32;
-            content += review.ratings.content as u32;
-            count += 1;
+            overall.push(review.ratings.overall);
+            relevancy.push(review.ratings.relevancy);
+            faculty.push(review.ratings.faculty);
+            content.push(review.ratings.content);
         }
     }
-    if count == 0 {
-        return Averages::default();
-    }
-    let average = |half_stars: u32| half_stars as f64 / 2.0 / count as f64;
-    Averages {
-        overall: average(overall),
-        relevancy: average(relevancy),
-        faculty: average(faculty),
-        content: average(content),
-    }
+    Averages { overall: mean(&overall), relevancy: mean(&relevancy), faculty: mean(&faculty), content: mean(&content) }
 }
 
 // ---- Creation
