@@ -237,7 +237,10 @@ pub fn merge_reported(unit: &[u8], monplan: Requisites, handbook: Handbook) -> R
 #[total]
 pub fn merge(unit: &[u8], monplan: Option<Requisites>, handbook: Handbook) -> Requisites
     ensures reported { (m : types.Requisites) → monplan ≡ Some m → result.prohibitions ≡ specs.prohibitions unit.now (m.prohibitions ++ handbook.prohibitions) }
+    ensures reported_groups { (m : types.Requisites) → monplan ≡ Some m → (result.prerequisites ≡ specs.or_else m.prerequisites handbook.prerequisites) × (result.corequisites ≡ specs.or_else m.corequisites handbook.corequisites) }
+    ensures reported_rules { (m : types.Requisites) → monplan ≡ Some m → (result.permission ≡ m.permission) × (result.cp_required ≡ m.cp_required) }
     ensures unreported { monplan ≡ None → (result.prohibitions ≡ specs.prohibitions unit.now handbook.prohibitions) × (result.prerequisites ≡ handbook.prerequisites) × (result.corequisites ≡ handbook.corequisites) }
+    ensures unreported_rules { monplan ≡ None → (result.permission ≡ false) × (result.cp_required ≡ 0) }
 {
     match monplan {
         Some(reported) => merge_reported(unit, reported, handbook),
