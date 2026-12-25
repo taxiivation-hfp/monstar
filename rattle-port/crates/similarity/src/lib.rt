@@ -191,6 +191,19 @@ pub fn choose(key: &[u8], names: &[Vec<u8>]) -> Option<usize>
     if is_enough(dice(key, best)) { find_last(best, names) } else { None }
 }
 
+/// Whether `choose_all` takes these names. V8's own limit on a text is lower than this one.
+#[total]
+pub fn all_are_short(names: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.all_short names.now }
+{
+    for name in names {
+        if name.len() >= 1073741824 {
+            return false;
+        }
+    }
+    true
+}
+
 /// `buildOrgLogoMap`: for each organisation, the index of its logo. The original returns a map from
 /// the normalised name to the logo's URL, and skips an organisation that has none.
 #[total]

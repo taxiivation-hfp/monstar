@@ -185,8 +185,14 @@ fn job_logos(jobs: &[Job], logos: &[OrgLogo]) -> Vec<Option<String>> {
     for logo in logos {
         names.push(logo.organisation.as_bytes().to_vec());
     }
-    // `choose_all` requires names shorter than 2^30 bytes. No proof of that is written, so this is an open goal.
     let mut all = Vec::new();
+    // `choose_all` takes no name of a gigabyte, and nothing before this rules one out.
+    if !similarity::all_are_short(organisations.as_slice()) || !similarity::all_are_short(names.as_slice()) {
+        for _ in jobs {
+            all.push(None);
+        }
+        return all;
+    }
     for chosen in similarity::choose_all(organisations.as_slice(), names.as_slice()) {
         all.push(chosen.map(|at| logos[at].logo_url.clone()));
     }
