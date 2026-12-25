@@ -1,6 +1,7 @@
 import { Location, UpperCasePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
+  AfterViewInit,
   Component,
   DestroyRef,
   ElementRef,
@@ -11,8 +12,11 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
-import { NgxGraphModule, NgxGraphZoomOptions } from '@swimlane/ngx-graph';
-import * as shape from 'd3-shape';
+import {
+  GraphComponent,
+  NgxGraphModule,
+  NgxGraphZoomOptions,
+} from '@swimlane/ngx-graph';
 import { ButtonModule } from 'primeng/button';
 import { CardModule } from 'primeng/card';
 import { DividerModule } from 'primeng/divider';
@@ -20,6 +24,7 @@ import { ToolbarModule } from 'primeng/toolbar';
 import { TooltipModule } from 'primeng/tooltip';
 import { Subject } from 'rxjs';
 import { UnitMapEdge, UnitMapNode } from '../unit-map.model';
+import { routeCurve } from './route-curve';
 import { IUnit } from '../unit.schema';
 import { GetUnitService } from '../get-unit.service';
 
@@ -37,13 +42,14 @@ import { GetUnitService } from '../get-unit.service';
   templateUrl: './unit-map.component.html',
   styleUrl: './unit-map.component.scss',
 })
-export class UnitMapComponent implements OnInit, OnDestroy {
+export class UnitMapComponent implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('graphContainer') graphContainer!: ElementRef;
+  @ViewChild(GraphComponent) graph?: GraphComponent;
 
   nodes: UnitMapNode[] = [];
   edges: UnitMapEdge[] = [];
   layout = 'dagre';
-  curve = shape.curveBasis;
+  curve = routeCurve;
 
   center$: Subject<boolean> = new Subject();
   zoomToFit$: Subject<NgxGraphZoomOptions> = new Subject();
@@ -74,6 +80,18 @@ export class UnitMapComponent implements OnInit, OnDestroy {
    */
   ngOnInit(): void {
     this.fetchAndBuildUnitGraph();
+  }
+
+  /**
+   * * After View Init
+   *
+   * ngx-graph 13 moves each node after measuring its label, so the map would
+   * jump 20px to the left on the first hover. Keep nodes where the layout put
+   * them, which is also where the edges end.
+   */
+  ngAfterViewInit(): void {
+    if (this.graph)
+      this.graph['syncNodeTransformsFromLayoutPositions'] = () => undefined;
   }
 
   /**
