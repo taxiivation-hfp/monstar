@@ -25,11 +25,11 @@ env:
   RUSTUP_HOME: /home/runner/rust/rustup
   CARGO_HOME: /home/runner/rust/cargo
   ORIGINAL: 86cfb2b348e965ff5e96db2b721eac292416d594 # the commit of wiredmonash/monstar that the port is compared with
-  RESUME: "51827418169" # the run whose state-bootstrap has the compiler
-  BAZEL_FROM: "51827418169" # the run whose bazel-cache has what Bazel built and proved
-  ONLY: "" # `specs` only checks the specs of TRY, `proofs` only tries the proofs of TRY, and `servers` also compares the servers. Empty does everything.
-  TRY: "" # the crates of such a run
-  RUN: "" # the crates whose tests such a run runs
+  RESUME: "51840466190" # the run whose state-bootstrap has the compiler
+  BAZEL_FROM: "51840466190" # the run whose bazel-cache has what Bazel built and proved
+  ONLY: "servers" # `specs` only checks the specs of TRY, `proofs` only tries the proofs of TRY, and `servers` also compares the servers. Empty does everything.
+  TRY: "ratings store services web server" # the crates of such a run
+  RUN: "ratings store services web server" # the crates whose tests such a run runs
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
@@ -172,7 +172,7 @@ jobs:
           BAZEL_CACHE: /home/runner/bazel
         run: |
           rattle-port/tools/check-code.sh program server_main
-          cd backend && npm ci --no-audit --no-fund > $WORK/npm-backend.log 2>&1 || { tail -30 $WORK/npm-backend.log; exit 1; }
+          for it in backend frontend; do (cd $it && npm ci --no-audit --no-fund > $WORK/npm-$it.log 2>&1 || { tail -30 $WORK/npm-$it.log; exit 1; }); done
       - name: Compare the servers
         id: servers
         if: steps.server.outcome == 'success' || steps.trial.outcome == 'success'
