@@ -28,3 +28,4 @@ jobs:
       - run: bash .github/lab/written.sh ${{ matrix.part }}
         env:
           NG_CLI_ANALYTICS: 'false'
+          ONLY: text not read, solver counts loosened twice

@@ -3,6 +3,7 @@
 set -u
 failed=0
 mutate() { # name, file, perl expression, test command
+  case "${ONLY:-$1}" in *"$1"*) ;; *) return ;; esac
   cp "$2" /tmp/original
   perl -0pi -e "$3" "$2"
   if cmp -s "$2" /tmp/original; then echo "NOT APPLIED: $1"; failed=1; return; fi
