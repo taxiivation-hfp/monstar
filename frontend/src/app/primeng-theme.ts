@@ -1,5 +1,5 @@
-import { definePreset } from '@primeng/themes';
-import Aura from '@primeng/themes/aura';
+import { definePreset } from '@primeuix/themes';
+import Aura from '@primeuix/themes/aura';
 
 // Soft message colours, shared by tags and toasts
 const tint = (rgb: string) => `rgba(${rgb}, 0.16)`;
