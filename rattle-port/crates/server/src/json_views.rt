@@ -356,13 +356,16 @@ pub fn notification(notification: &Notification) -> Value {
 
 /// A job under the names of Notion's columns.
 pub fn job(job: &Job) -> Value {
-    Value::object(vec![
-        ("notionId", Value::text(&job.notion_id)),
+    let mut fields: Fields = Vec::new();
+    if !job.notion_id.is_empty() {
+        fields.push(("notionId", Value::text(&job.notion_id)));
+    }
+    fields.extend(vec![
         ("Opportunity title", Value::text(&job.opportunity_title)),
         ("Organisation", Value::text(&job.organisation)),
         ("Status", text_or_null(&job.status)),
         ("Role Type", texts(&job.role_types)),
-        ("Application Link", Value::text(&job.application_link)),
+        ("Application Link", text_or_null(&job.application_link)),
         ("Close Date", text_or_null(&job.close_date)),
         ("Last Verified", text_or_null(&job.last_verified)),
         ("Source Link", text_or_null(&job.source_link)),
@@ -370,7 +373,8 @@ pub fn job(job: &Job) -> Value {
         ("Eligibility", text_or_null(&job.eligibility)),
         ("Interview Window", text_or_null(&job.interview_window)),
         ("Time Commitment", texts(&job.time_commitments)),
-    ])
+    ]);
+    Value::object(fields)
 }
 
 pub fn jobs(all: &[Job]) -> Value {
@@ -383,7 +387,10 @@ pub fn jobs(all: &[Job]) -> Value {
 
 pub fn logo(logo: &OrgLogo) -> Value {
     Value::object(vec![
+        ("_id", id(logo.id)),
         ("organisation", Value::text(&logo.organisation)),
         ("logoUrl", Value::text(&logo.logo_url)),
+        ("createdAt", time(logo.created_at)),
+        ("updatedAt", time(logo.updated_at)),
     ])
 }

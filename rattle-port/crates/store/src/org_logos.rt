@@ -4,7 +4,7 @@ use crate::Db;
 use crate::model::OrgLogo;
 
 pub fn normalise(name: &str) -> String {
-    name.to_lowercase().trim().to_string()
+    crate::script::trim(&name.to_lowercase())
 }
 
 pub fn find_all(db: &Db) -> Vec<OrgLogo> {
@@ -22,13 +22,16 @@ pub fn find<'a>(db: &'a Db, organisation: &str) -> Option<&'a OrgLogo> {
 }
 
 pub fn upsert(db: &mut Db, organisation: &str, logo_url: &str) -> OrgLogo {
-    let saved = OrgLogo { organisation: normalise(organisation), logo_url: logo_url.to_string() };
+    let (organisation, now) = (normalise(organisation), db.now);
     for logo in db.org_logos.iter_mut() {
-        if logo.organisation == saved.organisation {
-            logo.logo_url = saved.logo_url.clone();
-            return saved;
+        if logo.organisation == organisation {
+            logo.logo_url = logo_url.to_string();
+            logo.updated_at = now;
+            return logo.clone();
         }
     }
+    let id = db.new_id();
+    let saved = OrgLogo { id, organisation, logo_url: logo_url.to_string(), created_at: now, updated_at: now };
     db.org_logos.push(saved.clone());
     saved
 }

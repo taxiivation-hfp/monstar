@@ -1,5 +1,5 @@
 // Not checked by any tool yet.
-//! `orgLogo.service.ts`. Storing the uploaded file is the server's part.
+//! `orgLogo.service.ts`. The server stores the uploaded file before it calls this.
 //!
 //! TODO: the original logs an old picture that it fails to delete. Here nobody hears of it.
 

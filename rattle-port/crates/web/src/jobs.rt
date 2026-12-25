@@ -121,6 +121,7 @@ pub fn page(context: &Context, input: &JobsPage) -> String {
         ],
     );
     seo.json_ld = Some(json_ld(input.jobs));
+    seo.canonical = Some(url.clone());
     document(context, &Route::Jobs, &seo, &body)
 }
 
@@ -269,8 +270,10 @@ fn detail(job: &Job) -> String {
         }
     }
     all.push_str("</dl>");
-    if crate::html::safe_url(&job.application_link).is_some() {
-        all.push_str(&outside_link(&job.application_link, "Apply Now"));
+    if let Some(link) = &job.application_link {
+        if crate::html::safe_url(link).is_some() {
+            all.push_str(&outside_link(link, "Apply Now"));
+        }
     }
     if let Some(source) = &job.source_link {
         if crate::html::safe_url(source).is_some() {
@@ -305,7 +308,7 @@ pub fn json_ld(jobs: &[Job]) -> Value {
         if let Some(date) = &job.close_date {
             fields.push(("validThrough", Value::text(date)));
         }
-        fields.push(("url", Value::text(&job.application_link)));
+        fields.push(("url", job.application_link.as_deref().map_or(Value::Null, Value::text)));
         if let Some(date) = &job.last_verified {
             fields.push(("datePosted", Value::text(date)));
         }

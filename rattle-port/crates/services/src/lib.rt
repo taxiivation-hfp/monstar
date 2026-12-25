@@ -460,7 +460,7 @@ mod tests {
     #[test]
     fn closes_jobs_by_date() {
         let open = |date: Option<&str>| Job {
-            status: Some("open".to_string()),
+            status: Some("OPEN".to_string()),
             close_date: date.map(|it| it.to_string()),
             ..Job::default()
         };

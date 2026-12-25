@@ -5,6 +5,7 @@
 
 use json::Value;
 use store::model::{Job, Millis};
+use store::script;
 
 use crate::dates::{day_of, is_date, melbourne_date, melbourne_day};
 use crate::error::{ServiceError, internal, not_found};
@@ -98,7 +99,8 @@ pub fn sanitize_job(job: Job, now: Millis) -> Job {
         return Job { is_open: false, ..job };
     }
     if !has_close_date_passed(job.close_date.as_deref(), now) {
-        return Job { is_open: true, ..job };
+        let is_open = job.status.as_deref() == Some(STATUS_OPEN);
+        return Job { is_open, ..job };
     }
     Job { status: Some(STATUS_CLOSED.to_string()), is_open: false, ..job }
 }
@@ -175,7 +177,7 @@ fn extract_multi_select(cell: Option<&Value>) -> Vec<String> {
     let text = extract_select(cell).unwrap_or_default();
     if !text.is_empty() {
         for option in text.split(',') {
-            options.push(option.trim().to_string());
+            options.push(script::trim(option));
         }
     }
     options
@@ -215,7 +217,7 @@ pub fn parse_row(block: &Value, columns: &[Column]) -> Job {
             "Organisation" => job.organisation = text.unwrap_or_default(),
             "Status" => job.status = text,
             "Role Type" => job.role_types = list,
-            "Application Link" => job.application_link = text.unwrap_or_default(),
+            "Application Link" => job.application_link = text,
             "Close Date" => job.close_date = text,
             "Last Verified" => job.last_verified = text,
             "Source Link" => job.source_link = text,
@@ -298,6 +300,11 @@ impl JobService {
         JobService { notion, page_id, meta: None }
     }
 
+    /// For another answer of the same page. What its table looks like stays known.
+    pub fn set_notion(&mut self, notion: Box<dyn Notion>) {
+        self.notion = notion;
+    }
+
     /// `fetchDatabase`
     fn fetch_database(&mut self) -> Result<Vec<Job>, ServiceError> {
         let page_id = match &self.page_id {
@@ -330,10 +337,8 @@ impl JobService {
         let mut jobs = Vec::new();
         for id in ids {
             let id = text_of(Some(id)).unwrap_or_default();
-            match at(&data, &["recordMap", "block", id.as_str()]) {
-                Some(block) => jobs.push(parse_row(block, meta.columns.as_slice())),
-                None => return Err(malformed("block")),
-            }
+            let block = at(&data, &["recordMap", "block", id.as_str()]).unwrap_or(&Value::Null);
+            jobs.push(parse_row(block, meta.columns.as_slice()));
         }
         Ok(jobs)
     }

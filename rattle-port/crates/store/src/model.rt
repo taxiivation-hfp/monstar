@@ -144,22 +144,26 @@ pub struct Notification {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OrgLogo {
+    pub id: Id,
     /// Lowercase, trimmed and unique.
     pub organisation: String,
     pub logo_url: String,
+    pub created_at: Millis,
+    pub updated_at: Millis,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Job {
+    /// Empty if Notion lists a row and leaves the row itself out.
     pub notion_id: String,
     pub opportunity_title: String,
     pub organisation: String,
     /// `OPEN`, `CLOSED`, `Opening Soon`, or what else Notion says.
     pub status: Option<String>,
-    /// Whether `status` is `OPEN`.
+    /// Whether `status` is `OPEN`, in capitals: the pages take no other.
     pub is_open: bool,
     pub role_types: Vec<String>,
-    pub application_link: String,
+    pub application_link: Option<String>,
     /// `YYYY-MM-DD`.
     pub close_date: Option<String>,
     pub last_verified: Option<String>,
