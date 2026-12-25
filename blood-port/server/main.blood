@@ -1,0 +1,81 @@
+/// The binary: the web server by default, or one of the data tools.
+namespace monstar.server
+
+priv const USAGE: str = """
+monstar                             serve on 127.0.0.1, port PORT or 8080
+monstar seed <fixtures dir>         load the test fixtures
+monstar sync <units.json> [--write] bring the units in line with a scrape
+monstar sitemap <dir>               write the sitemaps
+monstar scrape|format|process <units|courses|aos|requisites> <dir>
+"""
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+priv fn serve(port: u16) -> u8
+    needs { sql.Db, monstar.cache.Cache, http.Client, monstar.Config, std.sys.Host }
+{
+    if !monstar.is_development() && monstar.is_production_machine() {
+        monstar.units.update_most_reviews_tag(1) catch {
+            e => say("Initial tag update failed: ${std.text.show(e)}"),
+        }
+    }
+    provide { App } {
+        say("Server running on http://127.0.0.1:$port")
+        try {
+            http.serve(port)?
+            0u8
+        } catch {
+            e => {
+                say("Server stopped: ${std.text.show(e)}")
+                1u8
+            }
+        }
+    }
+}
+
+/// Runs the data tool `args` names; `None` when they name none.
+priv fn tool(args: Vec<str>) -> Option<str>
+    needs { sql.Db, http.Client, std.sys.Host }
+    fails { monstar.scripts.ScriptError, monstar.scraper.ScrapeError, monstar.Fail, sql.Error }
+{
+    let name = args.get(1) ?? ""
+    let first = args.get(2) ?? ""
+    let second = args.get(3) ?? ""
+    if first.len() == 0 { return .None }
+    if name == "seed" { return .Some(std.text.show(monstar.scripts.seed_fixtures(first)?)) }
+    if name == "sync" { return .Some(std.text.show(monstar.scripts.sync_units_file(first, second == "--write")?)) }
+    if name == "sitemap" { return .Some("${monstar.scripts.generate_sitemaps(first)?} units") }
+    if (name == "scrape" || name == "format" || name == "process") && second.len() > 0 {
+        monstar.scraper.main_scrape(name, first, second)?
+        return .Some("done")
+    }
+    .None
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host, monstar.Config.Env } {
+        let path = monstar.Config.setting("MONSTAR_DB") ?? "monstar.db"
+        let port: u16 = (std.num.parse_u64(monstar.Config.setting("PORT") ?? "8080") ?? 8080).to_u16()
+        let cache_url = monstar.Config.setting("MONSTAR_SERVERLESS_CACHE_KV_REST_API_URL") ?? ""
+        let cache_token = monstar.Config.setting("MONSTAR_SERVERLESS_CACHE_KV_REST_API_TOKEN") ?? ""
+        let args = std.os.args()
+        try {
+            provide { sql.sqlite.Open(path, .{}), monstar.cache.Cache.Upstash(move cache_url, move cache_token) } {
+                monstar.db.init()?
+                if args.len() < 2 { return serve(port) }
+                if tool(args)? is .Some(done) {
+                    say(done)
+                    0u8
+                } else {
+                    say(USAGE)
+                    2u8
+                }
+            }
+        } catch {
+            e => {
+                say(std.text.show(e))
+                1u8
+            }
+        }
+    }
+}
