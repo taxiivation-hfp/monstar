@@ -58,7 +58,8 @@ pub fn is_student_email(email: &[u8]) -> bool
 #[total]
 fn letters_end(text: &[u8], from: usize) -> usize
     requires { from ≤ length text.now }
-    ensures { (from ≤ result) × (result ≤ length text.now) }
+    ensures bounds { (from ≤ result) × (result ≤ length text.now) }
+    ensures value { result ≡ from + specs.run (drop from text.now) }
 {
     let mut end = from;
     while end < text.len() && is_letter(text[end]) {

@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.identity.crate.given use letters_end-given, trim-given, may_change_account-given, is_student_email-given, is_staff_email-given
-from Rattle.identity.specs use same
+from Rattle.identity.specs use is_staff, is_student, run, same, staff_domain, trim_end, trim_start
+from Rattle.identity.specs.Steps use phase
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
@@ -14,15 +15,20 @@ from std.Path use ap, sym, ◌∙◌
 
 abbrev pub letters_end {𝓁} : letters_end-given {𝓁, _}
 letters_end = record {
-  loop-end = λ now. (now.from ≤ now.end) × (now.end ≤ length now.text.now);
+  loop-end = λ now.
+      (now.from ≤ now.end) × (now.end ≤ length now.text.now)
+      × (now.end + run (drop now.end now.text.now) ≡ now.from + run (drop now.from now.text.now));
   loop-end-measure = λ now. length now.text - now.end;
 }
 
 abbrev pub trim {𝓁} : trim-given {𝓁, _}
 trim = record {
-  loop-start = λ now. now.start ≤ length now.text.now;
+  loop-start = λ now.
+      (now.start ≤ length now.text.now) × (trim_start (drop now.start now.text.now) ≡ trim_start now.text.now);
   loop-start-measure = λ now. length now.text - now.start;
-  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.text.now);
+  loop-end = λ now.
+      (now.start ≤ now.end) × (now.end ≤ length now.text.now)
+      × (trim_end (drop now.start (take now.end now.text.now)) ≡ trim_end (trim_start now.text.now));
   loop-end-measure = λ now. now.end;
 }
 
@@ -36,12 +42,15 @@ may_change_account = record {
 
 abbrev pub is_student_email {𝓁} : is_student_email-given {𝓁, _}
 is_student_email = record {
-  loop-i = λ now. length now.email.now ≡ 27;
+  loop-i = λ now.
+      (length now.email.now ≡ 27) × (now.i ≤ 27) × (phase now.i (drop now.i now.email.now) ≡ is_student now.email.now);
   loop-i-measure = λ now. 27 - now.i;
 }
 
 abbrev pub is_staff_email {𝓁} : is_staff_email-given {𝓁, _}
 is_staff_email = record {
-  loop-i = λ now. now.at + 11 ≡ length now.email.now;
+  loop-i = λ now.
+      (now.at + 11 ≡ length now.email.now) × (now.i ≤ 10)
+      × (same (drop now.i staff_domain) (drop (now.at + 1 + now.i) now.email.now) ≡ is_staff now.email.now);
   loop-i-measure = λ now. 10 - now.i;
 }

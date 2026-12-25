@@ -1,0 +1,234 @@
+-- What the loops of src/ rest on: one step of each.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.identity.specs use
+    exactly, is_blank, is_digit, is_letter, is_space, is_staff, letters, run, same, staff_domain,
+    student_domain, trim_end, until, word
+from native.Bool use eqb, ltb
+from native.List use drop, drop-drop, get_elem?, length, take
+from std.Bool use Bool, and-eq-true_iff, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub drop-at : (xs : List ℕ) (i : ℕ) {x : ℕ} → get_elem? xs i ≡ some x → drop i xs ≡ x ∷ drop (suc i) xs
+drop-at [] i h = absurd (grind only (h))
+drop-at (y ∷ ys) zero h = grind only (h)
+drop-at (y ∷ ys) (suc i) h = drop-at ys i h
+
+and-false : (b : Bool) → (b && false) ≡ false
+and-false true = refl
+and-false false = refl
+
+pub same-length : (xs ys : List ℕ) → length xs ≢ length ys → same xs ys ≡ false
+same-length [] [] h = absurd (h refl)
+same-length [] (y ∷ ys) h = refl
+same-length (x ∷ xs) [] h = refl
+same-length (x ∷ xs) (y ∷ ys) h =
+    ap (eqb x y &&◌) (same-length xs ys λ e. h (ap suc e)) ∙ and-false (eqb x y)
+
+-- ---- Trimming. `text[start..end]` loses its last byte.
+
+split : (text : List ℕ) (start n : ℕ) {x : ℕ}
+    → start ≤ n
+    → get_elem? text n ≡ some x
+    → drop start (take (suc n) text) ≡ drop start (take n text) ++ [ x ]
+split [] start n h at = absurd (grind only (at))
+split (y ∷ ys) zero zero h at = grind only (at)
+split (y ∷ ys) zero (suc n) h at = ap (y ∷◌) (split ys zero n omega at)
+split (y ∷ ys) (suc start) zero h at = absurd (omega h)
+split (y ∷ ys) (suc start) (suc n) h at = split ys start n (omega h) at
+
+blank-space : (xs : List ℕ) (x : ℕ) → is_space x ≡ true → is_blank (xs ++ [ x ]) ≡ is_blank xs
+blank-space [] x h = ap (λ b. b && true) h
+blank-space (y ∷ ys) x h = ap (is_space y &&◌) (blank-space ys x h)
+
+blank-other : (xs : List ℕ) (x : ℕ) → is_space x ≡ false → is_blank (xs ++ [ x ]) ≡ false
+blank-other [] x h = ap (λ b. b && true) h
+blank-other (y ∷ ys) x h = ap (is_space y &&◌) (blank-other ys x h) ∙ and-false (is_space y)
+
+end-space : (xs : List ℕ) (x : ℕ) → is_space x ≡ true → trim_end (xs ++ [ x ]) ≡ trim_end xs
+end-space [] x h = ap (λ b. cond (b && true) [] [ x ]) h
+end-space (y ∷ ys) x h =
+    ap (λ b. cond (is_space y && b) [] (y ∷ trim_end (ys ++ [ x ]))) (blank-space ys x h)
+    ∙ ap (λ t. cond (is_space y && is_blank ys) [] (y ∷ t)) (end-space ys x h)
+
+end-other : (xs : List ℕ) (x : ℕ) → is_space x ≡ false → trim_end (xs ++ [ x ]) ≡ xs ++ [ x ]
+end-other [] x h = ap (λ b. cond (b && true) [] [ x ]) h
+end-other (y ∷ ys) x h =
+    ap (λ b. cond b [] (y ∷ trim_end (ys ++ [ x ]))) (blank-other (y ∷ ys) x h) ∙ ap (y ∷◌) (end-other ys x h)
+
+pub back-space : (text : List ℕ) (start end x : ℕ)
+    → start < end
+    → get_elem? text (end - 1) ≡ some x
+    → is_space x ≡ true
+    → trim_end (drop start (take end text)) ≡ trim_end (drop start (take (end - 1) text))
+back-space text start end x h at space =
+    let e : end ≡ suc (end - 1) = omega h in
+    ap (λ n. trim_end (drop start (take n text))) e
+    ∙ ap trim_end (split text start (end - 1) (omega h) at)
+    ∙ end-space (drop start (take (end - 1) text)) x space
+
+pub back-other : (text : List ℕ) (start end x : ℕ)
+    → start < end
+    → get_elem? text (end - 1) ≡ some x
+    → is_space x ≡ false
+    → trim_end (drop start (take end text)) ≡ drop start (take end text)
+back-other text start end x h at other =
+    let e : end ≡ suc (end - 1) = omega h in
+    let parts : drop start (take end text) ≡ drop start (take (end - 1) text) ++ [ x ] =
+      ap (λ n. drop start (take n text)) e ∙ split text start (end - 1) (omega h) at in
+    ap trim_end parts ∙ end-other (drop start (take (end - 1) text)) x other ∙ sym parts
+
+pub back-none : (text : List ℕ) (start end : ℕ) → end ≤ start → drop start (take end text) ≡ []
+back-none text zero zero h = refl
+back-none text zero (suc end) h = absurd (omega h)
+back-none text (suc start) zero h = refl
+back-none [] (suc start) (suc end) h = refl
+back-none (y ∷ ys) (suc start) (suc end) h = back-none ys start end (omega h)
+
+-- ---- Staff emails
+
+-- What follows the letters of a `word`.
+abbrev pub stopped : ℕ → (List ℕ → Bool) → List ℕ → Bool
+stopped stop next [] = false
+stopped stop next (x ∷ xs) = eqb x stop && next xs
+
+letters-run : (stop : ℕ) (next : List ℕ → Bool) (xs : List ℕ)
+    → letters stop next xs ≡ stopped stop next (drop (run xs) xs)
+letters-run stop next [] = refl
+letters-run stop next (x ∷ xs) = go (is_letter x) (letters-run stop next xs)
+  where
+    go : (b : Bool) → letters stop next xs ≡ stopped stop next (drop (run xs) xs)
+        → cond b (letters stop next xs) (eqb x stop && next xs)
+          ≡ stopped stop next (drop (cond b (suc (run xs)) 0) (x ∷ xs))
+    go true h = h
+    go false h = refl
+
+word-run : (stop : ℕ) (next : List ℕ → Bool) (xs : List ℕ)
+    → word stop next xs ≡ (ltb 0 (run xs) && stopped stop next (drop (run xs) xs))
+word-run stop next [] = refl
+word-run stop next (x ∷ xs) = go (is_letter x) (letters-run stop next xs)
+  where
+    go : (b : Bool) → letters stop next xs ≡ stopped stop next (drop (run xs) xs)
+        → (b && letters stop next xs)
+          ≡ (ltb 0 (cond b (suc (run xs)) 0) && stopped stop next (drop (cond b (suc (run xs)) 0) (x ∷ xs)))
+    go true h =
+        let some-letters : ltb 0 (suc (run xs)) ≡ true = grind in
+        h ∙ sym (ap (λ b. b && stopped stop next (drop (run xs) xs)) some-letters)
+    go false h = refl
+
+-- A word that starts at `from`, and whose letters end at `at`.
+pub word-at : (stop : ℕ) (next : List ℕ → Bool) (text : List ℕ) (from at : ℕ)
+    → at ≡ from + run (drop from text)
+    → word stop next (drop from text) ≡ (ltb from at && stopped stop next (drop at text))
+word-at stop next text from at h =
+    let n = run (drop from text) in
+    let count : ltb 0 n ≡ ltb from at = grind in
+    let rest : drop n (drop from text) ≡ drop at text = drop-drop n from text ∙ ap (λ k. drop k text) (sym h) in
+    word-run stop next (drop from text)
+    ∙ ap (λ b. b && stopped stop next (drop n (drop from text))) count
+    ∙ ap (λ t. ltb from at && stopped stop next t) rest
+
+until-run : (next : List ℕ → Bool) (text : List ℕ)
+    → stopped 46 next (drop (run text) text) ≡ true
+    → until 46 text ≡ take (run text) text
+until-run next [] h = refl
+until-run next (x ∷ xs) h = go (is_letter x) refl h (until-run next xs)
+  where
+    go : (b : Bool) → is_letter x ≡ b
+        → stopped 46 next (drop (cond b (suc (run xs)) 0) (x ∷ xs)) ≡ true
+        → (stopped 46 next (drop (run xs) xs) ≡ true → until 46 xs ≡ take (run xs) xs)
+        → until 46 (x ∷ xs) ≡ take (cond b (suc (run xs)) 0) (x ∷ xs)
+    go true e h later =
+        let not_stop : eqb x 46 ≡ false = grind only (e) in
+        ap (λ b. cond b [] (x ∷ until 46 xs)) not_stop ∙ ap (x ∷◌) (later h)
+    go false e h later = ap (λ b. cond b [] (x ∷ until 46 xs)) (((and-eq-true_iff (eqb x 46) (next xs)).0 h).0)
+
+pub staff-user : (email : List ℕ) → is_staff email ≡ true → until 46 email ≡ take (run email) email
+staff-user email h =
+    let next = word 64 (same staff_domain) in
+    let all : (ltb 0 (run email) && stopped 46 next (drop (run email) email)) ≡ true =
+      sym (word-run 46 next email) ∙ h in
+    until-run next email (((and-eq-true_iff _ _).0 all).1)
+
+-- ---- Student emails
+
+-- What `is_student` asks of the bytes from the `i`th on.
+abbrev pub phase : ℕ → List ℕ → Bool
+phase i xs =
+    cond (ltb i 4) (exactly (4 - i) is_letter (exactly 4 is_digit (same student_domain)) xs)
+      (cond (ltb i 8) (exactly (8 - i) is_digit (same student_domain) xs) (same (drop (i - 8) student_domain) xs))
+
+phase-letter : (i x : ℕ) (xs : List ℕ) → i < 4 → phase i (x ∷ xs) ≡ (is_letter x && phase (i + 1) xs)
+phase-letter zero x xs h = refl
+phase-letter (suc zero) x xs h = refl
+phase-letter (suc (suc zero)) x xs h = refl
+phase-letter (suc (suc (suc zero))) x xs h = refl
+phase-letter (suc (suc (suc (suc i)))) x xs h = absurd (omega h)
+
+phase-digit : (i x : ℕ) (xs : List ℕ) → 4 ≤ i → i < 8 → phase i (x ∷ xs) ≡ (is_digit x && phase (i + 1) xs)
+phase-digit zero x xs low h = absurd (omega low)
+phase-digit (suc zero) x xs low h = absurd (omega low)
+phase-digit (suc (suc zero)) x xs low h = absurd (omega low)
+phase-digit (suc (suc (suc zero))) x xs low h = absurd (omega low)
+phase-digit (suc (suc (suc (suc zero)))) x xs low h = refl
+phase-digit (suc (suc (suc (suc (suc zero))))) x xs low h = refl
+phase-digit (suc (suc (suc (suc (suc (suc zero)))))) x xs low h = refl
+phase-digit (suc (suc (suc (suc (suc (suc (suc zero))))))) x xs low h = refl
+phase-digit (suc (suc (suc (suc (suc (suc (suc (suc i)))))))) x xs low h = absurd (omega h)
+
+late : (i : ℕ) (xs : List ℕ) → 8 ≤ i → phase i xs ≡ same (drop (i - 8) student_domain) xs
+late i xs h =
+    let first : ltb i 4 ≡ false = grind only (h) in
+    let second : ltb i 8 ≡ false = grind only (h) in
+    let end = same (drop (i - 8) student_domain) xs in
+    let digits = exactly (8 - i) is_digit (same student_domain) xs in
+    ap (λ b. cond b (exactly (4 - i) is_letter (exactly 4 is_digit (same student_domain)) xs) (cond (ltb i 8) digits end))
+      first
+    ∙ ap (λ b. cond b digits end) second
+
+phase-domain : (i x v : ℕ) (xs : List ℕ)
+    → 8 ≤ i
+    → get_elem? student_domain (i - 8) ≡ some v
+    → phase i (x ∷ xs) ≡ (eqb v x && phase (i + 1) xs)
+phase-domain i x v xs h at =
+    let e : suc (i - 8) ≡ i + 1 - 8 = omega h in
+    late i (x ∷ xs) h
+    ∙ ap (λ d. same d (x ∷ xs)) (drop-at student_domain (i - 8) at)
+    ∙ ap (λ n. eqb v x && same (drop n student_domain) xs) e
+    ∙ sym (ap (eqb v x &&◌) (late (i + 1) xs (omega h)))
+
+plus-one : (i : ℕ) (text : List ℕ) → drop (suc i) text ≡ drop (i + 1) text
+plus-one i text =
+    let e : suc i ≡ i + 1 = omega in
+    ap (λ n. drop n text) e
+
+pub student-letter : (email : List ℕ) (i x : ℕ)
+    → i < 4
+    → get_elem? email i ≡ some x
+    → phase i (drop i email) ≡ (is_letter x && phase (i + 1) (drop (i + 1) email))
+student-letter email i x h at =
+    ap (phase i) (drop-at email i at) ∙ phase-letter i x (drop (suc i) email) h
+    ∙ ap (λ t. is_letter x && phase (i + 1) t) (plus-one i email)
+
+pub student-digit : (email : List ℕ) (i x : ℕ)
+    → 4 ≤ i
+    → i < 8
+    → get_elem? email i ≡ some x
+    → phase i (drop i email) ≡ (is_digit x && phase (i + 1) (drop (i + 1) email))
+student-digit email i x low h at =
+    ap (phase i) (drop-at email i at) ∙ phase-digit i x (drop (suc i) email) low h
+    ∙ ap (λ t. is_digit x && phase (i + 1) t) (plus-one i email)
+
+pub student-domain : (email : List ℕ) (i x v : ℕ)
+    → 8 ≤ i
+    → get_elem? email i ≡ some x
+    → get_elem? student_domain (i - 8) ≡ some v
+    → phase i (drop i email) ≡ (eqb v x && phase (i + 1) (drop (i + 1) email))
+student-domain email i x v h at to =
+    ap (phase i) (drop-at email i at) ∙ phase-domain i x v (drop (suc i) email) h to
+    ∙ ap (λ t. eqb v x && phase (i + 1) t) (plus-one i email)
+
+pub student-end : (i : ℕ) (xs : List ℕ) → i ≡ 27 → xs ≡ [] → phase i xs ≡ true
+student-end i xs e none = ap (λ n. phase n xs) e ∙ ap (phase 27) none

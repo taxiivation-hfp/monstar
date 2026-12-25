@@ -7,6 +7,7 @@ from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 
 pub mod Laws
+pub mod Steps
 
 abbrev pub is_letter : ℕ → Bool
 is_letter byte = (leb 97 byte && leb byte 122) || (leb 65 byte && leb byte 90)
@@ -28,6 +29,11 @@ student_domain =
 -- `monash.edu`
 abbrev pub staff_domain : List ℕ
 staff_domain = 109 ∷ 111 ∷ 110 ∷ 97 ∷ 115 ∷ 104 ∷ 46 ∷ 101 ∷ 100 ∷ 117 ∷ []
+
+-- How many letters a text starts with.
+abbrev pub run : List ℕ → ℕ
+run [] = 0
+run (x ∷ xs) = cond (is_letter x) (suc (run xs)) 0
 
 -- `count` bytes of a class, and then `next`.
 abbrev pub exactly : ℕ → (ℕ → Bool) → (List ℕ → Bool) → List ℕ → Bool

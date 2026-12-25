@@ -3,13 +3,20 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
-from Rattle.identity.specs use same
+from Rattle.identity.crate.needs use
+    default_username-returns-goal, is_staff_email-loop-i-init-goal, is_staff_email-returns-then-email-ne46-goal,
+    is_staff_email-returns-then-email-ne64-goal, is_staff_email-returns-then-len-ne11-goal, trim-loop-end-init-goal,
+    trim-loop-end-preserved-goal, trim-returns-goal
+from Rattle.identity.specs use same, staff_domain, word
+from Rattle.identity.specs.Steps use
+    back-none, back-other, back-space, same-length, staff-user, student-digit, student-domain, student-end,
+    student-letter, word-at
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
     ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
-from native.List use drop_of_length-le
+from native.List use drop_of_length-le, length-drop, take_of_length-le
 from std.List use append-nil, append_assoc, map
 from std.Path use ap, sym, ◌∙◌
 
@@ -20,10 +27,50 @@ eq-is-same [] (y ∷ ys) = refl
 eq-is-same (x ∷ xs) [] = refl
 eq-is-same (x ∷ xs) (y ∷ ys) = grind (eq-is-same xs ys)
 
-pub same-length : (xs ys : List ℕ) → length xs ≢ length ys → same xs ys ≡ false
-same-length [] [] h = absurd (h refl)
-same-length [] (y ∷ ys) h = refl
-same-length (x ∷ xs) [] h = refl
-same-length (x ∷ xs) (y ∷ ys) h = grind (same-length xs ys λ e. h (omega e))
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, eq-is-same, same-length, student-letter, student-digit,
+    student-domain, student-end, take_of_length-le)
 
-pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, eq-is-same, same-length)
+-- ---- Trimming
+
+pub trim-loop-end-init {𝓁} : trim-loop-end-init-goal {𝓁}
+trim-loop-end-init known =
+    grind (drop_next, drop_of_length-le, take_of_length-le known.args.text.now {i = known.len-end.result})
+
+pub trim-loop-end-preserved {𝓁} : trim-loop-end-preserved-goal {𝓁}
+trim-loop-end-preserved known =
+    grind_qf (back-space known.args.text.now known.loop-start.start known.loop-end.end known.element-text.value)
+
+pub trim-returns {𝓁} : trim-returns-goal {𝓁}
+trim-returns known =
+    grind (back-other known.args.text.now known.loop-start.start known.loop-end.end,
+      back-none known.args.text.now known.loop-start.start known.loop-end.end)
+
+-- ---- Staff emails
+
+pub is_staff_email-returns-then-email-ne46 {𝓁} : is_staff_email-returns-then-email-ne46-goal {𝓁}
+is_staff_email-returns-then-email-ne46 known =
+    grind (drop_next, drop_of_length-le,
+      word-at 46 (word 64 (same staff_domain)) known.args.email.now 0 known.letters_end-dot.result)
+
+pub is_staff_email-returns-then-email-ne64 {𝓁} : is_staff_email-returns-then-email-ne64-goal {𝓁}
+is_staff_email-returns-then-email-ne64 known =
+    grind (drop_next, drop_of_length-le,
+      word-at 46 (word 64 (same staff_domain)) known.args.email.now 0 known.letters_end-dot.result,
+      word-at 64 (same staff_domain) known.args.email.now (known.letters_end-dot.result + 1) known.letters_end-at.result)
+
+pub is_staff_email-returns-then-len-ne11 {𝓁} : is_staff_email-returns-then-len-ne11-goal {𝓁}
+is_staff_email-returns-then-len-ne11 known =
+    grind (drop_next, length-drop,
+      word-at 46 (word 64 (same staff_domain)) known.args.email.now 0 known.letters_end-dot.result,
+      word-at 64 (same staff_domain) known.args.email.now (known.letters_end-dot.result + 1) known.letters_end-at.result,
+      same-length staff_domain (drop (known.letters_end-at.result + 1) known.args.email.now))
+
+pub is_staff_email-loop-i-init {𝓁} : is_staff_email-loop-i-init-goal {𝓁}
+is_staff_email-loop-i-init known =
+    grind (drop_next,
+      word-at 46 (word 64 (same staff_domain)) known.args.email.now 0 known.letters_end-dot.result,
+      word-at 64 (same staff_domain) known.args.email.now (known.letters_end-dot.result + 1) known.letters_end-at.result)
+
+pub default_username-returns {𝓁} : default_username-returns-goal {𝓁}
+default_username-returns known =
+    grind_qf (staff-user known.args.email.now, take_of_length-le known.args.email.now {i = 8})
