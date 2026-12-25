@@ -1,0 +1,130 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! Runs `crates/server` with made-up data, from the end of `server.ts` and `npm run seed`.
+//!
+//! A DEMO. Signing in is fake, so anyone who reaches this server can be anyone. That is why it only listens on 127.0.0.1.
+//!
+//! `PORT`, `DEVELOPMENT` and `PRODUCTION_MACHINE` are read as in the original. `CHANGELOG` is the path of `changelog.json`.
+//!
+//! TODO: the log of failed requests, and stopping cleanly.
+
+use std::env;
+use std::fs;
+use std::io::Write;
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use server::app::{App, Config};
+use server::csrf::insecure_random_text;
+use server::http::{Refusal, Response, is_for_loopback, read_request};
+use services::{seed, tags};
+use store::Db;
+use web::changelog::Entry;
+
+const DEFAULT_PORT: u16 = 8080;
+const MAX_CONNECTIONS: usize = 64;
+/// For one read or write, and for a whole request.
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+fn main() {
+    let is_development = env::var("DEVELOPMENT").unwrap_or_default().as_str() == "true";
+    let is_production_machine = env::var("PRODUCTION_MACHINE").unwrap_or_default().as_str() != "false";
+    let port = match env::var("PORT") {
+        Ok(text) => text.parse::<u16>().unwrap_or(DEFAULT_PORT),
+        Err(_) => DEFAULT_PORT,
+    };
+
+    let mut db = Db::new(now());
+    if let Err(error) = seed::seed(&mut db, &seed::sample_scrape(), 1) {
+        println!("Could not make the sample data: {}", error.message());
+        return;
+    }
+    if !is_development && is_production_machine {
+        tags::update_most_reviews_tag(&mut db, 1);
+    }
+    // NOT SECURE: neither this secret nor the signature that it goes into. A new one for each start at least keeps it out of
+    // the source, and ends all sessions.
+    let config = Config { is_development, is_production_machine, secret: insecure_random_text() };
+    let mut app = App::new(db, config);
+    app.changelog = read_changelog();
+
+    // Never another address: see above.
+    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(listener) => listener,
+        Err(error) => {
+            println!("Could not listen on 127.0.0.1:{}: {}", port, error);
+            return;
+        }
+    };
+    println!("DEMO with FAKE SIGN-IN: anyone can sign in as anyone. Don't make this port reachable from elsewhere.");
+    println!("Users, reviews and jobs are made up, and all changes are lost at the end.");
+    println!("Listening on http://localhost:{}", port);
+    serve(&listener, app);
+}
+
+/// A thread for each connection, since browsers also open some that they leave silent. The app itself answers one request
+/// at a time.
+fn serve(listener: &TcpListener, app: App) {
+    let app = Arc::new(Mutex::new(app));
+    let open = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else {
+            continue;
+        };
+        if open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+            // Dropping the stream closes it.
+            continue;
+        }
+        open.fetch_add(1, Ordering::SeqCst);
+        let (app, open) = (app.clone(), open.clone());
+        thread::spawn(move || {
+            answer(stream, &app);
+            open.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+}
+
+fn answer(mut stream: TcpStream, app: &Mutex<App>) {
+    if stream.set_read_timeout(Some(TIMEOUT)).is_err() || stream.set_write_timeout(Some(TIMEOUT)).is_err() {
+        return;
+    }
+    let (response, is_head) = match read_request(&mut stream, TIMEOUT) {
+        Ok(request) => {
+            let is_head = request.method.as_str() == "HEAD";
+            if is_for_loopback(&request) {
+                let mut held = match app.lock() {
+                    Ok(held) => held,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                held.db.now = now();
+                (held.handle(request), is_head)
+            } else {
+                (Response::failure(421, "This server only answers for localhost"), is_head)
+            }
+        }
+        Err(Refusal::Answer(response)) => (response, false),
+        Err(Refusal::Closed) => return,
+    };
+    // The other side may be gone, and then there is nobody to tell.
+    let _ = stream.write_all(&response.to_bytes(is_head));
+    let _ = stream.shutdown(Shutdown::Write);
+}
+
+/// `Date.now()`
+fn now() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_millis() as i64,
+        Err(_) => 0,
+    }
+}
+
+/// `frontend/public/changelog.json`. Without it the page shows its error.
+fn read_changelog() -> Option<Vec<Entry>> {
+    let path = env::var("CHANGELOG").unwrap_or("frontend/public/changelog.json".to_string());
+    let text = fs::read_to_string(path).ok()?;
+    let data = json::parse(&text).ok()?;
+    web::changelog::read(&data)
+}

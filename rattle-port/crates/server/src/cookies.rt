@@ -1,0 +1,54 @@
+// Not checked by any tool yet.
+//! `cookie-parser`, and the cookies that `user.controller.ts` sets.
+
+use services::tokens::REFRESH_TOKEN_EXPIRY;
+use services::users::Session;
+use web::query::{decode, encode};
+
+pub const ACCESS: &str = "access_token";
+pub const REFRESH: &str = "refresh_token";
+pub const CSRF: &str = "_csrf";
+
+/// `ACCESS_TOKEN_EXPIRY`, in seconds.
+const ACCESS_SECONDS: i64 = 15 * 60;
+
+/// Reads a `Cookie` header.
+pub fn parse(header: &str) -> Vec<(String, String)> {
+    let mut cookies = Vec::new();
+    for part in header.split(';') {
+        if let Some((name, value)) = part.split_once('=') {
+            let value = value.trim();
+            let value = value.strip_prefix('"').and_then(|it| it.strip_suffix('"')).unwrap_or(value);
+            cookies.push((name.trim().to_string(), decode(value, false)));
+        }
+    }
+    cookies
+}
+
+/// A `Set-Cookie` header with the original's settings. With no age the cookie lasts as long as the browser.
+pub fn cookie(name: &str, value: &str, max_age_seconds: Option<i64>, is_secure: bool) -> String {
+    let mut text = format!("{}={}", name, encode(value));
+    if let Some(seconds) = max_age_seconds {
+        text.push_str(&format!("; Max-Age={}", seconds));
+    }
+    text.push_str("; Path=/; HttpOnly");
+    if is_secure {
+        text.push_str("; Secure");
+    }
+    text.push_str("; SameSite=Strict");
+    text
+}
+
+/// Both tokens of a login. They are `Secure` in every mode, as in the original. Browsers differ in whether they take such a
+/// cookie from `http://localhost`.
+pub fn signed_in(session: &Session) -> Vec<String> {
+    vec![
+        cookie(ACCESS, &session.access_token, Some(ACCESS_SECONDS), true),
+        cookie(REFRESH, &session.refresh_token, Some(REFRESH_TOKEN_EXPIRY / 1000), true),
+    ]
+}
+
+/// `clearCookie` for both tokens.
+pub fn signed_out() -> Vec<String> {
+    vec![cookie(ACCESS, "", Some(0), true), cookie(REFRESH, "", Some(0), true)]
+}

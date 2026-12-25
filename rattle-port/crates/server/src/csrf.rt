@@ -1,0 +1,38 @@
+// Not checked by any tool yet.
+//! `csurf` with its cookie: a request that changes something has to repeat the secret of its `_csrf` cookie, which
+//! another site can neither read nor set.
+//!
+//! `csurf` hides the secret in each token behind a salt and a hash, since compressed answers can give away what they
+//! repeat. Nothing is compressed here, so the token is the secret itself.
+
+use std::hash::{BuildHasher, Hasher, RandomState};
+
+/// 32 hexadecimal digits that differ for each call.
+///
+/// NOT SECURE. The standard library has no random bytes for secrets, so this takes the hash of nothing under the random
+/// keys of a hash map. Those keys are only meant to keep a map fast.
+pub fn insecure_random_text() -> String {
+    let mut text = String::new();
+    for _ in 0..2 {
+        text.push_str(&format!("{:016x}", RandomState::new().build_hasher().finish()));
+    }
+    text
+}
+
+/// `ignoreMethods`
+pub fn needs_token(method: &str) -> bool {
+    !matches!(method, "GET" | "HEAD" | "OPTIONS")
+}
+
+/// Whether the token is right. The time that this takes doesn't tell where they differ.
+pub fn is_valid(secret: &str, token: &str) -> bool {
+    let (secret, token) = (secret.as_bytes(), token.as_bytes());
+    if secret.is_empty() || secret.len() != token.len() {
+        return false;
+    }
+    let mut difference = 0;
+    for i in 0..secret.len() {
+        difference |= secret[i] ^ token[i];
+    }
+    difference == 0
+}

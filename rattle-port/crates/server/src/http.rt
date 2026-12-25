@@ -1,0 +1,356 @@
+// Not checked by any tool yet.
+//! A small, strict HTTP/1.1, in place of Express: one request for each connection, and a body only by
+//! `Content-Length`.
+//!
+//! TODO: no keep-alive, chunked bodies, `Expect`, compression, `Date` or `ETag`. The original gets them from Node
+//! and Express, and no client here needs them.
+
+use std::io::{ErrorKind, Read};
+use std::time::{Duration, Instant};
+
+use json::Value;
+use services::ServiceError;
+
+/// One line of the head: the request line or a header.
+pub const MAX_LINE: usize = 8 * 1024;
+pub const MAX_HEAD: usize = 16 * 1024;
+pub const MAX_HEADERS: usize = 100;
+/// `limit: '100kb'` of `express.json` and `express.urlencoded`. Here it holds for every body.
+pub const MAX_BODY: usize = 100 * 1024;
+
+// ---- Requests
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Request {
+    pub method: String,
+    /// As it was sent, with its `%`.
+    pub path: String,
+    /// Without the `?`.
+    pub query: String,
+    /// Names are in lower case.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Request {
+    /// A request without headers and body.
+    pub fn new(method: &str, target: &str) -> Request {
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        Request {
+            method: method.to_string(),
+            path: path.to_string(),
+            query: query.to_string(),
+            ..Request::default()
+        }
+    }
+
+    /// The first header of this name, which has to be in lower case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        for (key, value) in &self.headers {
+            if key.as_str() == name {
+                return Some(value.as_str());
+            }
+        }
+        None
+    }
+
+    /// The type of the body, without its parameters.
+    pub fn content_type(&self) -> String {
+        let full = self.header("content-type").unwrap_or("");
+        let (kind, _) = full.split_once(';').unwrap_or((full, ""));
+        kind.trim().to_ascii_lowercase()
+    }
+}
+
+/// Why there is no request to handle.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Refusal {
+    /// The other side left, or never said anything. There is nobody to answer.
+    Closed,
+    Answer(Response),
+}
+
+fn refuse(status: u16, message: &str) -> Refusal {
+    Refusal::Answer(Response::failure(status, message))
+}
+
+/// Reads one request, which has to arrive within `limit`. The stream needs a read timeout of its own, since the limit
+/// is only looked at between two reads.
+pub fn read_request<R: Read>(stream: &mut R, limit: Duration) -> Result<Request, Refusal> {
+    let started = Instant::now();
+    let mut bytes: Vec<u8> = Vec::new();
+    // Where the end of the head can begin, so that no byte is searched again and again.
+    let mut from = 0;
+    let end = loop {
+        if let Some(end) = find_head_end(&bytes, from) {
+            break end;
+        }
+        if bytes.len() > MAX_HEAD {
+            return Err(refuse(431, "Request Header Fields Too Large"));
+        }
+        from = bytes.len().saturating_sub(3);
+        read_more(stream, &mut bytes, started, limit)?;
+    };
+
+    let (mut request, length) = parse_head(&bytes[..end])?;
+    let start = end + 4;
+    while bytes.len() - start < length {
+        read_more(stream, &mut bytes, started, limit)?;
+    }
+    // What follows the body would be another request, and the connection closes before that.
+    request.body = bytes[start..start + length].to_vec();
+    Ok(request)
+}
+
+fn find_head_end(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    while at + 4 <= bytes.len() {
+        if &bytes[at..at + 4] == b"\r\n\r\n" {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+fn read_more<R: Read>(
+    stream: &mut R,
+    bytes: &mut Vec<u8>,
+    started: Instant,
+    limit: Duration,
+) -> Result<(), Refusal> {
+    let mut buffer = [0u8; 4096];
+    loop {
+        if started.elapsed() > limit {
+            return Err(timed_out(bytes.as_slice()));
+        }
+        match stream.read(&mut buffer) {
+            Ok(0) => return Err(Refusal::Closed),
+            Ok(count) => {
+                bytes.extend_from_slice(&buffer[..count]);
+                return Ok(());
+            }
+            Err(error) => match error.kind() {
+                ErrorKind::Interrupted => {}
+                ErrorKind::WouldBlock | ErrorKind::TimedOut => return Err(timed_out(bytes.as_slice())),
+                _ => return Err(Refusal::Closed),
+            },
+        }
+    }
+}
+
+/// Browsers open connections that they may never use, and these get no answer.
+fn timed_out(bytes: &[u8]) -> Refusal {
+    if bytes.is_empty() { Refusal::Closed } else { refuse(408, "Request Timeout") }
+}
+
+/// Reads the head without its last two line ends. Gives the request without its body, and the body's length.
+pub fn parse_head(head: &[u8]) -> Result<(Request, usize), Refusal> {
+    let bad = || refuse(400, "Bad Request");
+    let head = match String::from_utf8(head.to_vec()) {
+        Ok(head) => head,
+        Err(_) => return Err(bad()),
+    };
+    let mut lines: Vec<&str> = Vec::new();
+    for line in head.split("\r\n") {
+        if line.len() > MAX_LINE {
+            let (status, message) =
+                if lines.is_empty() { (414, "URI Too Long") } else { (431, "Request Header Fields Too Large") };
+            return Err(refuse(status, message));
+        }
+        // This also finds a lone `\r` or `\n`, which some other program could take for a line's end.
+        if line.bytes().any(|byte| (byte < 32 && byte != b'\t') || byte == 127) {
+            return Err(bad());
+        }
+        lines.push(line);
+    }
+    if lines.len() > MAX_HEADERS + 1 {
+        return Err(refuse(431, "Request Header Fields Too Large"));
+    }
+
+    let mut parts: Vec<&str> = Vec::new();
+    for part in lines[0].split(' ') {
+        parts.push(part);
+    }
+    if parts.len() != 3 || parts[0].is_empty() || !parts[0].bytes().all(|byte| byte.is_ascii_uppercase()) {
+        return Err(bad());
+    }
+    if parts[2] != "HTTP/1.1" && parts[2] != "HTTP/1.0" {
+        return Err(refuse(505, "HTTP Version Not Supported"));
+    }
+    if !parts[1].starts_with('/') || !parts[1].is_ascii() {
+        return Err(bad());
+    }
+
+    let mut request = Request::new(parts[0], parts[1]);
+    for line in &lines[1..] {
+        let Some((name, value)) = line.split_once(':') else {
+            return Err(bad());
+        };
+        if name.is_empty() || !name.bytes().all(is_token) {
+            return Err(bad());
+        }
+        request.headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+    }
+
+    if request.header("transfer-encoding").is_some() {
+        return Err(refuse(501, "Transfer-Encoding is not supported"));
+    }
+    if request.header("expect").is_some() {
+        return Err(refuse(417, "Expectation Failed"));
+    }
+    if count(&request, "host") > 1 || (parts[2] == "HTTP/1.1" && count(&request, "host") == 0) {
+        return Err(bad());
+    }
+    let length = match (request.header("content-length"), count(&request, "content-length")) {
+        (None, _) => 0,
+        (Some(text), 1) if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) => {
+            // Digits that don't parse are a number that is too large.
+            text.parse::<usize>().unwrap_or(usize::MAX)
+        }
+        _ => return Err(bad()),
+    };
+    if length > MAX_BODY {
+        return Err(refuse(413, "request entity too large"));
+    }
+    Ok((request, length))
+}
+
+fn count(request: &Request, name: &str) -> usize {
+    let mut count = 0;
+    for (key, _) in &request.headers {
+        if key.as_str() == name {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// What a header's name can have.
+fn is_token(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+}
+
+/// Whether the request was meant for this computer. Another site can point its own name at 127.0.0.1, and its pages could
+/// then read the answers. A request of HTTP/1.0 may have no `Host`.
+pub fn is_for_loopback(request: &Request) -> bool {
+    let host = request.header("host").unwrap_or("localhost");
+    let (name, port) = host.split_once(':').unwrap_or((host, ""));
+    (name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1") && port.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+// ---- Responses
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+impl Response {
+    pub fn new(status: u16, content_type: &str, body: String) -> Response {
+        let mut response = Response { status, headers: Vec::new(), body };
+        response.add("Content-Type", content_type);
+        response
+    }
+
+    /// `res.status(status).json(value)`
+    pub fn json(status: u16, value: &Value) -> Response {
+        Response::new(status, "application/json; charset=utf-8", json::stringify(value))
+    }
+
+    pub fn html(status: u16, body: String) -> Response {
+        Response::new(status, "text/html; charset=utf-8", body)
+    }
+
+    /// `{ error }`, as the controllers answer themselves.
+    pub fn error(status: u16, error: &str) -> Response {
+        Response::json(status, &Value::object(vec![("error", Value::text(error))]))
+    }
+
+    /// `{ message }`
+    pub fn message(status: u16, message: &str) -> Response {
+        Response::json(status, &Value::object(vec![("message", Value::text(message))]))
+    }
+
+    /// `error.middleware.ts`
+    pub fn failure(status: u16, message: &str) -> Response {
+        let message = if message.is_empty() { "Internal Server Error" } else { message };
+        Response::json(
+            status,
+            &Value::object(vec![("success", Value::Bool(false)), ("message", Value::text(message))]),
+        )
+    }
+
+    pub fn from_error(error: &ServiceError) -> Response {
+        Response::failure(error.status(), error.message())
+    }
+
+    pub fn no_content() -> Response {
+        Response { status: 204, headers: Vec::new(), body: String::new() }
+    }
+
+    /// Leads the browser to a page after a form, by GET.
+    pub fn see_other(path: &str) -> Response {
+        let mut response = Response { status: 303, headers: Vec::new(), body: String::new() };
+        response.add("Location", path);
+        response
+    }
+
+    pub fn add(&mut self, name: &str, value: &str) {
+        self.headers.push((name.to_string(), value.to_string()));
+    }
+
+    pub fn add_cookies(&mut self, cookies: &[String]) {
+        for cookie in cookies {
+            self.add("Set-Cookie", cookie);
+        }
+    }
+
+    /// The bytes to send. An answer to HEAD has the headers alone.
+    pub fn to_bytes(&self, is_head: bool) -> Vec<u8> {
+        let mut head = format!("HTTP/1.1 {} {}\r\n", self.status, reason(self.status));
+        for (name, value) in &self.headers {
+            // A line break in a value would begin another header.
+            if !value.bytes().any(|byte| byte < 32 || byte == 127) {
+                head.push_str(&format!("{}: {}\r\n", name, value));
+            }
+        }
+        head.push_str("X-Content-Type-Options: nosniff\r\nConnection: close\r\n");
+        if self.status != 204 {
+            head.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
+        }
+        head.push_str("\r\n");
+        let mut bytes = head.into_bytes();
+        if !is_head && self.status != 204 {
+            bytes.extend_from_slice(self.body.as_bytes());
+        }
+        bytes
+    }
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        204 => "No Content",
+        303 => "See Other",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        413 => "Payload Too Large",
+        414 => "URI Too Long",
+        417 => "Expectation Failed",
+        421 => "Misdirected Request",
+        422 => "Unprocessable Entity",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        505 => "HTTP Version Not Supported",
+        _ => "Unknown",
+    }
+}

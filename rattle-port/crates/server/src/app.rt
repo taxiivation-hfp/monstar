@@ -1,0 +1,312 @@
+// Not checked by any tool yet.
+//! `server.ts`: the middlewares in their order, and then the routes.
+//!
+//! The order is cors (in development), bodies, cookies, CSRF, routes, errors. The size of a body is `http`'s part.
+//!
+//! TODO: the connection to a database, which this has none of, and the Swagger pages, which a library generates.
+
+use json::Value;
+use services::ServiceError;
+use services::error::{forbidden, not_authorized};
+use services::external::{FakeGemini, FakeImageStore, FakeNotion, InsecureFakeGoogle, MemoryCache};
+use services::jobs::JobService;
+use services::tokens::{self, Claims};
+use store::Db;
+use web::changelog::Entry;
+use web::html::escape;
+use web::query::{Query, decode};
+
+use crate::http::{Request, Response};
+use crate::{cookies, csrf, pages, routes};
+
+/// Where the Angular app runs in development.
+const DEVELOPMENT_ORIGIN: &str = "http://localhost:4200";
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// `DEVELOPMENT`
+    pub is_development: bool,
+    /// `PRODUCTION_MACHINE`
+    pub is_production_machine: bool,
+    /// `JWT_SECRET`
+    pub secret: String,
+}
+
+impl Config {
+    fn has_secure_cookies(&self) -> bool {
+        !self.is_development && self.is_production_machine
+    }
+
+    /// These routes ask for no login, in the original too, so they are only for a developer's own computer.
+    fn has_admin_routes(&self) -> bool {
+        self.is_development && !self.is_production_machine
+    }
+}
+
+/// The whole server but for its sockets. What the original reaches over the network is faked, and SIGNING IN IS TOO:
+/// `InsecureFakeGoogle` lets anyone in as anyone. So this must not be reachable from another computer.
+pub struct App {
+    /// Set `db.now` before each request.
+    pub db: Db,
+    pub config: Config,
+    /// The entries of `changelog.json`. `None` shows the page's error.
+    pub changelog: Option<Vec<Entry>>,
+    pub(crate) cache: MemoryCache,
+    pub(crate) jobs: JobService,
+    pub(crate) images: FakeImageStore,
+    pub(crate) gemini: FakeGemini,
+    pub(crate) google: InsecureFakeGoogle,
+}
+
+/// A handler's answer. An error goes to the error middleware.
+pub type Answer = Result<Response, ServiceError>;
+
+/// A request after the middlewares.
+pub struct Call<'a> {
+    pub request: &'a Request,
+    /// GET for a HEAD too, as Express routes it.
+    pub method: &'a str,
+    /// The decoded parts of the path.
+    pub parts: Vec<String>,
+    pub query: Query,
+    pub cookies: Vec<(String, String)>,
+    /// `req.body`: the JSON or the form. Without either it is an empty object.
+    pub body: Value,
+    /// The same form, for the pages.
+    pub form: Query,
+    pub csrf_token: String,
+}
+
+impl Call<'_> {
+    /// The parts from `start`, in lower case, since Express ignores the case of a route. Take a parameter by `part`.
+    pub fn words(&self, start: usize) -> Vec<String> {
+        let mut words = Vec::new();
+        for part in self.parts.iter().skip(start) {
+            words.push(part.to_lowercase());
+        }
+        words
+    }
+
+    pub fn part(&self, index: usize) -> &str {
+        match self.parts.get(index) {
+            Some(part) => part.as_str(),
+            None => "",
+        }
+    }
+
+    pub fn cookie(&self, name: &str) -> Option<&str> {
+        for (key, value) in &self.cookies {
+            if key.as_str() == name && !value.is_empty() {
+                return Some(value.as_str());
+            }
+        }
+        None
+    }
+
+    /// A value of the query. JavaScript joins the values of a repeated key with commas.
+    pub fn asked(&self, key: &str) -> Option<String> {
+        if self.query.has(key) { Some(self.query.get_all(key).join(",")) } else { None }
+    }
+
+    /// What Express answers if no route fits.
+    pub fn no_route(&self) -> Response {
+        Response::html(
+            404,
+            format!(
+                "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot {} {}</pre>\n</body>\n</html>\n",
+                escape(&self.request.method),
+                escape(&self.request.path)
+            ),
+        )
+    }
+}
+
+impl App {
+    pub fn new(db: Db, config: Config) -> App {
+        App {
+            db,
+            config,
+            changelog: None,
+            cache: MemoryCache::new(),
+            jobs: JobService::new(Box::new(FakeNotion::sample()), Some("sample".to_string())),
+            images: FakeImageStore::default(),
+            gemini: FakeGemini::answering("This text is made up, since there is no Gemini here."),
+            google: InsecureFakeGoogle,
+        }
+    }
+
+    pub fn handle(&mut self, request: Request) -> Response {
+        let is_development = self.config.is_development;
+        if is_development && request.method.as_str() == "OPTIONS" {
+            return preflight(&request);
+        }
+        let mut response = self.answer(&request);
+        if is_development {
+            allow_origin(&mut response);
+        }
+        response
+    }
+
+    fn answer(&mut self, request: &Request) -> Response {
+        let (body, form) = match read_body(request) {
+            Ok(read) => read,
+            Err(refused) => return refused,
+        };
+        let known = cookies::parse(request.header("cookie").unwrap_or(""));
+        let mut call = Call {
+            request,
+            method: if request.method.as_str() == "HEAD" { "GET" } else { request.method.as_str() },
+            parts: split_path(&request.path),
+            query: Query::parse(&request.query),
+            cookies: known,
+            body,
+            form,
+            csrf_token: String::new(),
+        };
+
+        let sent = call.cookie(cookies::CSRF).map(|it| it.to_string());
+        let is_new = sent.is_none();
+        call.csrf_token = sent.unwrap_or_else(csrf::insecure_random_text);
+
+        let mut response = if csrf::needs_token(call.method) && !has_csrf_token(&call) {
+            Response::failure(403, "invalid csrf token")
+        } else {
+            match self.route(&call) {
+                Ok(response) => response,
+                Err(error) => Response::from_error(&error),
+            }
+        };
+        if is_new {
+            let cookie = cookies::cookie(cookies::CSRF, &call.csrf_token, None, self.config.has_secure_cookies());
+            response.add("Set-Cookie", &cookie);
+        }
+        response
+    }
+
+    fn route(&mut self, call: &Call) -> Answer {
+        let words = call.words(0);
+        let word = |index: usize| match words.get(index) {
+            Some(word) => word.as_str(),
+            None => "",
+        };
+        if word(0) == "do" && call.method == "POST" {
+            return pages::act(self, call);
+        }
+        if word(0) != "api" {
+            return Ok(if call.method == "GET" { pages::show(self, call) } else { call.no_route() });
+        }
+        match (word(1), word(2)) {
+            ("v1", "csrf-token") if words.len() == 3 && call.method == "GET" => {
+                let token = Value::text(&call.csrf_token);
+                Ok(Response::json(200, &Value::object(vec![("csrfToken", token)])))
+            }
+            ("v2", "units") => routes::units(self, call),
+            ("v2", "reviews") => routes::reviews(self, call),
+            ("v2", "users") => routes::users(self, call),
+            ("v2", "notifications") => routes::notifications(self, call),
+            ("v2", "jobs") => routes::jobs(self, call),
+            ("admin", _) if self.config.has_admin_routes() => routes::admin(self, call),
+            _ => Ok(call.no_route()),
+        }
+    }
+
+    /// `userMiddleware`. It believes the token, and doesn't look whether the user still exists.
+    pub(crate) fn signed_in(&self, call: &Call) -> Result<Claims, ServiceError> {
+        let token = match call.cookie(cookies::ACCESS) {
+            Some(token) => token,
+            None => return Err(not_authorized("You are not authenticated!")),
+        };
+        match tokens::insecure_fake_verify(token, &self.config.secret, self.db.now) {
+            Ok(claims) => Ok(claims),
+            Err(_) => Err(forbidden("Token is not valid")),
+        }
+    }
+
+    /// `adminMiddleware`
+    pub(crate) fn signed_in_admin(&self, call: &Call) -> Result<Claims, ServiceError> {
+        let claims = self.signed_in(call)?;
+        if claims.is_admin { Ok(claims) } else { Err(forbidden("You are not authorised! You are not an admin.")) }
+    }
+}
+
+/// The parts between the slashes. Express takes one slash too many at the end.
+fn split_path(path: &str) -> Vec<String> {
+    let path = path.strip_prefix('/').unwrap_or(path);
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        parts.push(decode(part, false));
+    }
+    parts
+}
+
+// ---- cors
+
+fn allow_origin(response: &mut Response) {
+    response.add("Access-Control-Allow-Origin", DEVELOPMENT_ORIGIN);
+    response.add("Vary", "Origin");
+    response.add("Access-Control-Allow-Credentials", "true");
+}
+
+fn preflight(request: &Request) -> Response {
+    let mut response = Response::no_content();
+    allow_origin(&mut response);
+    response.add("Access-Control-Allow-Methods", "GET,HEAD,PUT,PATCH,POST,DELETE");
+    if let Some(asked) = request.header("access-control-request-headers") {
+        response.add("Vary", "Access-Control-Request-Headers");
+        response.add("Access-Control-Allow-Headers", asked);
+    }
+    response
+}
+
+// ---- Bodies
+
+/// `express.json` and `express.urlencoded`. A body of another type is left alone.
+///
+/// TODO: nested fields of a form (`a[b]=1`) and repeated ones, which no form here sends.
+fn read_body(request: &Request) -> Result<(Value, Query), Response> {
+    let empty = Value::object(Vec::new());
+    let kind = request.content_type();
+    if kind.as_str() != "application/json" && kind.as_str() != "application/x-www-form-urlencoded" {
+        return Ok((empty, Query::default()));
+    }
+    let text = match String::from_utf8(request.body.clone()) {
+        Ok(text) => text,
+        Err(_) => return Err(Response::failure(400, "The body is not UTF-8")),
+    };
+    if kind.as_str() == "application/x-www-form-urlencoded" {
+        let form = Query::parse(&text);
+        let mut fields: Vec<(&str, Value)> = Vec::new();
+        for (key, value) in &form.pairs {
+            if !fields.iter().any(|field| field.0 == key.as_str()) {
+                fields.push((key.as_str(), Value::text(value)));
+            }
+        }
+        let body = Value::object(fields);
+        return Ok((body, form));
+    }
+    if text.is_empty() {
+        return Ok((empty, Query::default()));
+    }
+    match json::parse(&text) {
+        Ok(Value::Object(fields)) => Ok((Value::Object(fields), Query::default())),
+        Ok(Value::Array(items)) => Ok((Value::Array(items), Query::default())),
+        // `strict: true`
+        Ok(_) => Err(Response::failure(400, "The body has to be a JSON object or array")),
+        Err(error) => Err(Response::failure(400, &format!("Bad JSON at byte {}: {}", error.at, error.message))),
+    }
+}
+
+/// Looks for the token where `csurf` does.
+fn has_csrf_token(call: &Call) -> bool {
+    let request = call.request;
+    let in_body = call.body.get("_csrf").and_then(|it| it.as_str());
+    let token = in_body
+        .or_else(|| call.query.get("_csrf"))
+        .or_else(|| request.header("csrf-token"))
+        .or_else(|| request.header("xsrf-token"))
+        .or_else(|| request.header("x-csrf-token"))
+        .or_else(|| request.header("x-xsrf-token"));
+    // A cookie that isn't there has no token that could match, since the new secret was never sent.
+    csrf::is_valid(&call.csrf_token, token.unwrap_or(""))
+}

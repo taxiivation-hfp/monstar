@@ -1,0 +1,364 @@
+// Not checked by any tool yet.
+//! The JSON of each model, as `res.json` gives it for a document of Mongoose. Ids are numbers in the store, and texts here.
+//!
+//! TODO: `__v`, the `_id` of offerings and requisites, and the ids and times of logos, which the store doesn't have.
+
+use json::Value;
+use services::ai_overview::Outcome;
+use services::dates::utc_date;
+use services::reviews::{Toggled, grade_text};
+use services::tags::tag_text;
+use services::tokens::Claims;
+use store::model::{AiOverview, Id, Job, Millis, OrgLogo, RequisiteGroup, Review, Unit, User};
+use store::notifications::PopulatedNotification;
+use store::reviews::PopulatedReview;
+use store::units::UnitWithReviews;
+use store::users::Profile;
+
+type Fields = Vec<(&'static str, Value)>;
+
+// ---- Values
+
+pub fn id(id: Id) -> Value {
+    Value::String(id.to_string())
+}
+
+fn ids(all: &[Id]) -> Value {
+    let mut values = Vec::new();
+    for it in all {
+        values.push(id(*it));
+    }
+    Value::Array(values)
+}
+
+fn texts(all: &[String]) -> Value {
+    let mut values = Vec::new();
+    for text in all {
+        values.push(Value::text(text));
+    }
+    Value::Array(values)
+}
+
+fn whole(number: u32) -> Value {
+    Value::Number(number as f64)
+}
+
+fn stars(half_stars: u8) -> Value {
+    Value::Number(half_stars as f64 / 2.0)
+}
+
+fn text_or_null(text: &Option<String>) -> Value {
+    match text {
+        Some(text) => Value::text(text),
+        None => Value::Null,
+    }
+}
+
+/// `Date.toISOString()`
+pub fn time(at: Millis) -> Value {
+    let of_day = at.rem_euclid(86_400_000);
+    let seconds = of_day / 1000;
+    Value::String(format!(
+        "{}T{:02}:{:02}:{:02}.{:03}Z",
+        utc_date(at),
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60,
+        of_day % 1000
+    ))
+}
+
+// ---- Users
+
+/// What `select('username profileImg')` leaves.
+pub fn profile(profile: &Profile) -> Value {
+    let mut fields: Fields = vec![("_id", id(profile.id)), ("username", Value::text(&profile.username))];
+    if let Some(url) = &profile.profile_img {
+        fields.push(("profileImg", Value::text(url)));
+    }
+    Value::object(fields)
+}
+
+/// A user without the Google id and the refresh token's hash and expiry. These must never be added.
+pub fn user(user: &User) -> Value {
+    let mut fields: Fields = vec![
+        ("_id", id(user.id)),
+        ("email", Value::text(&user.email)),
+        ("username", Value::text(&user.username)),
+        ("isGoogleUser", Value::Bool(user.is_google_user)),
+        ("reviews", ids(&user.reviews)),
+        ("admin", Value::Bool(user.admin)),
+        ("verified", Value::Bool(user.verified)),
+        ("verificationEmailsSent", whole(0)),
+        ("resetPasswordEmailsSent", whole(0)),
+        ("likedReviews", ids(&user.liked_reviews)),
+        ("dislikedReviews", ids(&user.disliked_reviews)),
+        ("notifications", ids(&user.notifications)),
+    ];
+    if let Some(url) = &user.profile_img {
+        fields.push(("profileImg", Value::text(url)));
+    }
+    Value::object(fields)
+}
+
+/// `TokenPayload`, which `GET /users/me` gives as it is.
+pub fn claims(claims: &Claims) -> Value {
+    Value::object(vec![
+        ("id", id(claims.id)),
+        ("isAdmin", Value::Bool(claims.is_admin)),
+        ("iat", Value::Number(claims.expires as f64 - 900.0)),
+        ("exp", Value::Number(claims.expires as f64)),
+    ])
+}
+
+// ---- Reviews
+
+fn ratings(review: &Review) -> Fields {
+    vec![
+        ("_id", id(review.id)),
+        ("title", Value::text(&review.title)),
+        ("description", Value::text(&review.description)),
+        ("overallRating", stars(review.ratings.overall)),
+        ("relevancyRating", stars(review.ratings.relevancy)),
+        ("facultyRating", stars(review.ratings.faculty)),
+        ("contentRating", stars(review.ratings.content)),
+        ("likes", whole(review.likes)),
+        ("dislikes", whole(review.dislikes)),
+    ]
+}
+
+fn review_with(review: &Review, author: Value, unit: Value) -> Value {
+    let mut fields = ratings(review);
+    fields.push(("semester", Value::text(&review.semester)));
+    fields.push(("year", whole(review.year)));
+    fields.push((
+        "grade",
+        match review.grade {
+            Some(grade) => Value::text(grade_text(grade)),
+            None => Value::Null,
+        },
+    ));
+    fields.push(("unit", unit));
+    fields.push(("author", author));
+    fields.push(("createdAt", time(review.created_at)));
+    fields.push(("updatedAt", time(review.updated_at)));
+    Value::object(fields)
+}
+
+/// A review whose author and unit are ids.
+pub fn review(review: &Review) -> Value {
+    review_with(review, id(review.author), id(review.unit))
+}
+
+/// A review with what was asked for in place of the ids. What is gone is null.
+pub fn populated_review(it: &PopulatedReview, has_author: bool, has_unit: bool) -> Value {
+    let author = match &it.author {
+        Some(author) if has_author => profile(author),
+        _ if has_author => Value::Null,
+        _ => id(it.review.author),
+    };
+    let unit_value = match &it.unit {
+        Some(it) if has_unit => unit(it),
+        _ if has_unit => Value::Null,
+        _ => id(it.review.unit),
+    };
+    review_with(&it.review, author, unit_value)
+}
+
+pub fn populated_reviews(all: &[PopulatedReview], has_author: bool, has_unit: bool) -> Value {
+    let mut values = Vec::new();
+    for it in all {
+        values.push(populated_review(it, has_author, has_unit));
+    }
+    Value::Array(values)
+}
+
+pub fn toggled(it: &Toggled) -> Value {
+    let reactions = Value::object(vec![("liked", Value::Bool(it.liked)), ("disliked", Value::Bool(it.disliked))]);
+    Value::object(vec![("review", review(&it.review)), ("reactions", reactions)])
+}
+
+// ---- Units
+
+fn requisite_groups(groups: &[RequisiteGroup]) -> Value {
+    let mut values = Vec::new();
+    for group in groups {
+        values.push(Value::object(vec![("NumReq", whole(group.num_req)), ("units", texts(&group.units))]));
+    }
+    Value::Array(values)
+}
+
+/// `null` if there are none, which is what the sync writes in the original.
+fn offerings(unit: &Unit) -> Value {
+    if unit.offerings.is_empty() {
+        return Value::Null;
+    }
+    let mut values = Vec::new();
+    for offering in &unit.offerings {
+        values.push(Value::object(vec![
+            ("location", Value::text(&offering.location)),
+            ("mode", Value::text(&offering.mode)),
+            ("name", Value::text(&offering.name)),
+            ("period", Value::text(&offering.period)),
+        ]));
+    }
+    Value::Array(values)
+}
+
+pub fn overview(it: &AiOverview) -> Value {
+    Value::object(vec![
+        ("summary", Value::text(&it.summary)),
+        ("generatedAt", time(it.generated_at)),
+        ("model", Value::text(&it.model)),
+        ("totalReviewsConsidered", whole(it.total_reviews_considered)),
+        ("reviewSampleSize", whole(it.review_sample_size)),
+    ])
+}
+
+fn unit_fields(unit: &Unit, reviews: Value) -> Fields {
+    let needs = &unit.requisites;
+    let requisites = Value::object(vec![
+        ("permission", Value::Bool(needs.permission)),
+        ("prohibitions", texts(&needs.prohibitions)),
+        ("corequisites", requisite_groups(&needs.corequisites)),
+        ("prerequisites", requisite_groups(&needs.prerequisites)),
+        ("cpRequired", whole(needs.cp_required)),
+    ]);
+    let mut tags = Vec::new();
+    for tag in &unit.tags {
+        tags.push(Value::text(tag_text(*tag)));
+    }
+    let mut fields: Fields = vec![
+        ("_id", id(unit.id)),
+        ("unitCode", Value::text(&unit.unit_code)),
+        ("name", Value::text(&unit.name)),
+        ("description", Value::text(&unit.description)),
+        ("reviews", reviews),
+        ("avgOverallRating", Value::Number(unit.averages.overall)),
+        ("avgRelevancyRating", Value::Number(unit.averages.relevancy)),
+        ("avgFacultyRating", Value::Number(unit.averages.faculty)),
+        ("avgContentRating", Value::Number(unit.averages.content)),
+        ("level", whole(unit.level)),
+        ("creditPoints", whole(unit.credit_points)),
+        ("school", Value::text(&unit.school)),
+        ("academicOrg", Value::text(&unit.academic_org)),
+        ("scaBand", Value::text(&unit.sca_band)),
+        ("requisites", requisites),
+        ("offerings", offerings(unit)),
+        ("discontinued", Value::Bool(unit.discontinued)),
+        ("tags", Value::Array(tags)),
+    ];
+    if let Some(year) = unit.handbook_year {
+        fields.push(("handbookYear", whole(year)));
+    }
+    if let Some(it) = &unit.ai_overview {
+        fields.push(("aiOverview", overview(it)));
+    }
+    fields
+}
+
+/// A unit whose reviews are ids.
+pub fn unit(unit: &Unit) -> Value {
+    Value::object(unit_fields(unit, ids(&unit.reviews)))
+}
+
+pub fn units(all: &[Unit]) -> Value {
+    let mut values = Vec::new();
+    for it in all {
+        values.push(unit(it));
+    }
+    Value::Array(values)
+}
+
+/// A unit of `GET /units/filter`, with the two fields that its pipeline adds.
+pub fn listed_unit(unit: &Unit) -> Value {
+    let mut fields = unit_fields(unit, ids(&unit.reviews));
+    fields.push(("reviewCount", Value::Number(unit.reviews.len() as f64)));
+    fields.push(("hasReviews", whole(if unit.reviews.is_empty() { 0 } else { 1 })));
+    Value::object(fields)
+}
+
+pub fn unit_with_reviews(it: &UnitWithReviews, has_authors: bool) -> Value {
+    Value::object(unit_fields(&it.unit, populated_reviews(&it.reviews, has_authors, false)))
+}
+
+/// A unit of `GET /units/popular`, whose reviews have only some fields.
+pub fn popular_unit(it: &UnitWithReviews) -> Value {
+    let mut reviews = Vec::new();
+    for review in &it.reviews {
+        reviews.push(Value::object(ratings(&review.review)));
+    }
+    let mut fields = unit_fields(&it.unit, Value::Array(reviews));
+    fields.push(("reviewCount", Value::Number(it.unit.reviews.len() as f64)));
+    Value::object(fields)
+}
+
+/// What `generateOverviewForUnit` gives.
+pub fn outcome(outcome: &Outcome) -> Value {
+    let (status, key, text) = match outcome {
+        Outcome::Skipped(reason) => ("skipped", "reason", *reason),
+        Outcome::Updated(summary) => ("updated", "summary", summary.as_str()),
+        Outcome::Failed(reason) => ("error", "reason", *reason),
+    };
+    Value::object(vec![("status", Value::text(status)), (key, Value::text(text))])
+}
+
+// ---- The rest
+
+pub fn notification(it: &PopulatedNotification) -> Value {
+    let notification = &it.notification;
+    let mut liker: Fields = vec![("username", Value::text(&notification.liker_name))];
+    if let Some(url) = &notification.liker_img {
+        liker.push(("profileImg", Value::text(url)));
+    }
+    let data = Value::object(vec![("message", Value::text(&notification.message)), ("user", Value::object(liker))]);
+    Value::object(vec![
+        ("_id", id(notification.id)),
+        ("data", data),
+        ("navigateTo", Value::text(&notification.navigate_to)),
+        ("timestamp", time(notification.timestamp)),
+        ("isRead", Value::Bool(notification.is_read)),
+        (
+            "review",
+            match &it.review {
+                Some(it) => review(it),
+                None => Value::Null,
+            },
+        ),
+        ("user", id(notification.user)),
+    ])
+}
+
+/// A job under the names of Notion's columns.
+pub fn job(job: &Job) -> Value {
+    Value::object(vec![
+        ("notionId", Value::text(&job.notion_id)),
+        ("Opportunity title", Value::text(&job.opportunity_title)),
+        ("Organisation", Value::text(&job.organisation)),
+        ("Status", text_or_null(&job.status)),
+        ("Role Type", texts(&job.role_types)),
+        ("Application Link", Value::text(&job.application_link)),
+        ("Close Date", text_or_null(&job.close_date)),
+        ("Last Verified", text_or_null(&job.last_verified)),
+        ("Source Link", text_or_null(&job.source_link)),
+        ("Scope", text_or_null(&job.scope)),
+        ("Eligibility", text_or_null(&job.eligibility)),
+        ("Interview Window", text_or_null(&job.interview_window)),
+        ("Time Commitment", texts(&job.time_commitments)),
+    ])
+}
+
+pub fn jobs(all: &[Job]) -> Value {
+    let mut values = Vec::new();
+    for it in all {
+        values.push(job(it));
+    }
+    Value::Array(values)
+}
+
+pub fn logo(logo: &OrgLogo) -> Value {
+    Value::object(vec![
+        ("organisation", Value::text(&logo.organisation)),
+        ("logoUrl", Value::text(&logo.logo_url)),
+    ])
+}

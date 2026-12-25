@@ -1,0 +1,312 @@
+// Not checked by any tool yet.
+#![dialect(Rust)]
+//! The web server, from `server.ts`, `*.routes.ts`, `*.controller.ts` and the middlewares: the JSON API of the original, and
+//! the pages of `web`. `App::handle` is all of it but for the sockets, which `crates/server_main` has.
+
+pub mod app;
+pub mod cookies;
+pub mod csrf;
+pub mod http;
+pub mod json_views;
+pub mod pages;
+pub mod routes;
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use json::Value;
+    use services::seed;
+    use store::Db;
+
+    use crate::app::{App, Config};
+    use crate::http::{MAX_BODY, Refusal, Request, Response, is_for_loopback, read_request};
+    use crate::{cookies, json_views};
+
+    /// 5 March 2026
+    const NOW: i64 = 1_772_668_800_000;
+
+    fn new_app(is_development: bool) -> App {
+        let mut db = Db::new(NOW);
+        seed::seed(&mut db, &seed::sample_scrape(), 1).unwrap();
+        App::new(db, Config { is_development, is_production_machine: !is_development, secret: "test".to_string() })
+    }
+
+    fn get(app: &mut App, target: &str) -> Response {
+        app.handle(Request::new("GET", target))
+    }
+
+    /// A request with a right CSRF token, and these other cookies.
+    fn send(app: &mut App, method: &str, target: &str, cookie: &str, json: &str) -> Response {
+        let mut request = Request::new(method, target);
+        request.headers.push(("cookie".to_string(), format!("_csrf=secret; {}", cookie)));
+        request.headers.push(("x-csrf-token".to_string(), "secret".to_string()));
+        request.headers.push(("content-type".to_string(), "application/json".to_string()));
+        request.body = json.as_bytes().to_vec();
+        app.handle(request)
+    }
+
+    fn post_form(app: &mut App, path: &str, cookie: &str, fields: &str) -> Response {
+        let mut request = Request::new("POST", path);
+        request.headers.push(("cookie".to_string(), format!("_csrf=secret; {}", cookie)));
+        request.headers.push(("content-type".to_string(), "application/x-www-form-urlencoded".to_string()));
+        request.body = format!("_csrf=secret&{}", fields).into_bytes();
+        app.handle(request)
+    }
+
+    fn body(response: &Response) -> Value {
+        json::parse(&response.body).unwrap()
+    }
+
+    fn text(value: &Value, key: &str) -> String {
+        value.get(key).unwrap().as_str().unwrap().to_string()
+    }
+
+    fn header(response: &Response, name: &str) -> String {
+        for (key, value) in &response.headers {
+            if key.as_str() == name {
+                return value.clone();
+            }
+        }
+        String::new()
+    }
+
+    /// The cookies that a response sets, as a browser sends them back.
+    fn cookies_of(response: &Response) -> String {
+        let mut all = Vec::new();
+        for (key, value) in &response.headers {
+            if key.as_str() == "Set-Cookie" {
+                all.push(value.split(';').next().unwrap().to_string());
+            }
+        }
+        all.join("; ")
+    }
+
+    fn sign_in(app: &mut App, authcate: &str) -> String {
+        let json = format!("{{\"idToken\":\"fake:{}@student.monash.edu\"}}", authcate);
+        let response = send(app, "POST", "/api/v2/users/google/authenticate", "", &json);
+        assert_eq!(response.status, 200);
+        cookies_of(&response)
+    }
+
+    // ---- The API
+
+    #[test]
+    fn lists_units() {
+        let mut app = new_app(false);
+        let response = get(&mut app, "/api/v2/units/filter?limit=5");
+        assert_eq!(response.status, 200);
+        assert_eq!(body(&response).get("total").unwrap().as_f64(), Some(9.0));
+        let units = body(&response).get("units").unwrap().as_array().unwrap().to_vec();
+        assert_eq!(units.len(), 5);
+        assert_eq!(text(&units[0], "unitCode"), "acb1020");
+        assert!(units[0].get("reviewCount").is_some());
+
+        let refused = get(&mut app, "/api/v2/units/filter?sort=Bogus");
+        assert_eq!(refused.status, 400);
+        assert!(text(&body(&refused), "error").starts_with("Invalid sort options: Bogus."));
+        assert_eq!(get(&mut app, "/api/v2/units/filter?search=%28").status, 404);
+    }
+
+    #[test]
+    fn gives_one_unit() {
+        let mut app = new_app(false);
+        let response = get(&mut app, "/api/v2/Units/FIT2004/?populateReviews=true&populateReviewsAuthor=true");
+        let unit = body(&response);
+        assert_eq!(text(&unit, "unitCode"), "fit2004");
+        let reviews = unit.get("reviews").unwrap().as_array().unwrap().to_vec();
+        assert!(!reviews.is_empty());
+        assert!(reviews[0].get("author").unwrap().get("username").is_some());
+
+        let missing = get(&mut app, "/api/v2/units/fit9999");
+        assert_eq!(missing.status, 404);
+        assert_eq!(missing.body, r#"{"success":false,"message":"Unit not found"}"#);
+        assert_eq!(get(&mut app, "/api/v2/nothing").status, 404);
+        let needing = body(&get(&mut app, "/api/v2/units/fit1008/required-by"));
+        assert_eq!(needing.as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn asks_for_a_csrf_token() {
+        let mut app = new_app(false);
+        let refused = app.handle(Request::new("POST", "/api/v2/users/refresh"));
+        assert_eq!(refused.status, 403);
+        assert_eq!(text(&body(&refused), "message"), "invalid csrf token");
+
+        let given = get(&mut app, "/api/v1/csrf-token");
+        let token = text(&body(&given), "csrfToken");
+        assert_eq!(cookies_of(&given), format!("_csrf={}", token));
+        assert!(header(&given, "Set-Cookie").contains("; HttpOnly; Secure; SameSite=Strict"));
+        assert_eq!(send(&mut app, "POST", "/api/v2/users/refresh", "", "").status, 401);
+    }
+
+    #[test]
+    fn protects_routes() {
+        let mut app = new_app(false);
+        let guest = send(&mut app, "POST", "/api/v2/reviews/fit2004/create", "", "{}");
+        assert_eq!(guest.status, 401);
+        assert_eq!(text(&body(&guest), "message"), "You are not authenticated!");
+        assert_eq!(send(&mut app, "GET", "/api/v2/users/me", "access_token=x", "").status, 403);
+
+        let student = sign_in(&mut app, "efgh0002");
+        assert_eq!(send(&mut app, "GET", "/api/v2/users", &student, "").status, 403);
+        let admin = sign_in(&mut app, "abcd0001");
+        assert_eq!(send(&mut app, "GET", "/api/v2/users", &admin, "").status, 200);
+        app.db.now += 15 * 60 * 1000;
+        assert_eq!(send(&mut app, "GET", "/api/v2/users", &admin, "").status, 403);
+    }
+
+    #[test]
+    fn keeps_secrets_of_users() {
+        let mut app = new_app(false);
+        let admin = sign_in(&mut app, "abcd0001");
+        for target in ["/api/v2/users", "/api/v2/users/validate", "/api/v2/users/me", "/api/v2/users/abcd0001"] {
+            let response = send(&mut app, "GET", target, &admin, "");
+            assert_eq!(response.status, 200);
+            for secret in ["seed-", "INSECURE", "google_id", "googleID", "refresh"] {
+                assert!(!response.body.contains(secret), "{} has {}", target, secret);
+            }
+        }
+    }
+
+    #[test]
+    fn reviews_a_unit() {
+        let mut app = new_app(false);
+        let author = sign_in(&mut app, "newb0001");
+        let json = r#"{"title":"Good","semester":"First semester","year":2025,"grade":"HD","overallRating":4.5,
+            "relevancyRating":4,"facultyRating":5,"contentRating":4.5,"description":"Fine"}"#;
+        let made = send(&mut app, "POST", "/api/v2/reviews/FIT2004/create", &author, json);
+        assert_eq!(made.status, 201);
+        let review = body(&made);
+        assert_eq!(review.get("overallRating").unwrap().as_f64(), Some(4.5));
+        assert_eq!(send(&mut app, "POST", "/api/v2/reviews/FIT2004/create", &author, json).status, 409);
+        let sneaky = r#"{"author":"1"}"#;
+        assert_eq!(send(&mut app, "POST", "/api/v2/reviews/FIT2004/create", &author, sneaky).status, 403);
+
+        let path = format!("/api/v2/reviews/toggle-reaction/{}", text(&review, "_id"));
+        let liked = body(&send(&mut app, "PATCH", &path, &author, r#"{"reactionType":"like"}"#));
+        assert_eq!(liked.get("reactions").unwrap().get("liked").unwrap().as_bool(), Some(true));
+        assert_eq!(send(&mut app, "PATCH", &path, &author, "{}").status, 400);
+        assert_eq!(send(&mut app, "PATCH", &path, &author, "{").status, 400);
+        assert_eq!(send(&mut app, "DELETE", "/api/v2/reviews/delete/x", &author, "").status, 500);
+    }
+
+    #[test]
+    fn has_more_in_development() {
+        let admin = "/api/admin/invalidate-cache";
+        assert_eq!(get(&mut new_app(false), admin).status, 404);
+        let mut app = new_app(true);
+        let response = get(&mut app, admin);
+        assert_eq!(response.status, 200);
+        assert_eq!(header(&response, "Access-Control-Allow-Origin"), "http://localhost:4200");
+        let asked = app.handle(Request::new("OPTIONS", "/api/v2/reviews/update/1"));
+        assert_eq!((asked.status, asked.body.as_str()), (204, ""));
+        let regenerated = send(&mut app, "POST", "/api/admin/fit2004/ai-overview/regenerate", "", "");
+        assert_eq!(text(body(&regenerated).get("result").unwrap(), "status"), "updated");
+    }
+
+    #[test]
+    fn writes_times() {
+        assert_eq!(json_views::time(NOW + 3_723_004).as_str(), Some("2026-03-05T01:02:03.004Z"));
+    }
+
+    // ---- Pages
+
+    #[test]
+    fn shows_pages() {
+        let mut app = new_app(false);
+        for (target, status, part) in [
+            ("/", 200, "FIT2004"),
+            ("/list?search=fit2004", 200, "FIT2004"),
+            ("/unit/fit2004", 200, "FIT2004"),
+            ("/map/fit2004", 200, "FIT3155"),
+            ("/user/abcd0001", 200, "abcd0001"),
+            ("/jobs", 200, "Events officer"),
+            ("/unit/fit9999", 404, "404 Not Found"),
+            ("/nothing", 404, "404 Not Found"),
+        ] {
+            let response = get(&mut app, target);
+            assert_eq!(response.status, status, "{}", target);
+            assert_eq!(header(&response, "Content-Type"), "text/html; charset=utf-8");
+            assert!(response.body.starts_with("<!doctype html>") && response.body.contains(part), "{}", target);
+        }
+    }
+
+    #[test]
+    fn signs_in_and_out_by_forms() {
+        let mut app = new_app(false);
+        assert_eq!(header(&post_form(&mut app, "/do/sign-in", "", "credential="), "Location"), "/auth?demo=1");
+        let refused = post_form(&mut app, "/do/sign-in", "", "credential=fake%3Aa%40gmail.com");
+        assert_eq!(header(&refused, "Location"), "/auth?notice=sign-in-failed");
+
+        let fields = "credential=fake%3Aefgh0002%40student.monash.edu&return_to=%2Flist";
+        let signed_in = post_form(&mut app, "/do/sign-in", "", fields);
+        assert_eq!((signed_in.status, header(&signed_in, "Location")), (303, "/list".to_string()));
+        let user = cookies_of(&signed_in);
+
+        let renamed = post_form(&mut app, "/do/rename", &user, "username=new+name&return_to=%2Fuser%2Fefgh0002");
+        assert_eq!(header(&renamed, "Location"), "/user/new%20name?notice=username-updated");
+        // The access token has run out, and the refresh token gives another.
+        app.db.now += 60 * 60 * 1000;
+        let page = send(&mut app, "GET", "/user/new%20name", &user, "");
+        assert!(page.body.contains("Logout") && cookies_of(&page).contains(cookies::ACCESS));
+
+        let out = post_form(&mut app, "/do/sign-out", &cookies_of(&page), "return_to=%2F%2Fevil.com");
+        assert_eq!(header(&out, "Location"), "/");
+        assert!(header(&out, "Set-Cookie").starts_with("access_token=; Max-Age=0"));
+        assert_eq!(header(&post_form(&mut app, "/do/like/1", "", ""), "Location"), "/auth");
+    }
+
+    // ---- HTTP
+
+    fn read(text: &str) -> Result<Request, Refusal> {
+        let mut bytes = text.as_bytes();
+        read_request(&mut bytes, Duration::from_secs(5))
+    }
+
+    fn refused(text: &str) -> u16 {
+        match read(text) {
+            Err(Refusal::Answer(response)) => response.status,
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn reads_requests() {
+        let request =
+            read("POST /a%20b?c=d HTTP/1.1\r\nHost: localhost:8080\r\nContent-Length: 2\r\n\r\nhi there").unwrap();
+        assert_eq!((request.path.as_str(), request.query.as_str()), ("/a%20b", "c=d"));
+        assert_eq!(request.body, b"hi".to_vec());
+        assert!(is_for_loopback(&request));
+        assert!(!is_for_loopback(&read("GET / HTTP/1.1\r\nHost: evil.com\r\n\r\n").unwrap()));
+
+        let head = "GET / HTTP/1.1\r\nHost: localhost\r\n";
+        for (text, status) in [
+            ("GET /\r\n\r\n".to_string(), 400),
+            ("GET / HTTP/2.0\r\n\r\n".to_string(), 505),
+            ("GET http://a/ HTTP/1.1\r\nHost: a\r\n\r\n".to_string(), 400),
+            ("GET / HTTP/1.1\r\n\r\n".to_string(), 400),
+            (format!("{}Transfer-Encoding: chunked\r\n\r\n", head), 501),
+            (format!("{}Content-Length: 1\r\nContent-Length: 1\r\n\r\na", head), 400),
+            (format!("{}Content-Length: +1\r\n\r\na", head), 400),
+            (format!("{}Content-Length: {}\r\n\r\n", head, MAX_BODY + 1), 413),
+            (format!("{}Bad : a\r\n\r\n", head), 400),
+            (format!("{}A: b\nC: d\r\n\r\n", head), 400),
+            (format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(9000)), 414),
+            (format!("{}A: {}\r\n\r\n", head, "a".repeat(20000)), 431),
+        ] {
+            assert_eq!(refused(&text), status, "{}", text);
+        }
+        assert_eq!(read("GET / HTTP/1.1\r\n"), Err(Refusal::Closed));
+    }
+
+    #[test]
+    fn writes_responses() {
+        let mut response = Response::message(200, "Hi");
+        response.add("Location", "/a\r\nSet-Cookie: b");
+        let bytes = String::from_utf8(response.to_bytes(false)).unwrap();
+        assert!(bytes.starts_with("HTTP/1.1 200 OK\r\n") && bytes.ends_with("\r\n\r\n{\"message\":\"Hi\"}"));
+        assert!(bytes.contains("Content-Length: 16\r\n") && !bytes.contains("Set-Cookie"));
+        assert!(String::from_utf8(response.to_bytes(true)).unwrap().ends_with("\r\n\r\n"));
+    }
+}

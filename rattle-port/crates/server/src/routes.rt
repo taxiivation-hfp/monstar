@@ -1,0 +1,414 @@
+// Not checked by any tool yet.
+//! The six `*.routes.ts` with their controllers. Each function gets the calls below its router's path, and matches them in
+//! the order of the original, where the first route that fits wins.
+
+use json::Value;
+use services::ServiceError;
+use services::ai_overview::{self, DEFAULT_MODEL, Outcome};
+use services::error::internal;
+use services::external::Cache;
+use services::input::to_number;
+use services::{jobs as job_service, notifications as notification_service, org_logos, reviews as review_service};
+use services::{units as unit_service, users as user_service};
+use store::model::Id;
+
+use crate::app::{Answer, App, Call};
+use crate::cookies;
+use crate::http::Response;
+use crate::json_views as views;
+
+/// How many parts `/api/v2/NAME` has, and `/api/admin`.
+const ROUTER: usize = 3;
+const ADMIN_ROUTER: usize = 2;
+
+// ---- Helpers
+
+/// The parts of the path below the router, to match routes with.
+fn as_strs(words: &[String]) -> Vec<&str> {
+    let mut all = Vec::new();
+    for word in words {
+        all.push(word.as_str());
+    }
+    all
+}
+
+/// The id in a path. Mongoose fails to cast what isn't one, which is an error without a status, and so a 500.
+fn read_id(text: &str) -> Result<Id, ServiceError> {
+    match text.parse::<u64>() {
+        Ok(id) => Ok(id),
+        Err(_) => Err(internal(&format!("Cast to ObjectId failed for value \"{}\"", text))),
+    }
+}
+
+/// `Boolean(value)` of a field, or `default` if it isn't there.
+fn is_truthy(body: &Value, key: &str, default: bool) -> bool {
+    match body.get(key) {
+        None => default,
+        Some(Value::Null) => false,
+        Some(Value::Bool(it)) => *it,
+        Some(Value::Number(number)) => *number != 0.0 && !number.is_nan(),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
+    }
+}
+
+fn ok(value: &Value) -> Answer {
+    Ok(Response::json(200, value))
+}
+
+// ---- Units
+
+/// `units.v2.routes.ts`
+pub fn units(app: &mut App, call: &Call) -> Answer {
+    let words = call.words(ROUTER);
+    match (call.method, as_strs(&words).as_slice()) {
+        ("GET", []) => {
+            app.signed_in_admin(call)?;
+            let mut all = Vec::new();
+            for unit in &unit_service::fetch_all(&app.db) {
+                all.push(views::unit_with_reviews(unit, false));
+            }
+            ok(&Value::Array(all))
+        }
+        ("GET", ["popular"]) => {
+            let mut all = Vec::new();
+            for unit in &unit_service::fetch_most_reviewed(&app.db, &mut app.cache, 10) {
+                all.push(views::popular_unit(unit));
+            }
+            ok(&Value::Array(all))
+        }
+        ("GET", ["filter"]) => list_units(app, call),
+        ("GET", [_]) => {
+            let is_asked = |key: &str| match call.asked(key) {
+                Some(text) => !text.is_empty(),
+                None => false,
+            };
+            let (has_reviews, has_authors) = (is_asked("populateReviews"), is_asked("populateReviewsAuthor"));
+            let found = unit_service::fetch_by_code(&app.db, call.part(ROUTER), has_reviews, has_authors)?;
+            ok(&if has_reviews { views::unit_with_reviews(&found, has_authors) } else { views::unit(&found.unit) })
+        }
+        ("PUT", ["update", _]) => {
+            app.signed_in_admin(call)?;
+            unit_service::modify_by_code(&mut app.db, call.part(ROUTER + 1), &call.body)?;
+            // The original also gives a body, which a 204 can't have, so it is never sent.
+            Ok(Response::no_content())
+        }
+        ("GET", [_, "required-by"]) => {
+            ok(&views::units(&unit_service::fetch_units_required_by(&app.db, call.part(ROUTER))?))
+        }
+        _ => Ok(call.no_route()),
+    }
+}
+
+fn list_units(app: &App, call: &Call) -> Answer {
+    let query = match unit_service::read_query(&call.query.pairs) {
+        Ok(query) => query,
+        // The controller itself refuses a bad sort.
+        Err(ServiceError::BadRequest(message)) => return Ok(Response::error(400, &message)),
+        Err(error) => return Err(error),
+    };
+    let page = unit_service::fetch_page(&app.db, &query);
+    if page.units.is_empty() {
+        return Ok(Response::error(404, "No units match the given query"));
+    }
+    let mut units = Vec::new();
+    for unit in &page.units {
+        units.push(views::listed_unit(unit));
+    }
+    ok(&Value::object(vec![("units", Value::Array(units)), ("total", Value::Number(page.total as f64))]))
+}
+
+// ---- Reviews
+
+/// `reviews.v2.routes.ts`
+pub fn reviews(app: &mut App, call: &Call) -> Answer {
+    let words = call.words(ROUTER);
+    match (call.method, as_strs(&words).as_slice()) {
+        // TODO: the filter in the body, which is any query of MongoDB that an admin sends.
+        ("GET", []) => {
+            app.signed_in_admin(call)?;
+            ok(&views::populated_reviews(&review_service::fetch_all(&app.db), true, false))
+        }
+        ("GET", ["popular"]) => {
+            let n = call.asked("n").map(|text| to_number(&text));
+            ok(&views::populated_reviews(&review_service::fetch_most_liked(&app.db, n), true, true))
+        }
+        ("GET", [_]) => {
+            let mut all = Vec::new();
+            for review in &review_service::fetch_by_unit(&app.db, call.part(ROUTER))? {
+                all.push(views::review(review));
+            }
+            ok(&Value::Array(all))
+        }
+        ("GET", ["user", _]) => {
+            let user = read_id(call.part(ROUTER + 1))?;
+            ok(&views::populated_reviews(&review_service::fetch_by_user(&app.db, user), false, true))
+        }
+        ("POST", [_, "create"]) => {
+            let author = app.signed_in(call)?.id;
+            // The author comes from the token. A body that names another one is refused.
+            if is_truthy(&call.body, "author", false) && !names_user(call.body.get("author"), author) {
+                return Ok(Response::error(403, "You are not authorized to create a review for this unit"));
+            }
+            let code = call.part(ROUTER).to_lowercase();
+            let review = review_service::create_review(&mut app.db, &code, author, &call.body)?;
+            Ok(Response::json(201, &views::review(&review)))
+        }
+        ("PUT", ["update", _]) => {
+            let user = app.signed_in(call)?.id;
+            let review = read_id(call.part(ROUTER + 1))?;
+            let review = review_service::update_review(&mut app.db, review, user, &call.body)?;
+            ok(&Value::object(vec![
+                ("message", Value::text("Review successfully updated")),
+                ("review", views::review(&review)),
+            ]))
+        }
+        ("DELETE", ["delete", _]) => {
+            let user = app.signed_in(call)?.id;
+            review_service::delete_review(&mut app.db, read_id(call.part(ROUTER + 1))?, user)?;
+            Ok(Response::message(200, "Review successfully deleted"))
+        }
+        ("PATCH", ["toggle-reaction", _]) => {
+            let user = app.signed_in(call)?.id;
+            let sent = call.body.get("reactionType").and_then(|it| it.as_str()).unwrap_or("");
+            let reaction = match review_service::parse_reaction(sent) {
+                Ok(reaction) => reaction,
+                Err(error) => return Ok(Response::error(400, error.message())),
+            };
+            let review = read_id(call.part(ROUTER + 1))?;
+            ok(&views::toggled(&review_service::toggle_reaction(&mut app.db, review, user, reaction)?))
+        }
+        _ => Ok(call.no_route()),
+    }
+}
+
+/// `value.toString() === user.toString()`
+fn names_user(value: Option<&Value>, user: Id) -> bool {
+    match value {
+        Some(Value::String(text)) => *text == user.to_string(),
+        Some(value) => json::stringify(value) == user.to_string(),
+        None => false,
+    }
+}
+
+// ---- Users
+
+/// `users.routes.ts`
+pub fn users(app: &mut App, call: &Call) -> Answer {
+    let words = call.words(ROUTER);
+    match (call.method, as_strs(&words).as_slice()) {
+        ("GET", []) => {
+            app.signed_in_admin(call)?;
+            let mut all = Vec::new();
+            for user in &user_service::get_all_users(&app.db) {
+                all.push(views::user(user));
+            }
+            ok(&Value::Array(all))
+        }
+        ("GET", ["me"]) => ok(&views::claims(&app.signed_in(call)?)),
+        ("GET", ["validate"]) => {
+            let Some(token) = call.cookie(cookies::ACCESS) else {
+                return Ok(Response::message(401, "Not authenticated"));
+            };
+            let user = user_service::validate(&app.db, token, &app.config.secret)?;
+            ok(&Value::object(vec![("message", Value::text("Authenticated")), ("data", views::user(&user))]))
+        }
+        ("POST", ["google", "authenticate"]) => {
+            let id_token = call.body.get("idToken").and_then(|it| it.as_str()).unwrap_or("");
+            let session = user_service::google_login(&mut app.db, &app.google, id_token, &app.config.secret)?;
+            let body =
+                Value::object(vec![("message", Value::text("Login successful")), ("data", views::user(&session.user))]);
+            let mut response = Response::json(200, &body);
+            response.add_cookies(&cookies::signed_in(&session));
+            Ok(response)
+        }
+        ("POST", ["refresh"]) => {
+            let Some(token) = call.cookie(cookies::REFRESH) else {
+                return Ok(Response::error(401, "No refresh token provided"));
+            };
+            let session = user_service::refresh_user_token(&mut app.db, token, &app.config.secret)?;
+            let mut response = Response::message(200, "Token refreshed successfully");
+            response.add_cookies(&cookies::signed_in(&session));
+            Ok(response)
+        }
+        ("POST", ["logout"]) => {
+            let user = app.signed_in(call)?.id;
+            user_service::invalidate_refresh_token(&mut app.db, user);
+            let mut response = Response::message(200, "Logged out successfully");
+            response.add_cookies(&cookies::signed_out());
+            Ok(response)
+        }
+        // TODO: reading the picture (`multipart/form-data`) and storing it. `services::external::ImageStore` can only
+        // delete one. So no request here has a file.
+        ("POST", ["upload-avatar"]) => {
+            app.signed_in(call)?;
+            Ok(Response::error(400, "No file uploaded"))
+        }
+        ("PUT", ["update", _]) => {
+            let requesting = app.signed_in(call)?.id;
+            let target = read_id(call.part(ROUTER + 1))?;
+            let username = call.body.get("username").and_then(|it| it.as_str());
+            let user = user_service::update_user(&mut app.db, requesting, target, username)?;
+            ok(&Value::object(vec![
+                ("message", Value::text("User details successfully updated")),
+                ("username", Value::text(&user.username)),
+            ]))
+        }
+        ("DELETE", ["delete", _]) => {
+            let requesting = app.signed_in(call)?.id;
+            let target = read_id(call.part(ROUTER + 1))?;
+            user_service::delete_user(&mut app.db, &mut app.images, requesting, target)?;
+            Ok(Response::message(200, "User successfully deleted"))
+        }
+        ("GET", [_]) => ok(&views::profile(&user_service::get_by_username(&app.db, call.part(ROUTER))?)),
+        _ => Ok(call.no_route()),
+    }
+}
+
+// ---- Notifications
+
+/// `notifications.routes.ts`
+pub fn notifications(app: &mut App, call: &Call) -> Answer {
+    let words = call.words(ROUTER);
+    match (call.method, as_strs(&words).as_slice()) {
+        ("GET", ["user", _]) => {
+            let user = app.signed_in(call)?.id;
+            if call.part(ROUTER + 1) != user.to_string().as_str() {
+                return Ok(Response::error(403, "Unauthorized to view these notifications"));
+            }
+            let mut all = Vec::new();
+            for it in &notification_service::get_for_user(&app.db, user) {
+                all.push(views::notification(it));
+            }
+            ok(&Value::Array(all))
+        }
+        ("DELETE", [_]) => {
+            let user = app.signed_in(call)?.id;
+            notification_service::delete_by_id(&mut app.db, read_id(call.part(ROUTER))?, user)?;
+            Ok(Response::message(200, "Notification successfully deleted"))
+        }
+        _ => Ok(call.no_route()),
+    }
+}
+
+// ---- Jobs
+
+/// `jobs.v2.routes.ts`, with the controller of the logos.
+pub fn jobs(app: &mut App, call: &Call) -> Answer {
+    let words = call.words(ROUTER);
+    let now = app.db.now;
+    match (call.method, as_strs(&words).as_slice()) {
+        ("GET", []) => ok(&views::jobs(&app.jobs.fetch_all(&mut app.cache, now)?)),
+        ("GET", ["open"]) => ok(&views::jobs(&app.jobs.fetch_open(&mut app.cache, now)?)),
+        ("GET", ["logos"]) => {
+            let mut all = Vec::new();
+            for logo in &org_logos::get_all(&app.db) {
+                all.push(views::logo(logo));
+            }
+            ok(&Value::Array(all))
+        }
+        // TODO: reading and storing the picture, as for an avatar. A form with a picture isn't read at all, so it is told
+        // that its organisation is missing.
+        ("PUT", ["logos"]) => {
+            app.signed_in_admin(call)?;
+            if !is_truthy(&call.body, "organisation", false) {
+                return Ok(Response::error(400, "Organisation name is required"));
+            }
+            Ok(Response::error(400, "Logo file is required"))
+        }
+        ("DELETE", ["logos", _]) => {
+            app.signed_in_admin(call)?;
+            match org_logos::delete_logo(&mut app.db, &mut app.images, call.part(ROUTER + 1)) {
+                Some(_) => Ok(Response::message(200, "Logo deleted successfully")),
+                None => Ok(Response::error(404, "Logo not found")),
+            }
+        }
+        ("GET", ["status", _]) => {
+            let Some(status) = job_service::normalize_job_status(call.part(ROUTER + 1)) else {
+                return Ok(Response::error(400, "Invalid status. Must be one of: OPEN, CLOSED, Opening Soon"));
+            };
+            ok(&views::jobs(&app.jobs.fetch_by_status(&mut app.cache, status, now)?))
+        }
+        ("GET", ["role-type", _]) => {
+            let Some(role_type) = job_service::normalize_job_role_type(call.part(ROUTER + 1)) else {
+                return Ok(Response::error(
+                    400,
+                    "Invalid role type. Must be one of: Consulting, Education, Events, Finance, HR, IT, Marketing / Media, Other, Partnerships / Sponsorships, Subcommittee",
+                ));
+            };
+            ok(&views::jobs(&app.jobs.fetch_by_role_type(&mut app.cache, role_type, now)?))
+        }
+        ("GET", [_]) => ok(&views::job(&app.jobs.fetch_by_notion_id(&mut app.cache, call.part(ROUTER), now)?)),
+        ("POST", ["refresh-cache"]) => {
+            app.signed_in(call)?;
+            app.jobs.invalidate_cache(&mut app.cache);
+            Ok(Response::message(200, "Jobs cache invalidated successfully"))
+        }
+        _ => Ok(call.no_route()),
+    }
+}
+
+// ---- Admin
+
+/// `admin.v1.routes.ts`, which `App` only reaches in development.
+///
+/// TODO: `delayMs`, the pause between two units. `services` has none.
+pub fn admin(app: &mut App, call: &Call) -> Answer {
+    let words = call.words(ADMIN_ROUTER);
+    match (call.method, as_strs(&words).as_slice()) {
+        ("GET", ["invalidate-cache"]) => {
+            app.cache.invalidate("*");
+            Ok(Response::message(200, "Successfully invalidated all cache"))
+        }
+        ("POST", ["ai-overview", "regenerate"]) => {
+            let is_forced = is_truthy(&call.body, "force", false);
+            let (processed, updated) =
+                ai_overview::generate_for_all(&mut app.db, &mut app.gemini, DEFAULT_MODEL, is_forced);
+            let result = Value::object(vec![
+                ("processed", Value::Number(processed as f64)),
+                ("updated", Value::Number(updated as f64)),
+            ]);
+            ok(&Value::object(vec![("message", Value::text("AI overviews regeneration completed")), ("result", result)]))
+        }
+        ("POST", [_, "ai-overview", "regenerate"]) => regenerate_overview(app, call),
+        _ => Ok(call.no_route()),
+    }
+}
+
+fn regenerate_overview(app: &mut App, call: &Call) -> Answer {
+    let unit = match store::units::find_by_code(&app.db, call.part(ADMIN_ROUTER)) {
+        Some(unit) => unit.id,
+        None => return Ok(Response::error(404, "Unit not found")),
+    };
+    let is_forced = is_truthy(&call.body, "force", true);
+    let outcome =
+        match ai_overview::generate_for_unit(&mut app.db, &mut app.gemini, DEFAULT_MODEL, unit, is_forced) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let message = format!("Failed to regenerate AI overview: {}", error.message());
+                return Ok(Response::error(500, &message));
+            }
+        };
+    let result = views::outcome(&outcome);
+    match outcome {
+        Outcome::Skipped(_) => {
+            ok(&Value::object(vec![("message", Value::text("No regeneration required")), ("result", result)]))
+        }
+        Outcome::Updated(_) => {
+            let stored = store::units::find_by_id(&app.db, unit);
+            let overview = match stored.and_then(|unit| unit.ai_overview.as_ref()) {
+                Some(overview) => views::overview(overview),
+                None => Value::Null,
+            };
+            ok(&Value::object(vec![
+                ("message", Value::text("AI overview updated")),
+                ("overview", overview),
+                ("result", result),
+            ]))
+        }
+        Outcome::Failed(_) => Ok(Response::json(
+            500,
+            &Value::object(vec![("error", Value::text("Failed to regenerate AI overview")), ("result", result)]),
+        )),
+    }
+}

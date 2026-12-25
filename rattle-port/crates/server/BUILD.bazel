@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "server",
+    deps = [
+        "//crates/json",
+        "//crates/pathways",
+        "//crates/services",
+        "//crates/store",
+        "//crates/web",
+        "@rattle//library/std",
+    ],
+)
