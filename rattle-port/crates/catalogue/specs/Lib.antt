@@ -8,6 +8,7 @@ from std.List use List, [], map, ◌++◌, ◌∷◌
 from text.TextBytes use bytes
 
 pub mod Laws
+pub mod Steps
 
 -- ---- Filter
 

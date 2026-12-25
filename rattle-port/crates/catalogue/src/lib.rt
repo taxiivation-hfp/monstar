@@ -422,7 +422,9 @@ mod tests {
         }
     }
 
-    fn store() -> Vec<Entry> {
+    fn store() -> Vec<Entry>
+        ensures { length result ≡ 4 }
+    {
         let mut units = Vec::new();
         units.push(unit(1, "fit2004", 2, 3, 4000, &[("First semester", "Clayton"), ("Second semester", "Malaysia")]));
         units.push(unit(2, "fit1045", 1, 0, 0, &[]));

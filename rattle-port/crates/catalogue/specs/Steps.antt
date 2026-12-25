@@ -1,0 +1,174 @@
+-- What the loops of src/ rest on: one step of each.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.catalogue.specs use all_below, allows, among, by, by_text, contains, page, same, starts
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from native.List use drop, get_elem?, length, length-drop, length-take, take, take-append-drop
+from std.Bool use Bool, and-eq-true_iff, false, true, ◌&&◌, ◌||◌
+use std.List as L
+from std.List use List, Perm, [], append_assoc, map, perm_middle, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+and-false : (b : Bool) → (b && false) ≡ false
+and-false true = refl
+and-false false = refl
+
+and-assoc : (a b c : Bool) → (a && (b && c)) ≡ ((a && b) && c)
+and-assoc true b c = refl
+and-assoc false b c = refl
+
+and-or : (a b c : Bool) → ((a && b) || (a && c)) ≡ (a && (b || c))
+and-or true b c = refl
+and-or false b c = refl
+
+some-at : (text : List ℕ) (i : ℕ) → i < length text → (x : ℕ) × (drop i text ≡ x ∷ drop (i + 1) text)
+some-at [] i h = absurd (omega h)
+some-at (x ∷ xs) zero h = (x, refl)
+some-at (x ∷ xs) (suc i) h =
+    let later = some-at xs i (omega h) in
+    let e : suc (i + 1) ≡ suc i + 1 = omega in
+    (later.0, later.1 ∙ ap (λ n. later.0 ∷ drop n (x ∷ xs)) e)
+
+-- ---- Search
+
+pub starts-short : (text wanted : List ℕ) → length text < length wanted → starts text wanted ≡ false
+starts-short [] [] h = absurd (omega h)
+starts-short (x ∷ xs) [] h = absurd (omega h)
+starts-short [] (y ∷ ys) h = refl
+starts-short (x ∷ xs) (y ∷ ys) h =
+    ap (λ b. starts [ x ] [ y ] && b) (starts-short xs ys (omega h)) ∙ and-false (starts [ x ] [ y ])
+
+pub contains-next : (text wanted : List ℕ) (at : ℕ)
+    → at < length text
+    → starts (drop at text) wanted ≡ false
+    → contains (drop at text) wanted ≡ contains (drop (at + 1) text) wanted
+contains-next text wanted at h miss =
+    let here = some-at text at h in
+    let rest = drop (at + 1) text in
+    ap (λ t. contains t wanted) here.1
+    ∙ ap (λ b. b || contains rest wanted) (ap (λ t. starts t wanted) (sym here.1) ∙ miss)
+
+-- ---- `Faculty of `, for any prefix
+
+eqb-sym : (x y : ℕ) → eqb x y ≡ eqb y x
+eqb-sym x y = grind
+
+same-prefix : (prefix rest text : List ℕ)
+    → same (prefix ++ rest) text
+      ≡ (same (take (length prefix) text) prefix && same rest (drop (length prefix) text))
+same-prefix [] rest text = refl
+same-prefix (x ∷ prefix) rest [] = refl
+same-prefix (x ∷ prefix) rest (y ∷ text) =
+    ap (eqb x y &&◌) (same-prefix prefix rest text)
+    ∙ ap (λ b. b && (same (take (length prefix) text) prefix && same rest (drop (length prefix) text))) (eqb-sym x y)
+    ∙ and-assoc (eqb y x) (same (take (length prefix) text) prefix) (same rest (drop (length prefix) text))
+
+among-prefix : (prefix : List ℕ) (names : List (List ℕ)) (text : List ℕ)
+    → among (map (λ it. prefix ++ it) names) text
+      ≡ (same (take (length prefix) text) prefix && among names (drop (length prefix) text))
+among-prefix prefix [] text = sym (and-false (same (take (length prefix) text) prefix))
+among-prefix prefix (name ∷ names) text =
+    ap (λ b. b || among (map (λ it. prefix ++ it) names) text) (same-prefix prefix name text)
+    ∙ ap (λ b. (same (take (length prefix) text) prefix && same name (drop (length prefix) text)) || b)
+        (among-prefix prefix names text)
+    ∙ and-or (same (take (length prefix) text) prefix) (same name (drop (length prefix) text))
+        (among names (drop (length prefix) text))
+
+pub allows-prefix : (prefix : List ℕ) (names : List (List ℕ)) (text : List ℕ)
+    → 0 < length names
+    → allows (map (λ it. prefix ++ it) names) text
+      ≡ (same (take (length prefix) text) prefix && allows names (drop (length prefix) text))
+allows-prefix prefix [] text h = absurd (omega h)
+allows-prefix prefix (name ∷ names) text h = among-prefix prefix (name ∷ names) text
+
+pub prefix-short : (prefix text : List ℕ)
+    → length text < length prefix
+    → same (take (length prefix) text) prefix ≡ false
+prefix-short [] text h = absurd (omega h)
+prefix-short (x ∷ prefix) [] h = refl
+prefix-short (x ∷ prefix) (y ∷ text) h =
+    ap (eqb y x &&◌) (prefix-short prefix text (omega h)) ∙ and-false (eqb y x)
+
+-- ---- The order of texts, where one of them ends
+
+ltb-suc : (m n : ℕ) → ltb m n ≡ ltb (suc m) (suc n)
+ltb-suc m n = grind
+
+eqb-suc : (m n : ℕ) → eqb m n ≡ eqb (suc m) (suc n)
+eqb-suc m n = grind
+
+text-end : (a b : List ℕ) (i : ℕ) (rest : Bool)
+    → i ≤ length a
+    → i ≤ length b
+    → (length a ≤ i) ⊎ (length b ≤ i)
+    → by_text (drop i a) (drop i b) rest ≡ by (length a) (length b) rest
+text-end [] [] zero rest p q ends = refl
+text-end [] (y ∷ ys) zero rest p q ends = grind
+text-end (x ∷ xs) [] zero rest p q ends = grind
+text-end (x ∷ xs) (y ∷ ys) zero rest p q (inl h) = absurd (omega h)
+text-end (x ∷ xs) (y ∷ ys) zero rest p q (inr h) = absurd (omega h)
+text-end [] b (suc i) rest p q ends = absurd (omega p)
+text-end (x ∷ xs) [] (suc i) rest p q ends = absurd (omega q)
+text-end (x ∷ xs) (y ∷ ys) (suc i) rest p q ends =
+    text-end xs ys i rest (omega p) (omega q) (earlier ends)
+    ∙ ap (λ b. b || (eqb (length xs) (length ys) && rest)) (ltb-suc (length xs) (length ys))
+    ∙ ap (λ b. ltb (suc (length xs)) (suc (length ys)) || (b && rest)) (eqb-suc (length xs) (length ys))
+  where
+    earlier : (suc (length xs) ≤ suc i) ⊎ (suc (length ys) ≤ suc i) → (length xs ≤ i) ⊎ (length ys ≤ i)
+    earlier (inl h) = inl (omega h)
+    earlier (inr h) = inr (omega h)
+
+pub left-end : (a b : List ℕ) (i : ℕ) (rest : Bool)
+    → i ≤ length a → i ≤ length b → length a ≤ i
+    → by_text (drop i a) (drop i b) rest ≡ by (length a) (length b) rest
+left-end a b i rest p q h = text-end a b i rest p q (inl h)
+
+pub right-end : (a b : List ℕ) (i : ℕ) (rest : Bool)
+    → i ≤ length a → i ≤ length b → length b ≤ i
+    → by_text (drop i a) (drop i b) rest ≡ by (length a) (length b) rest
+right-end a b i rest p q h = text-end a b i rest p q (inr h)
+
+-- ---- Sorting by insertion
+
+pub all_below-at : (bound : ℕ) (xs : List ℕ) (i : ℕ) {x : ℕ}
+    → all_below bound xs ≡ true
+    → get_elem? xs i ≡ some x
+    → x < bound
+all_below-at bound [] i h at = absurd (grind only (at))
+all_below-at bound (y ∷ ys) zero {x} h at =
+    let first : y < bound = (ltb-eq-true_iff y bound).0 (((and-eq-true_iff (ltb y bound) (all_below bound ys)).0 h).0) in
+    grind only (at, first)
+all_below-at bound (y ∷ ys) (suc i) h at =
+    all_below-at bound ys i (((and-eq-true_iff (ltb y bound) (all_below bound ys)).0 h).1) at
+
+pub all_below-insert : (bound : ℕ) (xs : List ℕ) (i x : ℕ)
+    → all_below bound xs ≡ true
+    → x < bound
+    → all_below bound (take i xs ++ (x ∷ drop i xs)) ≡ true
+all_below-insert bound xs zero x h below =
+    (and-eq-true_iff (ltb x bound) (all_below bound xs)).1 ((ltb-eq-true_iff x bound).1 below, h)
+all_below-insert bound [] (suc i) x h below =
+    (and-eq-true_iff (ltb x bound) true).1 ((ltb-eq-true_iff x bound).1 below, refl)
+all_below-insert bound (y ∷ ys) (suc i) x h below =
+    let parts = (and-eq-true_iff (ltb y bound) (all_below bound ys)).0 h in
+    (and-eq-true_iff (ltb y bound) (all_below bound (take i ys ++ (x ∷ drop i ys)))).1
+      (parts.0, all_below-insert bound ys i x parts.1 below)
+
+-- The next item moves from the list ahead into its place among the sorted ones.
+pub insert-perm : (picked sorted ahead : List ℕ) (x i : ℕ)
+    → Perm picked (sorted ++ (x ∷ ahead))
+    → Perm picked ((take i sorted ++ (x ∷ drop i sorted)) ++ ahead)
+insert-perm picked sorted ahead x i h =
+    let same_items : (take i sorted ++ (drop i sorted ++ ahead)) ≡ sorted ++ ahead =
+      sym (append_assoc (take i sorted) (drop i sorted) ahead) ∙ ap (λ s. s ++ ahead) (take-append-drop i sorted) in
+    let inserted : Perm (take i sorted ++ (x ∷ (drop i sorted ++ ahead))) (x ∷ (sorted ++ ahead)) =
+      subst (λ s. Perm (take i sorted ++ (x ∷ (drop i sorted ++ ahead))) (x ∷ s)) same_items
+        (perm_middle (take i sorted) (drop i sorted ++ ahead)) in
+    subst (λ s. Perm picked s) (sym (append_assoc (take i sorted) (x ∷ drop i sorted) ahead))
+      (L.Perm.trans h (L.Perm.trans (perm_middle sorted ahead) (L.Perm.symm inserted)))
+
+-- ---- Pages
+
+pub page-length : (offset limit : ℕ) (items : List ℕ) → length (page offset limit items) ≤ length items
+page-length offset limit items = omega (length-take limit (drop offset items), length-drop offset items)
