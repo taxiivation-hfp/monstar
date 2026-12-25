@@ -8,8 +8,10 @@ pub mod cookies;
 pub mod csrf;
 pub mod http;
 pub mod json_views;
+pub mod multipart;
 pub mod pages;
 pub mod routes;
+pub mod stubs;
 
 #[cfg(test)]
 mod tests {
@@ -21,7 +23,7 @@ mod tests {
 
     use crate::app::{App, Config};
     use crate::http::{MAX_BODY, Refusal, Request, Response, is_for_loopback, read_request};
-    use crate::{cookies, json_views};
+    use crate::{cookies, json_views, multipart};
 
     /// 5 March 2026
     const NOW: i64 = 1_772_668_800_000;
@@ -52,6 +54,25 @@ mod tests {
         request.headers.push(("content-type".to_string(), "application/x-www-form-urlencoded".to_string()));
         request.body = format!("_csrf=secret&{}", fields).into_bytes();
         app.handle(request)
+    }
+
+    #[test]
+    fn reads_a_form_with_a_file() {
+        let read = |kind: &str, body: &str| {
+            let mut request = Request::new("PUT", "/");
+            request.headers.push(("content-type".to_string(), kind.to_string()));
+            request.body = body.as_bytes().to_vec();
+            multipart::read_form(&request, "logo")
+        };
+        let kind = "multipart/form-data; boundary=\"a b\"";
+        let part = |about: &str, data: &str| format!("--a b\r\nContent-Disposition: form-data; {}\r\n\r\n{}\r\n", about, data);
+        let (text, file) = (part("name=\"org\"", "x;\r\n--a"), part("name=logo; filename=\"a;\\\"b.png\"", ""));
+        let form = read(kind, &format!("{}{}--a b--\r\n", text, file)).unwrap();
+        assert_eq!(form.body.get("org").unwrap().as_str(), Some("x;\r\n--a"));
+        assert_eq!((form.file, form.has_other_file), (Some(Vec::new()), false));
+        assert!(read(kind, &format!("{}{}--a b--", file, file)).unwrap().has_other_file);
+        assert_eq!(read(kind, &text).unwrap_err(), "Unexpected end of form");
+        assert_eq!(read("multipart/form-data", &text).unwrap_err(), "Multipart: Boundary not found");
     }
 
     fn body(response: &Response) -> Value {

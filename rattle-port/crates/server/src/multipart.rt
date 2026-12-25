@@ -1,0 +1,134 @@
+//! `multipart/form-data`, in place of `multer` and the `busboy` under it, for a form with one file.
+
+use json::Value;
+
+use crate::http::Request;
+
+/// One field of a form.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Part {
+    pub name: String,
+    /// Not there for a text.
+    pub file_name: Option<String>,
+    pub data: Vec<u8>,
+}
+
+/// What `upload.single(field)` finds in a form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Form {
+    /// The texts, as `req.body` has them.
+    pub body: Value,
+    pub file: Option<Vec<u8>>,
+    /// Whether another file came with it. The original then takes back the first one, and refuses all.
+    pub has_other_file: bool,
+}
+
+pub fn is_multipart(request: &Request) -> bool {
+    request.content_type().starts_with("multipart/")
+}
+
+fn find(all: &[u8], wanted: &[u8], from: usize) -> Option<usize> {
+    let mut at = from;
+    while at + wanted.len() <= all.len() {
+        if &all[at..at + wanted.len()] == wanted {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// `key=value` or `key="value"` among a header's parameters. A `\` in quotes keeps the sign after it.
+fn parameter(header: &str, key: &str) -> Option<String> {
+    let mut quoted = false;
+    let mut kept = false;
+    let mut parts: Vec<String> = vec![String::new()];
+    for c in header.chars() {
+        let at = parts.len() - 1;
+        if kept {
+            kept = false;
+            parts[at].push(c);
+        } else if quoted && c == '\\' {
+            kept = true;
+        } else if c == '"' {
+            quoted = !quoted;
+        } else if c == ';' && !quoted {
+            parts.push(String::new());
+        } else {
+            parts[at].push(c);
+        }
+    }
+    for part in parts.iter().skip(1) {
+        if let Some((name, value)) = part.split_once('=') {
+            if name.trim().eq_ignore_ascii_case(key) {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The parts of a form in their order, or `busboy`'s words for what is wrong.
+pub fn read_parts(content_type: &str, body: &[u8]) -> Result<Vec<Part>, &'static str> {
+    let boundary = match parameter(content_type, "boundary") {
+        Some(boundary) if !boundary.is_empty() => boundary,
+        _ => return Err("Multipart: Boundary not found"),
+    };
+    // Each boundary begins a line, and the first may be the first line.
+    let mut all = b"\r\n".to_vec();
+    all.extend_from_slice(body);
+    let line = format!("\r\n--{}", boundary).into_bytes();
+    let incomplete = "Unexpected end of form";
+    let mut at = find(&all, &line, 0).ok_or(incomplete)? + line.len();
+    let mut parts = Vec::new();
+    loop {
+        if all[at..].starts_with(b"--") {
+            return Ok(parts);
+        }
+        if !all[at..].starts_with(b"\r\n") {
+            return Err(incomplete);
+        }
+        let head_end = find(&all, b"\r\n\r\n", at).ok_or(incomplete)?;
+        let end = find(&all, &line, head_end + 2).ok_or(incomplete)?;
+        let head = String::from_utf8_lossy(&all[at..head_end]).to_string();
+        for header in head.split("\r\n") {
+            let Some((name, value)) = header.split_once(':') else {
+                continue;
+            };
+            if !name.eq_ignore_ascii_case("content-disposition") {
+                continue;
+            }
+            if let Some(name) = parameter(value, "name") {
+                // An empty part ends at the line break that also ends its head.
+                let data = all[(head_end + 4).min(end)..end].to_vec();
+                parts.push(Part { name, file_name: parameter(value, "filename"), data });
+            }
+        }
+        at = end + line.len();
+    }
+}
+
+/// `upload.single(field)`, up to storing the file. A file without a name is no file.
+pub fn read_form(request: &Request, field: &str) -> Result<Form, &'static str> {
+    let mut form = Form { body: Value::Null, file: None, has_other_file: false };
+    let mut texts: Vec<(String, Value)> = Vec::new();
+    for part in read_parts(request.header("content-type").unwrap_or(""), &request.body)? {
+        match &part.file_name {
+            Some(name) if name.is_empty() => {}
+            Some(_) if part.name.as_str() == field && form.file.is_none() && !form.has_other_file => {
+                form.file = Some(part.data);
+            }
+            Some(_) => form.has_other_file = true,
+            None => {
+                let text = Value::String(String::from_utf8_lossy(&part.data).to_string());
+                match texts.iter_mut().find(|it| it.0 == part.name) {
+                    Some((_, Value::Array(all))) => all.push(text),
+                    Some((_, first)) => *first = Value::Array(vec![first.clone(), text]),
+                    None => texts.push((part.name, text)),
+                }
+            }
+        }
+    }
+    form.body = Value::Object(texts);
+    Ok(form)
+}

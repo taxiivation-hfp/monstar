@@ -89,11 +89,15 @@ impl Cache for NoCache {
 
 pub trait ImageStore: Send {
     fn destroy(&mut self, public_id: &str) -> Result<(), String>;
+    /// Stores a picture in a folder and gives its URL.
+    fn upload(&mut self, folder: &str, file: &[u8]) -> Result<String, String>;
 }
 
 #[derive(Default)]
 pub struct FakeImageStore {
     pub destroyed: Vec<String>,
+    /// The folder of each picture that it took
+    pub uploaded: Vec<String>,
     /// Makes each call fail.
     pub is_down: bool,
 }
@@ -105,6 +109,18 @@ impl ImageStore for FakeImageStore {
         }
         self.destroyed.push(public_id.to_string());
         Ok(())
+    }
+
+    /// Cloudinary looks whether it is a picture. This only refuses a file that says that it isn't one.
+    fn upload(&mut self, folder: &str, file: &[u8]) -> Result<String, String> {
+        if self.is_down {
+            return Err("the fake image store is down".to_string());
+        }
+        if file.starts_with(b"not an image") {
+            return Err("Invalid image file".to_string());
+        }
+        self.uploaded.push(folder.to_string());
+        Ok(format!("https://res.cloudinary.com/test/image/upload/v1/{}/made-{}.png", folder, self.uploaded.len()))
     }
 }
 
@@ -185,12 +201,20 @@ pub trait GoogleVerifier: Send {
     fn verify(&self, id_token: &str) -> Result<GooglePayload, String>;
 }
 
-/// INSECURE. It believes any token of the form `fake:EMAIL`, so anyone can log in as anyone.
+/// INSECURE. It believes any token of the form `fake:EMAIL`, so anyone can log in as anyone. After `fake:` there may also be
+/// the payload itself, as JSON.
 pub struct InsecureFakeGoogle;
 
 impl GoogleVerifier for InsecureFakeGoogle {
     fn verify(&self, id_token: &str) -> Result<GooglePayload, String> {
         match id_token.strip_prefix("fake:") {
+            Some(payload) if payload.starts_with("{") => {
+                let Ok(payload) = json::parse(payload) else {
+                    return Err("The fake token's payload isn't JSON".to_string());
+                };
+                let text = |key: &str| payload.get(key).and_then(|it| it.as_str()).map(|it| it.to_string());
+                Ok(GooglePayload { email: text("email"), picture: text("picture"), sub: text("sub").unwrap_or_default() })
+            }
             Some(email) => Ok(GooglePayload {
                 email: Some(email.to_string()),
                 picture: None,
@@ -212,6 +236,8 @@ pub trait Notion: Send {
 pub struct FakeNotion {
     pub page: Value,
     pub rows: Value,
+    /// The status with which each call fails
+    pub failure: Option<u16>,
     /// How many calls were made.
     pub page_calls: u32,
     pub row_calls: u32,
@@ -219,7 +245,7 @@ pub struct FakeNotion {
 
 impl FakeNotion {
     pub fn new(page: Value, rows: Value) -> FakeNotion {
-        FakeNotion { page, rows, page_calls: 0, row_calls: 0 }
+        FakeNotion { page, rows, failure: None, page_calls: 0, row_calls: 0 }
     }
 
     /// Three listings of organisations that don't exist.
@@ -233,12 +259,18 @@ impl FakeNotion {
 impl Notion for FakeNotion {
     fn load_page_chunk(&mut self, _page_id: &str) -> Result<Value, String> {
         self.page_calls += 1;
-        Ok(self.page.clone())
+        match self.failure {
+            Some(status) => Err(format!("Notion loadPageChunk failed with {}", status)),
+            None => Ok(self.page.clone()),
+        }
     }
 
     fn query_collection(&mut self, _collection: &str, _view: &str, _space: &str) -> Result<Value, String> {
         self.row_calls += 1;
-        Ok(self.rows.clone())
+        match self.failure {
+            Some(status) => Err(format!("Notion queryCollection failed with {}", status)),
+            None => Ok(self.rows.clone()),
+        }
     }
 }
 

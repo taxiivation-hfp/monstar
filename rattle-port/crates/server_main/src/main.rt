@@ -7,6 +7,8 @@
 //! `PORT`, `DEVELOPMENT` and `PRODUCTION_MACHINE` are read as in the original. `CHANGELOG` is the path of `changelog.json`,
 //! and `UNITS` of a scrape such as `processed_units.json`. Without it there are only a few units.
 //!
+//! For `compare-server.sh`, `CLOCK_AHEAD` and `STUBS` name a file and a folder: see `now` and `with_stubs`.
+//!
 //! TODO: the log of failed requests, and stopping cleanly.
 
 use std::env;
@@ -109,7 +111,7 @@ fn answer(mut stream: TcpStream, app: &Mutex<App>) {
                     Err(poisoned) => poisoned.into_inner(),
                 };
                 held.db.now = now();
-                (held.handle(request), is_head)
+                (with_stubs(&mut held, |app| app.handle(request)), is_head)
             } else {
                 (Response::failure(421, "This server only answers for localhost"), is_head)
             }
@@ -120,6 +122,24 @@ fn answer(mut stream: TcpStream, app: &Mutex<App>) {
     // The other side may be gone, and then there is nobody to tell.
     let _ = stream.write_all(&response.to_bytes(is_head));
     let _ = stream.shutdown(Shutdown::Write);
+}
+
+/// Lets a test choose what the outside services answer (`answers.json` in the folder `STUBS`), and see what they were asked
+/// (`seen.json`).
+fn with_stubs(app: &mut App, handle: impl FnOnce(&mut App) -> Response) -> Response {
+    let Ok(folder) = env::var("STUBS") else {
+        return handle(app);
+    };
+    let answers = fs::read_to_string(format!("{}/answers.json", folder)).unwrap_or_default();
+    let Ok(answers) = json::parse(&answers) else {
+        return handle(app);
+    };
+    app.set_stubs(&answers);
+    let response = handle(app);
+    if let Err(error) = fs::write(format!("{}/seen.json", folder), json::stringify(&app.seen_by_stubs())) {
+        println!("Could not tell what the stubs were asked: {}", error);
+    }
+    response
 }
 
 /// `Date.now()`, plus the milliseconds in the file that `CLOCK_AHEAD` names. With it a test can let a session expire.

@@ -15,8 +15,10 @@ use services::ServiceError;
 pub const MAX_LINE: usize = 8 * 1024;
 pub const MAX_HEAD: usize = 16 * 1024;
 pub const MAX_HEADERS: usize = 100;
-/// `limit: '100kb'` of `express.json` and `express.urlencoded`. Here it holds for every body.
+/// `limit: '100kb'` of `express.json` and `express.urlencoded`. Here it holds for every body but a form with a file.
 pub const MAX_BODY: usize = 100 * 1024;
+/// The original sets no limit of its own. Its host takes 4.5 MB.
+pub const MAX_UPLOAD: usize = 4_500_000;
 
 // ---- Requests
 
@@ -210,7 +212,8 @@ pub fn parse_head(head: &[u8]) -> Result<(Request, usize), Refusal> {
         }
         _ => return Err(bad()),
     };
-    if length > MAX_BODY {
+    let most = if crate::multipart::is_multipart(&request) { MAX_UPLOAD } else { MAX_BODY };
+    if length > most {
         return Err(refuse(413, "request entity too large"));
     }
     Ok((request, length))

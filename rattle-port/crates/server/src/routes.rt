@@ -5,8 +5,8 @@
 use json::Value;
 use services::ServiceError;
 use services::ai_overview::{self, DEFAULT_MODEL, Outcome};
-use services::error::bad_request;
-use services::external::Cache;
+use services::error::{bad_request, internal};
+use services::external::{Cache, ImageStore, destroy_by_url};
 use services::input::to_number;
 use services::{jobs as job_service, notifications as notification_service, org_logos, reviews as review_service};
 use services::{units as unit_service, users as user_service};
@@ -16,6 +16,7 @@ use crate::app::{Answer, App, Call};
 use crate::cookies;
 use crate::http::Response;
 use crate::json_views as views;
+use crate::multipart;
 
 /// How many parts `/api/v2/NAME` has, and `/api/admin`.
 const ROUTER: usize = 3;
@@ -49,6 +50,29 @@ fn is_truthy(body: &Value, key: &str, default: bool) -> bool {
         Some(Value::Number(number)) => *number != 0.0 && !number.is_nan(),
         Some(Value::String(text)) => !text.is_empty(),
         Some(_) => true,
+    }
+}
+
+/// `upload.single(field)`: the texts of a form, and the URL of its file once that is stored. Whatever goes wrong is a 500.
+fn store_file(app: &mut App, call: &Call, field: &str, folder: &str) -> Result<(Value, Option<String>), ServiceError> {
+    if !multipart::is_multipart(call.request) {
+        return Ok((call.body.clone(), None));
+    }
+    let form = multipart::read_form(call.request, field).map_err(internal)?;
+    let stored = match &form.file {
+        Some(file) => Some(app.images.upload(folder, file)),
+        None => None,
+    };
+    if form.has_other_file {
+        if let Some(Ok(url)) = &stored {
+            let _ = destroy_by_url(&mut app.images, url, folder);
+        }
+        return Err(internal("Unexpected file field"));
+    }
+    match stored {
+        Some(Ok(url)) => Ok((form.body, Some(url))),
+        Some(Err(message)) => Err(internal(&message)),
+        None => Ok((form.body, None)),
     }
 }
 
@@ -242,11 +266,18 @@ pub fn users(app: &mut App, call: &Call) -> Answer {
             response.add_cookies(&cookies::signed_out());
             Ok(response)
         }
-        // TODO: reading the picture (`multipart/form-data`) and storing it. `services::external::ImageStore` can only
-        // delete one. So no request here has a file.
         ("POST", ["upload-avatar"]) => {
-            app.signed_in(call)?;
-            Ok(Response::error(400, "No file uploaded"))
+            let user = app.signed_in(call)?.id;
+            let (_, picture) = store_file(app, call, "avatar", "user_avatars")?;
+            let Some(url) = picture else {
+                return Ok(Response::error(400, "No file uploaded"));
+            };
+            let user = user_service::upload_avatar(&mut app.db, &mut app.images, user, &url)?;
+            let url = Value::text(user.profile_img.as_deref().unwrap_or(""));
+            ok(&Value::object(vec![
+                ("message", Value::text("Avatar uploaded successfully")),
+                ("data", Value::object(vec![("profileImg", url)])),
+            ]))
         }
         ("PUT", ["update", _]) => {
             let requesting = app.signed_in(call)?.id;
@@ -312,14 +343,21 @@ pub fn jobs(app: &mut App, call: &Call) -> Answer {
             }
             ok(&Value::Array(all))
         }
-        // TODO: reading and storing the picture, as for an avatar. A form with a picture isn't read at all, so it is told
-        // that its organisation is missing.
         ("PUT", ["logos"]) => {
             app.signed_in_admin(call)?;
-            if !is_truthy(&call.body, "organisation", false) {
+            // As in the original the picture is stored first, and stays there if the request is then refused.
+            let (body, picture) = store_file(app, call, "logo", "orgs")?;
+            if !is_truthy(&body, "organisation", false) {
                 return Ok(Response::error(400, "Organisation name is required"));
             }
-            Ok(Response::error(400, "Logo file is required"))
+            let Some(url) = picture else {
+                return Ok(Response::error(400, "Logo file is required"));
+            };
+            let Some(organisation) = body.get("organisation").and_then(|it| it.as_str()) else {
+                return Err(internal("org.toLowerCase is not a function"));
+            };
+            let logo = org_logos::upload_logo(&mut app.db, &mut app.images, organisation, &url);
+            ok(&Value::object(vec![("message", Value::text("Logo uploaded successfully")), ("data", views::logo(&logo))]))
         }
         ("DELETE", ["logos", _]) => {
             app.signed_in_admin(call)?;

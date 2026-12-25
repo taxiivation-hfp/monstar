@@ -1,0 +1,51 @@
+//! What a test makes the outside services answer, and what they were asked. `compare/server.api.test.ts` gives the original
+//! the same answers.
+
+use json::Value;
+use services::external::{FakeGemini, FakeNotion, Reply};
+
+use crate::app::App;
+
+impl App {
+    /// `notion` is `{ page, rows, fails }`, where `fails` is a status. `gemini` is `{ text }`, `{ isCut }`, `{ fails }` or
+    /// empty, and null without a key. `images` is `{ isDown }`.
+    pub fn set_stubs(&mut self, stubs: &Value) {
+        if let Some(notion) = stubs.get("notion") {
+            let part = |key: &str| notion.get(key).cloned().unwrap_or(Value::Null);
+            let mut fake = FakeNotion::new(part("page"), part("rows"));
+            if let Value::Number(status) = part("fails") {
+                fake.failure = Some(status as u16);
+            }
+            self.jobs.set_notion(Box::new(fake));
+        }
+        if let Some(gemini) = stubs.get("gemini") {
+            let text = |key: &str| gemini.get(key).and_then(|it| it.as_str()).map(|it| it.to_string());
+            self.gemini.has_key = *gemini != Value::Null;
+            self.gemini.answer = match (text("text"), text("fails")) {
+                (_, Some(message)) => Err(message),
+                _ if gemini.get("isCut").is_some() => Ok(Reply::CutOff),
+                (Some(text), None) => Ok(Reply::Text(text)),
+                (None, None) => Ok(Reply::Empty),
+            };
+        }
+        if let Some(images) = stubs.get("images") {
+            self.images.is_down = images.get("isDown") == Some(&Value::Bool(true));
+        }
+    }
+
+    pub fn seen_by_stubs(&self) -> Value {
+        let texts = |all: &[String]| {
+            let mut values = Vec::new();
+            for text in all {
+                values.push(Value::text(text));
+            }
+            Value::Array(values)
+        };
+        let gemini: &FakeGemini = &self.gemini;
+        Value::object(vec![
+            ("prompts", texts(&gemini.prompts)),
+            ("uploaded", texts(&self.images.uploaded)),
+            ("destroyed", texts(&self.images.destroyed)),
+        ])
+    }
+}
