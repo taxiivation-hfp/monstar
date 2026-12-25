@@ -1,0 +1,43 @@
+name: Lab port-bugs
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend/scrapers/unit
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - run: gofmt -d .
+      - run: go test -tags lab -v ./...
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mongo:
+        image: mongo:8
+        ports: ['27017:27017']
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run seed -- --reset
+        env:
+          MONGODB_CONN_STRING: mongodb://127.0.0.1:27017/monstar
+          DEVELOPMENT: 'true'
+      - run: docker exec $(docker ps -q | head -1) mongosh monstar --quiet --eval 'printjson(db.users.getIndexes())'
