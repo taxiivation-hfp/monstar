@@ -5,7 +5,7 @@ Rattle has a Rust-like standard library for x86-64 Linux: collections, files, th
 Two styles are used:
 
 - **Plain Rattle** (`requires`, `ensures`, `#[total]`) for pure logic, where a contract can say something.
-- **The Rust dialect** (`#![dialect(Rust)]`) for the server, the store, the pages and the scraper. It has no contracts here.
+- **The Rust dialect** (`#![dialect(Rust)]`) for the server, the store, the pages and the scraper. Only a few functions have contracts here.
 
 | Part | Original | Here | How close |
 |---|---|---|---|
@@ -18,7 +18,7 @@ Two styles are used:
 | Teaching periods | `teaching-periods.ts` | `crates/periods` | Same table |
 | Cache keys and policy | `cache.ts`, `job.service.ts` | `crates/cache` | The decision is ported. Upstash Redis becomes a map in memory. |
 | Tokens and email rules | `token.service.ts`, `user.service.ts` | `crates/identity` | Expiry, email and username rules. Signing is faked. |
-| JSON | built in | `crates/json`, `crates/quotes` | Written from scratch. Strings have a contract and a round trip. |
+| JSON | built in | `crates/json`, `crates/documents`, `crates/quotes` | Written from scratch. Reading and writing have a contract, and a law that a written value reads back. What a number means has none. |
 | Mongo models and queries | `*.model.ts`, `*.repository.ts` | `crates/store` | Vectors in memory. No transactions, indexes or persistence. |
 | Services: units, reviews, users, notifications, jobs, tags, sync | `*.service.ts` | `crates/services` | Notion, Google, Gemini and Cloudinary are behind traits with fakes |
 | API routes, middleware, CSRF, errors | `server.ts`, `*.routes.ts`, `*.controller.ts` | `crates/server`, `crates/server_main` | HTTP/1.1 over `std::net`, no TLS. Listens on 127.0.0.1 only, since sign-in is faked. |
