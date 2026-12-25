@@ -75,12 +75,14 @@ const describe = () => {
     typeof el.className === 'string'
       ? el.className.split(/\s+/).slice(0, 3).join('.')
       : '';
-  const r = el.getBoundingClientRect();
+  // A rating is a see-through slider, the stars beside it show the focus
+  const shown = el.closest('app-rating')?.querySelector('.stars') ?? el;
+  const r = shown.getBoundingClientRect();
   const mid = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
   return {
     tag: el.localName + (el.id ? '#' + el.id : '') + (cls ? '.' + cls : ''),
     in: el.closest(
-      'app-navbar,app-footer,app-review-card,app-unit-card,app-unit-review-header,app-write-review-unit,.p-dialog,.p-carousel,p-paginator'
+      'app-navbar,app-footer,app-review-card,app-unit-card,app-unit-review-header,app-review-form,.p-dialog,.p-carousel,p-paginator'
     )?.localName,
     text: el.textContent.replace(/\s+/g, ' ').trim().slice(0, 50),
     rect: [r.x, r.y, r.width, r.height].map(Math.round),
@@ -91,10 +93,10 @@ const describe = () => {
       r.bottom > 0 &&
       r.x < innerWidth &&
       r.y < innerHeight,
-    covered: !!mid && !el.contains(mid) && !mid.contains(el),
+    covered: !!mid && !shown.contains(mid) && !mid.contains(shown),
     opacity: (() => {
       let o = 1;
-      for (let e = el; e; e = e.parentElement)
+      for (let e = shown; e; e = e.parentElement)
         o *= +getComputedStyle(e).opacity;
       return o;
     })(),
@@ -374,49 +376,41 @@ for (const width of [1280, 390]) {
   });
 
   await run('write a review', true, 'unit/fit2099', async (k) => {
-    const dialog = () =>
-      k.page.evaluate(() => !!document.activeElement?.closest('.p-dialog'));
     await k.tabTo(
       'Review button',
       text('app-unit-review-header', 'Review'),
       30
     );
-    await k.key('Enter', 1200);
-    await k.where('dialog open');
-    await k.live('dialog');
-    k.expect(await dialog(), 'focus in the dialog');
-    await k.shot('title');
-    await k.type('Written with a keyboard');
-    await k.key('Enter', 1200);
-    await k.where('description');
-    await k.live('description');
-    await k.type('Every step without a mouse.');
-    await k.key('Enter', 1200);
-    await k.where('semester');
-    await k.shot('semester');
-    await k.key('ArrowDown', 200);
-    await k.key('Enter', 1300);
-    await k.where('year');
-    await k.key('ArrowDown', 200);
-    await k.key('Enter', 1300);
-    for (const step of ['enjoyment', 'manageable', 'useful']) {
-      const f = await k.where(step);
-      await k.live(step);
-      if (!(await dialog())) k.say('FOCUS LEFT THE DIALOG');
-      if (!/slider|radio/.test(f.name)) {
-        k.say('NO RATING CONTROL HAS FOCUS');
-        await k.key('8');
-      } else {
-        for (let i = 0; i < 8; i++) await k.key('ArrowRight', 30);
-        await k.where('rated');
-      }
-      await k.shot(step);
-      await k.key('Enter', 1200);
-    }
-    await k.where('post');
-    await k.live('post');
-    await k.shot('post');
     await k.key('Enter', 1500);
+    const h = await k.where('page open');
+    k.expect(/heading "Review for/.test(h.name), 'focus on the heading');
+    await k.tabTo('title', sel('#reviewTitle'), 5);
+    await k.type('Written with a keyboard');
+    await k.key('Enter', 300);
+    await k.where('description');
+    await k.type('Every step without a mouse.');
+    const post = { fn: () => !!document.activeElement?.matches('.submit') };
+    await k.tabTo('Post, too early', post, 9);
+    await k.key('Enter', 600);
+    const missing = await k.where('missing');
+    await k.live('missing');
+    k.expect(/semester/.test(missing.name), 'focus on the first error');
+    await k.shot('missing');
+    await k.key('ArrowDown', 300);
+    await k.key('Enter', 300);
+    await k.where('semester');
+    await k.key('Tab');
+    await k.key('ArrowDown', 300);
+    await k.key('Enter', 300);
+    await k.where('year');
+    for (const step of ['contentRating', 'facultyRating', 'relevancyRating']) {
+      await k.tabTo(step, sel(`#${step}`), 3);
+      for (let i = 0; i < 8; i++) await k.key('ArrowRight', 30);
+      await k.where('rated');
+    }
+    await k.tabTo('Post', post, 3);
+    await k.shot('post');
+    await k.key('Enter', 2000);
     const f = await k.where('posted');
     await k.live('posted');
     await k.shot('posted');
@@ -443,55 +437,59 @@ for (const width of [1280, 390]) {
     k.expect(f.tag !== 'body', 'focus somewhere useful after posting');
   });
 
-  await run(
-    'rate with the tab key, then go back',
-    true,
-    'unit/fit2099',
-    async (k) => {
-      await k.tabTo(
-        'Review button',
-        text('app-unit-review-header', 'Review'),
-        30
-      );
-      await k.key('Enter', 1200);
-      const seen = [];
-      for (let i = 0; i < 8; i++) {
-        await k.key('Tab', 60);
-        seen.push((await k.focus()).name);
-      }
-      k.say(`tab order: ${seen.join(' | ')}`);
-      await k
-        .tabTo('Next', text('.p-dialog', 'next|^\\s*$'), 8)
-        .catch((e) => k.say(e.message));
-      await k.page.locator('.p-dialog .p-dialog-header-close').focus();
-      await k.key('Enter', 700);
-      k.expect(
-        !(await k.page.locator('.p-dialog').count()),
-        'Enter on the close button to close the dialog'
-      );
-    }
-  );
+  await run('leave the review form', true, 'unit/fit2099', async (k) => {
+    const review = text('app-unit-review-header', 'Review');
+    await k.tabTo('Review button', review, 30);
+    await k.key('Enter', 1500);
+    await k.tabTo('title', sel('#reviewTitle'), 5);
+    await k.type('Half a title');
+    await k.tabTo('Back', sel('.back'), 5, 'Shift+Tab');
+    await k.key('Enter', 1500);
+    k.expect(k.page.url().endsWith('/unit/fit2099'), 'the unit page');
+    const f = await k.where('after Back');
+    k.expect(f.tag !== 'body', 'focus somewhere useful after Back');
+    await k.tabTo('Review button', review, 60);
+    await k.key('Enter', 1500);
+    k.expect(
+      (await k.page.locator('#reviewTitle').inputValue()) === 'Half a title',
+      'the draft'
+    );
+    await k.tabTo('Discard', text('.draft', 'Discard'), 5);
+    await k.key('Enter', 400);
+    const d = await k.where('discarded');
+    k.expect(d.tag !== 'body', 'focus somewhere useful after Discard');
+  });
 
-  await run(
-    'Escape closes the review dialog',
-    true,
-    'unit/fit2099',
-    async (k) => {
-      await k.tabTo(
-        'Review button',
-        text('app-unit-review-header', 'Review'),
-        30
-      );
-      await k.key('Enter', 1200);
-      await k.key('Escape', 800);
-      k.expect(
-        !(await k.page.locator('.p-dialog').count()),
-        'Escape to close the dialog'
-      );
-      const f = await k.where('closed');
-      k.expect(/Review/.test(f.name), 'focus back on the Review button');
-    }
-  );
+  await run('Escape in the review form', true, 'unit/fit2099', async (k) => {
+    await k.tabTo(
+      'Review button',
+      text('app-unit-review-header', 'Review'),
+      30
+    );
+    await k.key('Enter', 1500);
+    await k.tabTo('title', sel('#reviewTitle'), 5);
+    await k.type('Still here');
+    await k.tabTo(
+      'semester',
+      { fn: () => !!document.activeElement?.closest('[name=semester]') },
+      5
+    );
+    await k.key('ArrowDown', 500);
+    k.expect(await k.page.locator('[role=listbox]').count(), 'an open list');
+    await k.shot('semester');
+    await k.key('Escape', 500);
+    k.expect(
+      !(await k.page.locator('[role=listbox]').count()),
+      'Escape to close the list'
+    );
+    const f = await k.where('closed');
+    k.expect(/semester/.test(f.name), 'focus back on the semester');
+    await k.key('Escape', 500);
+    k.expect(
+      (await k.page.locator('#reviewTitle').inputValue()) === 'Still here',
+      'Escape to leave the form open'
+    );
+  });
 
   await run('edit and delete my review', true, 'unit/fit1047', async (k) => {
     await k.tabTo(
@@ -504,12 +502,25 @@ for (const width of [1280, 390]) {
     await k.where('menu open');
     await k.key('ArrowDown');
     await k.key('Enter', 1300);
-    const e = await k.where('edit dialog');
-    k.expect(/title/i.test(e.name), 'the first step of the dialog');
-    k.expect(await k.page.locator('.p-dialog').count(), 'the edit dialog');
-    await k.key('Escape', 800);
-    const f = await k.where('dialog closed');
-    if (f.tag === 'body') k.say('FOCUS LOST');
+    const e = await k.where('edit page');
+    k.expect(/heading "Review for/.test(e.name), 'the edit page');
+    await k.tabTo('title', sel('#reviewTitle'), 5);
+    await k.key('End');
+    await k.type(', edited');
+    await k.tabTo(
+      'Edit',
+      { fn: () => !!document.activeElement?.matches('.submit') },
+      20
+    );
+    await k.key('Enter', 2000);
+    const f = await k.where('edited');
+    await k.live('edited');
+    await k.shot('edited');
+    k.expect(f.tag !== 'body', 'focus somewhere useful after editing');
+    k.expect(
+      await k.page.locator('app-review-card', { hasText: ', edited' }).count(),
+      'the new title'
+    );
     await k.page.locator('.top-right-button').first().focus();
     await k.key('Enter', 500);
     await k.key('ArrowDown');

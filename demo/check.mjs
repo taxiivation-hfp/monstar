@@ -85,6 +85,8 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
           'sortBy',
         ])
           localStorage.removeItem(key);
+        for (const key of Object.keys(localStorage))
+          if (key.startsWith('reviewDraft:')) localStorage.removeItem(key);
         sessionStorage.removeItem('demo-fail');
       })
       .catch(() => {}); // The first page has no storage yet
@@ -436,6 +438,23 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     return titles.join('; ');
   });
 
+  await check('a link to the review form signs in first', async () => {
+    const visitor = await browser.newContext({
+      viewport: { width, height },
+      ...device,
+    });
+    try {
+      const tab = await visitor.newPage();
+      await tab.goto(url + 'unit/fit3171/review', { waitUntil: 'load' });
+      await tab.waitForURL('**/auth');
+      await tab.getByRole('button', { name: 'Demo student' }).click();
+      await tab.waitForURL('**/unit/fit3171/review');
+      await tab.locator('#reviewTitle').waitFor();
+    } finally {
+      await visitor.close();
+    }
+  });
+
   await check('sign in as the demo student', async () => {
     await go('auth');
     const button = page.getByRole('button', { name: 'Demo student' });
@@ -462,72 +481,147 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await go('unit/fit3171');
     await page.locator('app-review-card .review-card').first().waitFor();
     await page.locator('.actions button', { hasText: 'Review' }).click();
+    await page.locator('#reviewTitle').waitFor();
   };
-  const next = async () => {
-    if (size === 'desktop') await page.locator('.right-nav button').click();
-    else await page.locator('.next-button button').click();
-    await page.waitForTimeout(700);
+  const title = page.locator('#reviewTitle');
+  const discard = page.getByRole('button', { name: 'Discard' });
+  const failing = (text) =>
+    page
+      .locator('.block')
+      .filter({ has: page.locator('.error', { hasText: text }) });
+  const rateAll = async () => {
+    for (const stars of await page.locator('app-rating .stars').all()) {
+      const box = await stars.boundingBox();
+      const position = { x: box.width * 0.67, y: box.height / 2 };
+      if (size === 'desktop') await stars.click({ position });
+      else await stars.tap({ position });
+    }
+  };
+  const answers = async () => {
+    await page.waitForTimeout(100); // Angular updates the page a frame later
+    return page.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          'app-review-form :is(input, textarea, app-dropdown)'
+        ),
+      ].map((el) => el.value ?? el.innerText.trim())
+    );
+  };
+  const pick = async (name, option) => {
+    await page.locator(`app-dropdown[name=${name}] button`).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+    await page.waitForTimeout(300);
   };
 
   await check('review length counter', async () => {
     await openForm();
-    const count = page.locator('#reviewTextCount');
     const text = 'Weekly classes build on each other, so keep up. ';
-    const fill = async (selector, max, near) => {
+    for (const [selector, max, near] of [
+      ['#reviewTitle', 100, 95],
+      ['#reviewDescription', 5000, 4900],
+    ]) {
       const box = page.locator(selector);
+      const block = page.locator('.block').filter({ has: box });
       await box.fill('Short');
-      expect((await count.innerText()).trim() === '', 'no count yet');
-      const long = text.repeat(Math.ceil(max / text.length));
+      expect(!(await block.locator('.count').count()), 'no count yet');
+      const long = text.repeat(Math.ceil(max / text.length) + 1);
       await box.fill(long.slice(0, near));
-      await page.waitForTimeout(300);
-      const shown = (await count.innerText()).trim();
+      const shown = await block.locator('.count').innerText();
       expect(shown === `${near} / ${max}`, `${near} / ${max}, not ${shown}`);
-      await shot(`length-${max}-near`);
-      await box.fill(long.slice(0, max));
-      await box.press('End');
-      await box.pressSequentially('abc');
-      await page.waitForTimeout(300);
-      const length = (await box.inputValue()).length;
-      expect(length === max, `${max} characters at most, not ${length}`);
-      // Not a wait for it to show: the element has no height, only its text does
-      expect(await page.locator('#reviewTextCount.full').count(), 'it in red');
-      await shot(`length-${max}-limit`);
-    };
-    await fill('#reviewTitle', 100, 95);
-    await next();
-    await fill('#reviewDescription', 5000, 4900);
+      await box.fill(long.slice(0, max + 3));
+      await block.getByText('Too long').waitFor();
+      expect((await box.inputValue()).length === max + 3, 'nothing cut off');
+      await shot(`length-${max}`);
+    }
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.waitForURL('**/unit/fit3171');
+  });
+
+  await check('review draft comes back after a reload', async () => {
+    await openForm();
+    const empty = await answers();
+    await title.fill('Half a title');
+    await page.locator('#reviewDescription').fill('Half a description');
+    await pick('semester', 'Second semester');
+    await pick('year', '2024');
+    await rateAll();
+    const typed = await answers();
+    const changed = typed.filter((answer, i) => answer !== empty[i]);
+    expect(changed.length === 7, `7 answers, not ${changed}`);
+    await page.reload();
+    await discard.waitFor();
+    const back = await answers();
+    expect(back.join() === typed.join(), `${typed} again, not ${back}`);
+    await shot('write-draft');
+    await discard.click();
+    expect((await answers()).join() === empty.join(), 'an empty form');
+    await page.reload();
+    await title.waitFor();
+    expect((await answers()).join() === empty.join(), 'it to stay empty');
+    expect(!(await discard.count()), 'no draft any more');
+    return typed.join(' | ');
+  });
+
+  await check('review errors show beside their fields', async () => {
+    await openForm();
+    await page.locator('.submit').click();
+    for (const [text, field] of [
+      ['Add a title', '#reviewTitle'],
+      ['Add a description', '#reviewDescription'],
+      ['Pick a semester', '[name=semester]'],
+      ['Pick a year', '[name=year]'],
+    ]) {
+      const block = failing(text);
+      await block.locator(field).waitFor();
+      const [error, box] = [
+        await block.locator('.error').boundingBox(),
+        await block.locator(field).boundingBox(),
+      ];
+      const gap = error.y - box.y - box.height;
+      expect(gap >= 0 && gap < 40, `"${text}" below its field, not ${gap}px`);
+    }
+    expect(page.url().endsWith('/review'), 'the form still open');
+    const focused = await page.evaluate(() => document.activeElement.id);
+    expect(focused === 'reviewTitle', `focus on the title, not ${focused}`);
+    await shot('write-errors');
+    await title.fill('Good {really}');
+    await failing('Remove { }').locator('#reviewTitle').waitFor();
+    await title.fill('Good');
+    await pick('year', '2024');
+    const left = (await page.locator('.error').allInnerTexts())
+      .map((text) => text.trim())
+      .filter(Boolean);
+    expect(
+      left.join() === 'Add a description,Pick a semester',
+      `only two errors left, not ${left}`
+    );
   });
 
   await check('write a review', async () => {
     await go('list?search=fit3171');
     reviewsBefore = parseInt(await card3171.innerText(), 10);
     await openForm();
-    await page.locator('#reviewTitle').fill('Checked by a robot');
-    await page.waitForTimeout(400);
-    await shot('write');
-    await next();
+    await title.fill('Checked by a robot');
     await page
       .locator('#reviewDescription')
       .fill('Written by the demo check. FIT1045 comes first.');
-    await next();
-    await next();
-    await next();
-    for (let i = 0; i < 3; i++) {
-      const star = page.locator('.p-dialog .star').nth(3);
-      const box = await star.boundingBox();
-      if (size === 'desktop')
-        await star.click({ position: { x: box.width * 0.4, y: 8 } });
-      else await star.tap();
-      await page.waitForTimeout(200);
-      if (i === 0) await shot('write-stars');
-      await next();
-    }
-    await page
-      .locator('.p-dialog')
-      .getByRole('button', { name: 'Post' })
-      .click();
+    await pick('semester', 'First semester');
+    await pick('year', '2025');
+    await rateAll();
+    await shot('write');
+    await shot('write-full', { fullPage: true });
+    const typed = await answers();
+    await page.evaluate(() =>
+      sessionStorage.setItem('demo-fail', 'POST /reviews/fit3171')
+    );
+    await page.locator('.submit').click();
+    await page.getByText('Review not posted').waitFor();
+    expect((await answers()).join() === typed.join(), 'every answer kept');
+    await page.evaluate(() => sessionStorage.removeItem('demo-fail'));
+    await page.locator('.submit').click();
+    await page.getByText('Review submitted!').waitFor();
+    await page.waitForURL('**/unit/fit3171');
     await mine.first().waitFor();
-    await mine.first().scrollIntoViewIfNeeded();
     await page.waitForTimeout(600);
     await shot('written');
     await page.reload();
@@ -540,6 +634,45 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
       .filter({ hasText: `${reviewsBefore + 1} reviews` })
       .waitFor();
     return `${reviewsBefore} before`;
+  });
+
+  await check('edit a review', async () => {
+    await go('unit/fit3171');
+    await mine.first().waitFor();
+    await mine.first().scrollIntoViewIfNeeded();
+    await mine.first().getByRole('button', { name: 'Review options' }).click();
+    await page.getByRole('menuitem', { name: 'Edit' }).click();
+    await page.waitForURL(/\/unit\/fit3171\/review\/\w+$/);
+    const address = page.url();
+    await title.waitFor();
+    const before = await answers();
+    expect(
+      before.includes('Checked by a robot') &&
+        before.includes('First semester') &&
+        before.includes('2025') &&
+        !before.includes('0'),
+      `the answers of the review, not ${before}`
+    );
+    await shot('edit');
+    // Its text links to the unit, so only the title changes
+    await title.fill('Checked by a robot, twice');
+    await page.locator('.submit').click();
+    await page.getByText('Review updated!').waitFor();
+    await page.waitForURL('**/unit/fit3171');
+    const edited = mine.filter({ hasText: 'twice' });
+    await edited.waitFor();
+    await page.waitForTimeout(600);
+    const box = await edited.boundingBox();
+    expect(box.y < height && box.y + box.height > 0, 'the review on screen');
+    await shot('edited');
+    await page.reload();
+    await edited.waitFor();
+    expect((await mine.count()) === 1, 'one review of mine');
+    // A second review of a unit opens the first one
+    await go('unit/fit3171/review');
+    await page.waitForURL(address);
+    await title.waitFor();
+    expect((await title.inputValue()).endsWith('twice'), 'the new title');
   });
 
   await check('like a review', async () => {
