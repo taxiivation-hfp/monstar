@@ -57,6 +57,29 @@ for (const file of [
     path.join(work, 'src/demo/backend', file)
   );
 
+// The checks on saved marks and plans, with what only a server has swapped out
+let validator = read(
+  path.join(
+    root,
+    'backend/src/domains/identity/users/student-save.validator.ts'
+  )
+);
+for (const [from, to] of [
+  ["'@shared/errors/errors'", "'./errors'"],
+  [
+    'Buffer.byteLength(JSON.stringify(checked))',
+    'new Blob([JSON.stringify(checked)]).size',
+  ],
+]) {
+  if (!validator.includes(from))
+    fail(`no ${from} in student-save.validator.ts`);
+  validator = validator.replace(from, to);
+}
+fs.writeFileSync(
+  path.join(work, 'src/demo/backend/student-save.validator.ts'),
+  validator
+);
+
 // Which fields each answer has, taken from the backend's queries. A page that
 // reads a field the backend no longer sends must break here too
 const unitQueries = read(path.join(academics, 'units/unit.repository.ts'));
@@ -190,6 +213,7 @@ writeJson(path.join(work, 'tsconfig.demo.json'), {
     paths: {
       ...tsconfig.compilerOptions.paths,
       '@vercel/analytics': ['demo/no-analytics.ts'],
+      mongoose: ['demo/backend/mongoose.ts'],
     },
   },
   files: ['src/demo/main.ts'],

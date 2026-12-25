@@ -572,88 +572,221 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     return text;
   });
 
-  const wam = page.locator('.wam dd');
-  await check('grade calculator', async () => {
+  // The seeded marks and plan are those of the mock-ups, see seed-saves.ts
+  const saves = (kind, id = 'd'.repeat(24)) => `/users/${id}/saves/${kind}`;
+  const api = (method, path, body) =>
+    page.evaluate(
+      async ([method, path, body]) => {
+        const answer = await fetch(`/api/v2${path}`, {
+          method,
+          body: body && JSON.stringify(body),
+        });
+        return { status: answer.status, body: await answer.json() };
+      },
+      [method, path, body]
+    );
+  const failSaves = () =>
+    page.evaluate(() => sessionStorage.setItem('demo-fail', 'PUT /users/.*/s'));
+  const stopFailing = () =>
+    page.evaluate(() => sessionStorage.removeItem('demo-fail'));
+  const wam = page.locator('app-grades .score .wam dd').first();
+  const wamIs = (value) => wam.filter({ hasText: value }).waitFor();
+  const gradesSaved = page
+    .locator('app-grades .foot .status')
+    .filter({ hasText: 'Saved to your account' });
+  const finalMark = (code) =>
+    page.getByRole('spinbutton', { name: `Final mark, ${code}` });
+  const setMark = async (code, value) => {
+    await finalMark(code).fill(value);
+    await finalMark(code).blur();
+  };
+  const addUnit = async (code) => {
+    await page.getByRole('combobox', { name: 'Add a unit' }).fill(code);
+    await page.getByRole('option', { name: code }).first().click();
+    await finalMark(code).waitFor();
+  };
+  const plain = async (locator) =>
+    (await locator.innerText()).replace(/\s+/g, ' ').trim();
+
+  await check('grades: the marks of the mock-up', async () => {
     await go('grades');
-    await page.locator('app-grades .empty').waitFor();
-    await shot('grades-empty');
-    const add = async (code) => {
-      await page.getByLabel('Add a unit by code or name').fill(code);
-      await page.getByRole('option', { name: code }).first().click();
-      await page.getByLabel(`Final mark, ${code}`).waitFor();
-    };
-    const mark = async (code, value) => {
-      await add(code);
-      const box = page.getByLabel(`Final mark, ${code}`);
-      await box.fill(value);
-      await box.blur();
-    };
-    // Level 1 counts half: (80 x 3 + 70 x 6) / 9
-    await mark('FIT1045', '80');
-    await mark('FIT2099', '70');
-    const now = (await wam.innerText()).trim();
-    expect(now === '73.333', `a WAM of 73.333, not ${now}`);
-    // And with 90 in a third: (240 + 420 + 540) / 15
-    await add('FIT2014');
-    await page.getByLabel('What if, FIT2014').fill('90');
-    const then = (await page.locator('.wam .then').innerText()).trim();
-    expect(then === '80.000', `80.000 with the what-if, not ${then}`);
-    await page.evaluate(() => scrollTo(0, 0));
+    await gradesSaved.waitFor();
+    await wamIs('73.750');
+    const score = await plain(page.locator('app-grades .score'));
+    expect(/2\.917/.test(score), `a GPA of 2.917 in ${score}`);
+    expect(/average 75\.9/.test(score), `an average of 75.9 in ${score}`);
+    const units = await page.locator('app-grade-unit').count();
+    expect(units === 16, `16 units, not ${units}`);
     await page.waitForTimeout(500);
     await shot('grades');
+    await page
+      .locator('app-grade-unit', { hasText: 'FIT2102' })
+      .locator('.summary')
+      .click();
+    const story = await plain(page.locator('app-grade-unit .story'));
+    expect(/70%.* 77.*74\.111/.test(story), `77 and 74.111 in ${story}`);
+    const needs = await plain(page.locator('app-grade-unit .needs ol'));
+    for (const need of ['15.8%', '35.8%', '55.8%', '75.8%'])
+      expect(needs.includes(need), `${need} in ${needs}`);
+    await page.waitForTimeout(500);
     await shot('grades-full', { fullPage: true });
-
-    await page.reload();
-    await wam.filter({ hasText: '73.333' }).waitFor();
     await go('user/demo_student');
     await page
       .locator('app-grades-summary')
-      .filter({ hasText: '73.333' })
+      .filter({ hasText: '73.750' })
       .waitFor();
     await shot('grades-profile');
+    return `${score} | ${story}`;
+  });
+
+  await check('grades: two devices, and what the API refuses', async () => {
+    await go('grades');
+    await gradesSaved.waitFor();
+    const { body: before } = await api('GET', saves('grades'));
+    // Another device saves a mark this page has not heard of
+    const data = structuredClone(before.data);
+    data.units.find((unit) => unit.code === 'FIT2107').mark = 80;
+    const { version } = before;
+    const other = await api('PUT', saves('grades'), { version, data });
+    expect(other.status === 200, `200, not ${other.status}`);
+    await setMark('FIT2109', '70');
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[aria-label="Final mark, FIT2107"]')?.value ===
+        '80'
+    );
+    await gradesSaved.waitFor();
+    const { body: after } = await api('GET', saves('grades'));
+    const marks = ['FIT2107', 'FIT2109'].map(
+      (code) => after.data.units.find((unit) => unit.code === code).mark
+    );
+    expect(marks.join() === '80,70', `both marks saved, not ${marks}`);
+
+    const statuses = [];
+    for (const [path, body] of [
+      [saves('grades'), { version, data }],
+      [saves('grades', 'a'.repeat(24)), { version, data }],
+      [saves('grades'), { version: after.version, data: {} }],
+      [saves('other'), { version, data }],
+    ])
+      statuses.push((await api('PUT', path, body)).status);
+    expect(
+      statuses.join() === '409,403,400,404',
+      `each error, not ${statuses}`
+    );
+    // As it was, for the checks that follow
+    await go('about');
+    const again = { version: after.version, data: before.data };
+    await api('PUT', saves('grades'), again);
+    return `version ${version} to ${after.version}; ${statuses}`;
+  });
+
+  await check('grades: a save that fails', async () => {
+    await go('grades');
+    await gradesSaved.waitFor();
+    await failSaves();
+    await setMark('FIT2109', '70');
+    await page.getByText('Not saved to your account yet').waitFor();
+    await shot('grades-unsaved');
+    await stopFailing();
+    await page.getByRole('button', { name: 'Try now' }).click();
+    await gradesSaved.waitFor();
+    await setMark('FIT2109', '');
+    await page.waitForTimeout(1500);
+    await gradesSaved.waitFor();
+    await page.reload();
+    await wamIs('73.750');
+  });
+
+  const planner = page.locator('app-planner');
+  const plannerReady = planner.locator('[aria-busy=false]');
+  const plannerSaved = planner
+    .locator('footer')
+    .filter({ hasText: 'Saved to your account' });
+  const summary = planner.locator('.summary');
+
+  await check('planner: the plan of the mock-up', async () => {
+    await go('planner');
+    await plannerReady.waitFor();
+    await plannerSaved.waitFor();
+    const status = await plain(planner.locator('.top .status'));
+    expect(
+      status ===
+        '8 units passed, 14 planned. Fill 2 gaps and you finish in Semester 2, 2028.',
+      `the status of the mock-up, not ${status}`
+    );
+    const rules = await plain(summary);
+    await page.waitForTimeout(500);
+    await shot('planner');
+    await shot('planner-full', { fullPage: true });
+    return `${status} | ${rules}`;
+  });
+
+  await check('planner: picks a unit by its ratings', async () => {
+    await go('planner');
+    await plannerReady.waitFor();
+    await planner.locator('.board .gap').first().click();
+    const rows = planner.locator('app-slot-picker app-unit-row');
+    await rows.first().waitFor();
+    await page.waitForTimeout(500);
+    await shot('planner-picker');
+    const found = [];
+    for (const row of await rows.locator('.about').all())
+      found.push(await plain(row));
+    const rated = await rows.locator('.rating').count();
+    expect(rated >= 3, `3 rated units or more in ${found.join('; ')}`);
+
+    await planner.locator('app-slot-picker input').fill('visualisation');
+    await rows.filter({ hasText: 'FIT2179' }).waitFor();
+    await page.getByRole('button', { name: 'Add FIT2179' }).click();
+    const card = planner.locator('.board [data-code=FIT2179]');
+    await card.waitFor();
+    await page.waitForTimeout(1500);
+    await plannerSaved.waitFor();
+    await page.reload();
+    await plannerReady.waitFor();
+    await card.press('Delete');
+    await card.waitFor({ state: 'detached' });
+    await page.waitForTimeout(1500);
+    await plannerSaved.waitFor();
+    return found.join('; ');
   });
 
   // The page reads a shared plan once, when it opens
   const openPlan = async (placements) => {
     await page.goto('about:blank');
     await go(`planner#v=1&y=2027-3&l=24&c=Clayton&${placements}`);
-    await page.locator('.board[aria-busy=false]').waitFor();
-    await page.locator('.board .card').first().waitFor();
+    await plannerReady.waitFor();
+    await planner.locator('.board .card').first().waitFor();
     await page.waitForTimeout(500);
   };
-  const summary = page.locator('app-planner .summary');
 
   await check('planner: a plan that fits', async () => {
     await openPlan('2027S1=FIT1045.1047.MAT1830');
-    const text = await summary.innerText();
-    expect(/Fits the rules\s+we have/.test(text), `that it fits, not ${text}`);
+    const text = await plain(summary);
+    expect(/Fits the rules we have/.test(text), `that it fits, not ${text}`);
+    expect(/Not checked:/.test(text), `what is not checked, not ${text}`);
     await shot('planner-fits');
-    const note = page.locator('app-planner .note');
-    expect(/Not checked:/.test(await note.innerText()), 'what is not checked');
-    await note.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(300);
-    await shot('planner-note');
   });
 
   await check('planner: a plan to check, and one that breaks', async () => {
     // FIT3155 needs FIT2004, which has left the handbook data
     await openPlan('2027S1=FIT1045&2028S1=FIT3155');
-    const check = await summary.innerText();
-    expect(/1 to\s+check/.test(check), `1 to check, not ${check}`);
+    const check = await plain(summary);
+    expect(/1 to check/.test(check), `1 to check, not ${check}`);
     expect(!/Fits/.test(check), 'no word that it fits');
     await shot('planner-check');
-    await shot('planner-check-full', { fullPage: true });
     // FIT2014 before the units it needs
     await openPlan('2027S1=FIT2014&2028S1=MAT1830');
-    const broken = await summary.innerText();
+    const broken = await plain(summary);
     expect(/problem/.test(broken), `a problem, not ${broken}`);
     await shot('planner-problem');
-    return `${check} | ${broken}`.replace(/\s+/g, ' ');
+    return `${check} | ${broken}`;
   });
 
   await check('planner: rules that are only text', async () => {
     await openPlan('2027S1=FIT3181');
-    await page.locator('.board .card').first().click();
+    await planner.locator('.board .card').first().click();
     await page
       .locator('app-unit-panel .written')
       .filter({ hasText: 'Made-up demo rule' })
@@ -665,29 +798,19 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   await check('planner: plans the example by itself', async () => {
     await page.goto('about:blank');
     await go('planner');
-    await page.locator('.board[aria-busy=false]').waitFor();
-    await page.getByLabel('New plan').click();
+    await plannerReady.waitFor();
+    await summary.locator('.fold[aria-controls=plans]').click();
+    await planner
+      .locator('#plans')
+      .getByRole('button', { name: 'New plan' })
+      .click();
     await page.getByRole('button', { name: 'Try an example' }).click();
-    const found = page.locator('app-planner .found');
-    await found.waitFor({ timeout: 30000 });
+    const found = planner.locator('.found'); // For screen readers only
+    await found.waitFor({ state: 'attached', timeout: 30000 });
     await page.waitForTimeout(500);
     await shot('planner-example');
     await shot('planner-example-full', { fullPage: true });
-    // Its full-page screenshot came out three times as wide as the screen
-    const wide = await page.evaluate(() => {
-      const extra = document.documentElement.scrollWidth - innerWidth;
-      if (extra <= 0) return 'no overflow';
-      const edges = [...document.querySelectorAll('body *')]
-        .map((el) => [Math.round(el.getBoundingClientRect().right), el])
-        .sort(([a], [b]) => b - a)
-        .slice(0, 5)
-        .map(
-          ([right, el]) => `${el.tagName}.${el.getAttribute('class')}=${right}`
-        );
-      return `${extra}px too wide: ${edges.join(', ')}`;
-    });
-    const texts = [await found.innerText(), await summary.innerText(), wide];
-    return texts.join(' | ').replace(/\s+/g, ' ');
+    return `${await found.textContent()} | ${await plain(summary)}`;
   });
 
   for (const [to, selector] of [
@@ -724,11 +847,79 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await page.locator('app-grades .empty').waitFor();
   });
 
-  await check('sign out on all devices', async () => {
+  const signIn = async () => {
     await go('auth');
     await page.getByRole('button', { name: 'Demo student' }).click();
-    // No count: the notifications were cleared above
     await page.locator('.bell').waitFor();
+  };
+
+  await check('grades: signed out, then moved to the account', async () => {
+    await go('grades');
+    await page.locator('app-grades .empty').waitFor();
+    await shot('grades-empty');
+    // Level 1 counts half: (80 x 3 + 70 x 6) / 9
+    await addUnit('FIT1045');
+    await setMark('FIT1045', '80');
+    await addUnit('FIT2099');
+    await setMark('FIT2099', '70');
+    await wamIs('73.333');
+    // And with 90 in a third: (240 + 420 + 540) / 15
+    await addUnit('FIT2014');
+    await page
+      .getByLabel('What if I get, final mark, FIT2014')
+      .evaluate((slider) => {
+        slider.value = '90';
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    const then = await plain(page.locator('app-grades .score .then b'));
+    expect(then === '80.000', `80.000 with the what-if, not ${then}`);
+    await page.getByText('Saved in this browser only').waitFor();
+    await page.waitForTimeout(500);
+    await shot('grades-signed-out', { fullPage: true });
+    await page.reload();
+    await wamIs('73.333');
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    await page.getByRole('button', { name: 'Yes, clear' }).click();
+
+    await addUnit('FIT3159');
+    await setMark('FIT3159', '90');
+    await wamIs('90.000');
+    await signIn();
+    await go('grades');
+    const moved = page.locator('app-grades .moved');
+    await moved.filter({ hasText: 'They are in your account now' }).waitFor();
+    await wamIs('75.556'); // (590 + 90) / 9
+    await page.waitForTimeout(500);
+    await shot('grades-moved');
+    await moved.getByRole('button', { name: 'Undo' }).click();
+    await wamIs('73.750');
+    await gradesSaved.waitFor();
+  });
+
+  await check('sign out asks first when marks are not saved', async () => {
+    await go('grades');
+    await gradesSaved.waitFor();
+    await failSaves();
+    await setMark('FIT2109', '71');
+    await page.getByText('Not saved to your account yet').waitFor();
+    await go('user/demo_student');
+    const button = page.locator('app-logout-button');
+    await button.click();
+    await page.getByText('Log out again to lose them').first().waitFor();
+    await page.waitForTimeout(1200);
+    await shot('sign-out-unsaved');
+    expect(await page.locator('.bell').count(), 'still signed in');
+    // The message can cover the button on a phone
+    await button.evaluate((element) => element.click());
+    await page.waitForURL(url);
+    const left = await page.evaluate(() =>
+      Object.keys(localStorage).filter((key) => key.includes('unsent'))
+    );
+    expect(left.length === 0, `no marks left here, not ${left}`);
+  });
+
+  await check('sign out on all devices', async () => {
+    await signIn();
     await go('user/demo_student');
     const button = page.getByRole('button', { name: 'Logout on all devices' });
     await button.waitFor();
@@ -746,9 +937,7 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
 
   await check('another tab signs out', async () => {
-    await go('auth');
-    await page.getByRole('button', { name: 'Demo student' }).click();
-    await page.locator('.bell').waitFor();
+    await signIn();
     const other = await context.newPage();
     await other.goto(`${url}user/demo_student`);
     await other.locator('app-logout-button').click();

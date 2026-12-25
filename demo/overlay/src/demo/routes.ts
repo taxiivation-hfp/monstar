@@ -351,6 +351,7 @@ route('DELETE', '/users/delete/:id', (call) => {
     if (user.dislikedReviews.includes(review._id)) review.dislikes--;
   }
   db.data.users = db.data.users.filter((u) => u !== user);
+  delete db.data.extra['saves'];
   db.data.signedIn = false;
   return { message: 'User successfully deleted' };
 });

@@ -1,4 +1,5 @@
 import { IUnit } from '@features/units/unit.schema';
+import { demoSaves } from './seed-saves';
 import type { DemoData, DemoNotification, DemoReview, DemoUser } from './store';
 
 // Everything in this file is made up. No name, review or number here comes
@@ -21,6 +22,15 @@ const REVIEWED = [
   'fit2102', 'law1111', 'mat1841', 'fit3155', 'fit2001', 'phs1011', 'mkf1120',
   'fit1049', 'eng1014', 'ats1261', 'acc1100', 'fit2014', 'bfc2140', 'psy2042',
   'mth2010', 'fit3077',
+];
+
+// Units that fit the free places of the seeded plan, so that the planner's list
+// has ratings to show: how many reviews, and how they rate
+const FOR_THE_PLANNER: [code: string, reviews: number, levels: number[]][] = [
+  ['fit2173', 10, [5, 4]],
+  ['fit2179', 9, [4, 4, 5]],
+  ['fit2165', 8, [4, 3]],
+  ['fit3159', 7, [4]],
 ];
 
 const TITLES = [
@@ -132,6 +142,18 @@ export function seed(catalogue: IUnit[]): DemoData {
       addReview(unit, users[(first + n) % users.length]._id, between(2, 5));
   });
 
+  for (const [code, count, levels] of FOR_THE_PLANNER) {
+    const unit = byCode.get(code);
+    if (!unit) continue;
+    const first = between(0, users.length - 1);
+    for (let n = 0; n < count; n++)
+      addReview(
+        unit,
+        users[(first + n) % users.length]._id,
+        levels[n % levels.length]
+      );
+  }
+
   // The demo student has two reviews, and some likes to be told about
   const mine = ['fit1047', 'mat1830'].flatMap((code) => {
     const unit = byCode.get(code);
@@ -165,7 +187,7 @@ export function seed(catalogue: IUnit[]): DemoData {
     reviews,
     notifications,
     signedIn: false,
-    extra: {},
+    extra: { saves: demoSaves(byCode) },
   };
 }
 

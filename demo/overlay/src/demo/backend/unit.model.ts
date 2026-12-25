@@ -32,6 +32,28 @@ class Query {
 }
 
 export default {
+  schema: {} as StoredUnit,
+
+  /** Only the planner's: every unit in order, with these fields. */
+  aggregate: async <T>(
+    steps: { $sort?: { unitCode: 1 }; $project?: Record<string, unknown> }[]
+  ): Promise<T[]> => {
+    const wanted = Object.entries(
+      steps.find((step) => step.$project)?.$project ?? {}
+    );
+    const stored = wanted.filter(([, how]) => how === 1).map(([name]) => name);
+    const worked = wanted.filter(([, how]) => how !== 1).map(([name]) => name);
+    if (!stored.length || worked.join() !== 'reviewCount')
+      throw new Error(`The demo cannot work out ${worked.join() || 'this'}`);
+    const { units } = await store();
+    return [...units]
+      .sort((a, b) => (a.unitCode < b.unitCode ? -1 : 1))
+      .map((unit) => ({
+        ...pick(unit, stored.join(' ')),
+        reviewCount: unit.reviews.length,
+      })) as T[];
+  },
+
   find: (_all: Record<string, never>, fields: string) => new Query(fields),
 
   findOne: ({ unitCode }: { unitCode: string }, fields: string) => ({

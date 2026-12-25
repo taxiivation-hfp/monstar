@@ -45,7 +45,7 @@ export interface DemoData {
 
 export const DEMO_USER_ID = 'd'.repeat(24);
 // Raise the number when seed.ts or DemoData changes, to start visitors afresh
-const KEY = 'monstar-demo-1';
+const KEY = 'monstar-demo-2';
 
 export const newId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
@@ -150,5 +150,9 @@ async function load() {
 }
 
 export function reset() {
-  localStorage.removeItem(KEY);
+  for (const storage of [localStorage, sessionStorage])
+    for (const key of Object.keys(storage))
+      // The app's own copies of marks and plans go too
+      if (key === KEY || /^(monstar\.|gradeRecord|signedInAccount)/.test(key))
+        storage.removeItem(key);
 }

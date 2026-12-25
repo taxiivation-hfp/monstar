@@ -18,7 +18,9 @@ type Handler = (call: Call) => unknown;
 export class Fail {
   constructor(
     readonly status: number,
-    readonly message: string
+    readonly message: string,
+    /** What the answer holds besides the message */
+    readonly more: object = {}
   ) {}
 }
 
@@ -67,7 +69,12 @@ export async function answer(
     if (error instanceof Fail)
       return {
         status: error.status,
-        body: { success: false, message: error.message, error: error.message },
+        body: {
+          success: false,
+          message: error.message,
+          error: error.message,
+          ...error.more,
+        },
       };
     console.error(`[demo] ${method} ${path} failed`, error);
     return { status: 500, body: { message: 'Internal Server Error' } };
