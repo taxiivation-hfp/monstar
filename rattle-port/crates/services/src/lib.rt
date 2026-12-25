@@ -378,7 +378,8 @@ mod tests {
         assert_eq!(users::refresh_user_token(&mut db, &first.refresh_token, SECRET).unwrap_err().status(), 403);
 
         db.now += 15 * 60 * 1000;
-        assert_eq!(users::validate(&db, &second.access_token, SECRET).unwrap_err().message(), "jwt expired");
+        let expired = users::validate(&db, &second.access_token, SECRET).unwrap_err();
+        assert_eq!((expired.status(), expired.message()), (401, "Token is not valid"));
         db.now += tokens::REFRESH_TOKEN_EXPIRY;
         assert_eq!(users::refresh_user_token(&mut db, &second.refresh_token, SECRET).unwrap_err().status(), 403);
     }
