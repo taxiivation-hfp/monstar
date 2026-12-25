@@ -38,7 +38,8 @@ const toObject = (query: URLSearchParams) =>
   );
 
 route('GET', '/units/:code', (call) => {
-  const unit = findUnit(call);
+  // The backend leaves written rules out unless a query names them
+  const unit = omit(findUnit(call), ['requisites.written']);
   if (call.query.get('populateReviews') !== 'true') return unit;
   return {
     ...unit,

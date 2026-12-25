@@ -111,6 +111,11 @@ fs.writeFileSync(
 
 /* --------------------------------- Unit data -------------------------------- */
 
+// The unit data has no written rules until the next scrape
+const WRITTEN = {
+  FIT3181: ['Your enrolment has to be approved first. (Made-up demo rule)'],
+};
+
 // Same mapping as UnitSyncService.toHandbookFields
 const scraped = readJson(
   path.join(root, 'backend/src/docs/sample-data/processed_units.json')
@@ -131,6 +136,7 @@ const catalogue = Object.entries(scraped).map(([code, unit]) => ({
     corequisites: unit.requisites?.corequisites ?? [],
     prerequisites: unit.requisites?.prerequisites ?? [],
     cpRequired: unit.requisites?.cp_required ?? 0,
+    written: unit.requisites?.written ?? WRITTEN[code],
   },
 }));
 fs.mkdirSync(path.join(work, 'public/demo'), { recursive: true });

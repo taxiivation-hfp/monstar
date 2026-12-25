@@ -89,6 +89,11 @@ export class Store {
     }
   }
 
+  load(data: DemoData) {
+    this.data = data;
+    this.refreshUnits();
+  }
+
   private refreshUnits() {
     const byUnit = new Map<string, DemoReview[]>();
     for (const review of this.data.reviews)
@@ -136,7 +141,12 @@ async function load() {
   } catch {
     // Unreadable or refused storage counts as a first visit
   }
-  return new Store(catalogue, saved ?? seeded);
+  const db = new Store(catalogue, saved ?? seeded);
+  // Tabs share a real backend, so they share this one's data too
+  addEventListener('storage', ({ key, newValue }) => {
+    if (key === KEY && newValue) db.load(JSON.parse(newValue));
+  });
+  return db;
 }
 
 export function reset() {

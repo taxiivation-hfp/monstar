@@ -50,11 +50,16 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
   page.on('pageerror', (error) => problems.push(`uncaught: ${error.message}`));
 
-  const shot = (name, options) =>
-    page.screenshot({
+  const shot = async (name, options) => {
+    const image = await page.screenshot({
       path: path.join(shots, `${size}-${name}.png`),
       ...options,
     });
+    // Shows hidden overflow, which scrollWidth leaves out
+    const wide = image.readUInt32BE(16);
+    if (options?.fullPage && wide > width)
+      throw new Error(`the page is ${wide}px wide, the screen ${width}px`);
+  };
   // The navbar is on every page. A missing provider in it leaves it empty
   const go = async (to) => {
     await page.goto(url + to, { waitUntil: 'load' });
@@ -223,6 +228,13 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     const button = await cards.count();
     expect(button > first, `more than the first ${first} cards`);
     await page.locator('button.more').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(600);
+    const [end, more] = [
+      await cards.last().boundingBox(),
+      await page.locator('button.more').boundingBox(),
+    ];
+    const gap = Math.round(more.y - end.y - end.height);
+    expect(gap < 150, `the last card above the button, not ${gap}px away`);
     await shot('list-more');
     await page.locator('button.more').click();
     await page.waitForTimeout(800);
@@ -617,6 +629,17 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     return `${check} | ${broken}`.replace(/\s+/g, ' ');
   });
 
+  await check('planner: rules that are only text', async () => {
+    await openPlan('2027S1=FIT3181');
+    await page.locator('.board .card').first().click();
+    await page
+      .locator('app-unit-panel .written')
+      .filter({ hasText: 'Made-up demo rule' })
+      .waitFor();
+    await page.waitForTimeout(400);
+    await shot('planner-written');
+  });
+
   await check('planner: plans the example by itself', async () => {
     await page.getByLabel('New plan').click();
     await page.getByRole('button', { name: 'Try an example' }).click();
@@ -695,6 +718,18 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
       (await page.locator('.bell').count()) === 0,
       'no bell after a reload'
     );
+  });
+
+  await check('another tab signs out', async () => {
+    await go('auth');
+    await page.getByRole('button', { name: 'Demo student' }).click();
+    await page.locator('.bell').waitFor();
+    const other = await context.newPage();
+    await other.goto(`${url}user/demo_student`);
+    await other.locator('app-logout-button').click();
+    await other.waitForURL(url);
+    await page.locator('.bell').waitFor({ state: 'detached' });
+    await other.close();
   });
 
   await context.close();
