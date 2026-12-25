@@ -1,0 +1,92 @@
+name: Lab grades demo
+on:
+  push:
+    branches: [lab/grades-demo]
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit
+      - run: npm test -- --watch=false --browsers=ChromeHeadless
+      - run: npm run lint
+        if: ${{ !cancelled() }}
+      - run: git diff -z --name-only --relative --diff-filter=d aec6bdeef0eb096c23ab4a5b8c2c24eae24f2e06 HEAD | xargs -0r npx prettier --check --ignore-unknown
+        if: ${{ !cancelled() }}
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --no-audit
+      - run: npm test
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --prefix frontend
+      - run: node demo/build.mjs
+        env:
+          DEMO_BASE: /
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: demo/dist
+  browser:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [check, keyboard]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v7
+        with:
+          name: dist
+          path: demo/dist
+      - run: npm install --no-save --no-package-lock --prefix demo playwright@1
+      - run: npx --prefix demo playwright install --with-deps chromium > /dev/null
+      - run: |
+          node lab/serve.mjs & sleep 1
+          node demo/${{ matrix.script }}.mjs
+        env:
+          DEMO_URL: http://localhost:4400/
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ matrix.script }}
+          path: |
+            demo/shots
+            demo/shots-keyboard
