@@ -1,6 +1,7 @@
 import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
 
+import { clearUnitLists } from '@infrastructure/cache/unitLists';
 import { destroyByUrl } from '@infrastructure/storage/cloudinary';
 import {
   Error400BadRequest,
@@ -179,6 +180,7 @@ class UserService {
     // Deletion goes through findOneAndDelete so the user model's cascade hook
     // fires (removes reviews, notifications, avatar and reaction counts).
     await UserRepository.deleteById(targetUser._id);
+    await clearUnitLists();
   };
 
   /**
