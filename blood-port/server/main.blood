@@ -42,9 +42,9 @@ priv fn tool(args: Vec<str>) -> Option<str>
     needs { sql.Db, http.Client, std.sys.Host }
     fails { monstar.scripts.ScriptError, monstar.scraper.ScrapeError, monstar.Fail, sql.Error }
 {
-    let name = args.get(1) ?? ""
-    let first = args.get(2) ?? ""
-    let second = args.get(3) ?? ""
+    let name = args.get(0) ?? ""
+    let first = args.get(1) ?? ""
+    let second = args.get(2) ?? ""
     if first.len() == 0 { return .None }
     if name == "seed" { return .Some(std.text.show(monstar.scripts.seed_fixtures(first)?)) }
     if name == "sync" { return .Some(std.text.show(monstar.scripts.sync_units_file(first, second == "--write")?)) }
@@ -67,7 +67,7 @@ pub fn main() -> u8 {
         try {
             provide { sql.sqlite.Open(path, .{}), monstar.cache.Cache.Upstash(move cache_url, move cache_token) } {
                 monstar.db.init()?
-                if args.len() < 2 { return serve(port) }
+                if args.len() == 0 { return serve(port) }
                 if tool(args)? is .Some(done) {
                     say(done)
                     0u8

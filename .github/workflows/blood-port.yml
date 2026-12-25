@@ -79,8 +79,15 @@ jobs:
           trap 'kill $pid; tail -20 serve.log' EXIT
           sleep 2
           curl -fsS -i "http://127.0.0.1:$PORT/api/v2/units/filter?limit=2" | tee http.log | head -c 3000
-          for path in / /list /jobs /auth /terms-and-conditions /privacy /changelog /styles.css /unit/fit2095 /map/fit2095 /nope /api/v2/reviews/popular /api/v2/units /api/v1/csrf-token; do
+          for path in / /list /jobs /auth /terms-and-conditions /privacy /changelog /styles.css /unit/fit2095 /map/fit2095 /nope /api/v2/reviews/popular /api/v2/units /api/v1/csrf-token /docs; do
             curl -s -o /dev/null -w "%{http_code} %{size_download}B %{time_total}s $path\n" "http://127.0.0.1:$PORT$path" | tee -a http.log
+          done
+          # Screenshots with every other host blocked.
+          mkdir -p shots
+          for page in home: list:list unit:unit/fit2095 map:map/fit2095 auth:auth changelog:changelog; do
+            google-chrome --headless=new --hide-scrollbars --window-size=1280,900 --virtual-time-budget=3000 \
+              --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" \
+              --screenshot="shots/${page%%:*}.png" "http://127.0.0.1:$PORT/${page#*:}" 2>/dev/null || true
           done
 
       - uses: actions/upload-artifact@v4
@@ -89,4 +96,5 @@ jobs:
           name: logs
           path: |
             blood-port/*.log
+            blood-port/shots/*.png
             blood-port/package.lock
