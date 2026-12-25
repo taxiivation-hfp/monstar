@@ -27,8 +27,8 @@ env:
   ORIGINAL: 86cfb2b348e965ff5e96db2b721eac292416d594 # the commit of wiredmonash/monstar that the port is compared with
   RESUME: "51827418169" # the run whose state-bootstrap has the compiler
   BAZEL_FROM: "51827418169" # the run whose bazel-cache has what Bazel built and proved
-  ONLY: servers # `proofs` only tries the proofs of TRY, and `servers` also compares the servers. Empty does everything.
-  TRY: services # the crates of such a run
+  ONLY: specs # `specs` only checks the specs of TRY, `proofs` only tries the proofs of TRY, and `servers` also compares the servers. Empty does everything.
+  TRY: documents # the crates of such a run
   RUN: services # the crates whose tests such a run runs
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
@@ -60,13 +60,14 @@ jobs:
           for it in $(find state -name '*.zst'); do tar --zstd -xf "$it" -C $RATTLE/rattle; done
           rm -rf state/*; ls $RATTLE/rattle/build
       - name: Laws
-        if: env.ONLY == ''
+        if: env.ONLY == '' || env.ONLY == 'specs'
         id: laws
         continue-on-error: true
         env:
           ANTT: /home/runner/rattle/rattle/build/cargo/release/antt
           ANTT_CACHE_DIR: /home/runner/antt-modules
-        run: rattle-port/tools/ci.sh laws
+        run: |
+          if [ "$ONLY" = specs ]; then rattle-port/tools/check-specs.sh $TRY; else rattle-port/tools/ci.sh laws; fi
       - name: Build
         run: |
           if [ -x $RATTLE/rattle/build/stage2/rattle ]; then echo "the compiler is there already"; exit; fi
@@ -92,6 +93,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with: { name: measured, path: measured, retention-days: 14 }
       - name: Restore what Bazel built
+        if: env.ONLY != 'specs'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -154,7 +156,7 @@ jobs:
           rattle-port/tools/check-server.sh $RATTLE/rattle/bazel-bin/crates/server_main/server_main
       - name: Trials of the proofs # in seconds, and a pass is no verdict
         id: tries
-        if: env.ONLY != ''
+        if: env.ONLY != '' && env.ONLY != 'specs'
         continue-on-error: true
         env:
           BAZEL_CACHE: /home/runner/bazel
