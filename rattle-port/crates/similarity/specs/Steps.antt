@@ -1,12 +1,12 @@
 -- What the loops of src/ rest on: one step of each.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.similarity.specs use
-    after, all_short, before, below, bigrams, dice, find_last, is_space, lower_all, nearest, normalise, normalise_all,
-    same, trim_end, trim_start
+    after, all_short, before, below, bigrams, dice, find_last, has, is_space, lower_all, nearest, normalise, normalise_all,
+    remove, same, trim_end, trim_start
 from Rattle.similarity.specs.Laws use lower-trim_end, lower-trim_start
-from native.Bool use ltb, ltb-eq-true_iff
+from native.Bool use eqb, ltb, ltb-eq-true_iff
 from native.List use drop, get_elem?, length, take
-from std.Bool use Bool, and-eq-true_iff, cond, false, true
+from std.Bool use Bool, and-eq-true_iff, cond, false, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -152,3 +152,15 @@ pub bigrams-short : (text : List ℕ) → length text ≤ 1 → bigrams text ≡
 bigrams-short [] h = refl
 bigrams-short (x ∷ []) h = refl
 bigrams-short (x ∷ y ∷ rest) h = absurd (omega h)
+
+-- ---- Pools
+
+-- Taking out what isn't there changes nothing.
+pub remove-none : (x : ℕ) (pool : List ℕ) → has x pool ≡ false → remove x pool ≡ pool
+remove-none x [] h = refl
+remove-none x (y ∷ ys) h = go (eqb x y) h (remove-none x ys)
+  where
+    go : (b : Bool) → (b || has x ys) ≡ false → (has x ys ≡ false → remove x ys ≡ ys)
+        → cond b ys (y ∷ remove x ys) ≡ y ∷ ys
+    go true h later = absurd (grind only (h))
+    go false h later = ap (y ∷◌) (later h)

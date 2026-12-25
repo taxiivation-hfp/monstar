@@ -6,11 +6,11 @@ from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.similarity.crate.needs use
     bigrams-loop-i-preserved-goal, bigrams-returns-goal, choose-dice-requires-clause-short-goal, find_last-returns-goal,
     find_last-returns-then-eq-goal, normalise-loop-byte-init-goal, normalise-loop-start-2-init-goal,
-    normalise-loop-start-2-preserved-goal
+    normalise-loop-start-2-preserved-goal, shared-loop-pair-2-preserved-goal
 from Rattle.similarity.specs use same
 from Rattle.similarity.specs.Steps use
     back-none, back-other, back-space, bigrams-short, last-all, last-from, nearest-short, normalise-late,
-    normalise-length, normalise_all-short
+    normalise-length, normalise_all-short, remove-none
 from Rattle.similarity.specs.Laws use at-most-one, common-le_left, common-le_right, length-bigrams, whole-positive
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -53,6 +53,10 @@ bigrams-loop-i-preserved known =
 pub bigrams-returns {𝓁} : bigrams-returns-goal {𝓁}
 bigrams-returns known =
     grind (append-nil, length-drop, bigrams-short (drop (known.loop-i.i - 1) known.args.text.now))
+
+pub shared-loop-pair-2-preserved {𝓁} : shared-loop-pair-2-preserved-goal {𝓁}
+shared-loop-pair-2-preserved known =
+    grind_qf (remove-none known.in-Some-next.field-0.now known.loop-pair-2.pool)
 
 pub find_last-returns-then-eq {𝓁} : find_last-returns-then-eq-goal {𝓁}
 find_last-returns-then-eq known =
