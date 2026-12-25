@@ -1,0 +1,63 @@
+-- Reading gives back what was written.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.quotes.specs use body, escaped, letter, piece, read, run
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A fact about each number under a bound, the last one first
+abbrev Each : (ℕ → Type 0) → ℕ → Type 0
+Each P zero = Unit
+Each P (suc n) = P n × Each P n
+
+each : (P : ℕ → Type 0) (n x : ℕ) → Each P n → x < n → P x
+each P zero x all h = absurd (omega h)
+each P (suc n) x all h = go (eqb x n) refl
+  where
+    go : (b : Bool) → eqb x n ≡ b → P x
+    go true e = subst P (sym ((eqb-eq-true_iff x n).0 e)) all.0
+    go false e =
+        let apart = (eqb-eq-false_iff x n).0 e in
+        each P n x all.1 (omega (h, apart))
+
+abbrev Back : List ℕ → List ℕ → ℕ → Type 0
+Back out rest x = run 0 out (escaped x ++ rest) ≡ run 0 (out ++ [ x ]) rest
+
+control : (out rest : List ℕ) (x : ℕ) → x < 32 → Back out rest x
+control out rest x h =
+    each (Back out rest) 32 x
+      (refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl,
+       refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, refl, tt)
+      h
+
+plain : (x : ℕ) → 32 ≤ x → eqb x 34 ≡ false → eqb x 92 ≡ false → escaped x ≡ [ x ]
+plain x h quote slash = grind
+
+one : (out rest : List ℕ) (x : ℕ) → Back out rest x
+one out rest x = go (ltb x 32) (eqb x 34) (eqb x 92) refl refl refl
+  where
+    go : (small quote slash : Bool) → ltb x 32 ≡ small → eqb x 34 ≡ quote → eqb x 92 ≡ slash → Back out rest x
+    go true quote slash e _ _ = control out rest x ((ltb-eq-true_iff x 32).0 e)
+    go false true slash _ e _ = subst (Back out rest) (sym ((eqb-eq-true_iff x 34).0 e)) refl
+    go false false true _ _ e = subst (Back out rest) (sym ((eqb-eq-true_iff x 92).0 e)) refl
+    go false false false small quote slash =
+        ap (λ front. run 0 out (front ++ rest)) (plain x (grind only (small)) quote slash)
+          ∙ (λ i. cond (quote i) (some (out, rest))
+              (cond (small i) none
+                (cond (slash i)
+                  (cond (eqb (piece rest).1 0) none (run (piece rest).1 (out ++ (piece rest).0) rest))
+                  (run 0 (out ++ [ x ]) rest))))
+
+run-body : (out text rest : List ℕ) → run 0 out (body text ++ (34 ∷ rest)) ≡ some (out ++ text, rest)
+run-body out [] rest = ap (λ all. some (all, rest)) (sym (append-nil out))
+run-body out (x ∷ xs) rest =
+    ap (run 0 out) (append_assoc (escaped x) (body xs) (34 ∷ rest))
+      ∙ one out (body xs ++ (34 ∷ rest)) x
+      ∙ run-body (out ++ [ x ]) xs rest
+      ∙ ap (λ all. some (all, rest)) (append_assoc out [ x ] xs)
+
+-- Whatever text follows the string
+pub read-written : (text rest : List ℕ) → read (body text ++ (34 ∷ rest)) ≡ some (text, rest)
+read-written text rest = run-body [] text rest

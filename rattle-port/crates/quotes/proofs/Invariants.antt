@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.quotes.crate.given use read-given, write-given
+from Rattle.quotes.specs use body, run
+from RattleGenerated.Prelude use [], drop, length, ◌++◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤◌
+
+abbrev pub write {𝓁} : write-given {𝓁, _}
+write = record {
+  loop-byte = λ now. now.out.old ++ body now.byte-iterator ≡ now.args.out.old ++ (34 ∷ body now.args.text.now);
+}
+
+abbrev pub read {𝓁} : read-given {𝓁, _}
+read = record {
+  loop-i = λ now.
+      (now.i ≤ length now.text.now) × (run 0 now.bytes (drop now.i now.text.now) ≡ run 0 [] now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}

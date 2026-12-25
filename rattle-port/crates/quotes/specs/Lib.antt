@@ -1,0 +1,105 @@
+-- What `quotes` promises. Text is a list of bytes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+pub mod Laws
+pub mod Steps
+
+-- ---- Writing
+
+abbrev pub letter : ℕ → ℕ
+letter x =
+    cond (eqb x 34) 34
+      (cond (eqb x 92) 92
+        (cond (eqb x 10) 110
+          (cond (eqb x 13) 114 (cond (eqb x 9) 116 (cond (eqb x 8) 98 (cond (eqb x 12) 102 0))))))
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit n = cond (ltb n 10) (48 + n) (87 + n)
+
+abbrev pub escaped : ℕ → List ℕ
+escaped x =
+    cond (eqb (letter x) 0)
+      (cond (ltb x 32)
+        (cond (ltb x 16) [ 92, 117, 48, 48, 48, hex_digit x ] [ 92, 117, 48, 48, 49, hex_digit (x - 16) ])
+        [ x ])
+      [ 92, letter x ]
+
+abbrev pub body : List ℕ → List ℕ
+body [] = []
+body (x ∷ xs) = escaped x ++ body xs
+
+abbrev pub quoted : List ℕ → List ℕ
+quoted text = 34 ∷ (body text ++ [ 34 ])
+
+-- ---- Reading
+
+abbrev pub meaning : ℕ → ℕ
+meaning x =
+    cond (eqb x 34) 34
+      (cond (eqb x 92) 92
+        (cond (eqb x 47) 47
+          (cond (eqb x 98) 8
+            (cond (eqb x 102) 12 (cond (eqb x 110) 10 (cond (eqb x 114) 13 (cond (eqb x 116) 9 0)))))))
+
+-- The byte at a place, or 0 after the end
+abbrev pub at : List ℕ → ℕ → ℕ
+at [] _ = 0
+at (x ∷ _) zero = x
+at (_ ∷ xs) (suc i) = at xs i
+
+abbrev pub hex : ℕ → ℕ
+hex x =
+    cond (leb 48 x && leb x 57) (x - 48)
+      (cond (leb 97 x && leb x 102) (x - 87) (cond (leb 65 x && leb x 70) (x - 55) 16))
+
+-- 65536 is no value of four digits.
+abbrev pub four : ℕ → ℕ → ℕ → ℕ → ℕ
+four a b c d =
+    cond (ltb a 16 && (ltb b 16 && (ltb c 16 && ltb d 16))) (a * 4096 + b * 256 + c * 16 + d) 65536
+
+abbrev pub four_at : List ℕ → ℕ → ℕ
+four_at text i = four (hex (at text i)) (hex (at text (i + 1))) (hex (at text (i + 2))) (hex (at text (i + 3)))
+
+abbrev pub utf8 : ℕ → List ℕ
+utf8 code =
+    cond (leb 55296 code && ltb code 57344) [ 239, 191, 189 ]
+      (cond (ltb code 128) [ code ]
+        (cond (ltb code 2048) [ 192 + code / 64, 128 + code % 64 ]
+          (cond (ltb code 65536) [ 224 + code / 4096, 128 + code / 64 % 64, 128 + code % 64 ]
+            [ 240 + code / 262144, 128 + code / 4096 % 64, 128 + code / 64 % 64, 128 + code % 64 ])))
+
+abbrev pub alone : ℕ → List ℕ × ℕ
+alone high = (utf8 high, 5)
+
+abbrev pub paired : ℕ → ℕ → List ℕ × ℕ
+paired high low =
+    cond (leb 65536 low) ([], 0)
+      (cond (leb 56320 low && ltb low 57344) (utf8 (65536 + (high - 55296) * 1024 + (low - 56320)), 11) (alone high))
+
+-- What stands behind a `\`: its bytes and its size, which is 0 if JSON refuses it.
+abbrev pub piece : List ℕ → List ℕ × ℕ
+piece text =
+    cond (eqb (at text 0) 117)
+      (cond (leb 65536 (four_at text 1)) ([], 0)
+        (cond (leb 55296 (four_at text 1) && (ltb (four_at text 1) 56320 && (eqb (at text 5) 92 && eqb (at text 6) 117)))
+          (paired (four_at text 1) (four_at text 7)) (alone (four_at text 1))))
+      (cond (eqb (meaning (at text 0)) 0) ([], 0) ([ meaning (at text 0) ], 1))
+
+-- Skips so many bytes, and then reads up to a quote. `out` is what was read before.
+abbrev pub run : ℕ → List ℕ → List ℕ → Option (List ℕ × List ℕ)
+run _ _ [] = none
+run (suc skip) out (_ ∷ xs) = run skip out xs
+run zero out (x ∷ xs) =
+    cond (eqb x 34) (some (out, xs))
+      (cond (ltb x 32) none
+        (cond (eqb x 92)
+          (cond (eqb (piece xs).1 0) none (run (piece xs).1 (out ++ (piece xs).0) xs))
+          (run 0 (out ++ [ x ]) xs)))
+
+-- The string and the text behind it
+abbrev pub read : List ℕ → Option (List ℕ × List ℕ)
+read text = run 0 [] text

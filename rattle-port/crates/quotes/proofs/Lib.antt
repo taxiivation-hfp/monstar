@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.quotes.specs.Steps use at-inside, at-outside, run-past, run-too_far
+from native.List use drop_of_length-le, length-drop
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, at-inside, at-outside, drop_next, drop_of_length-le,
+    length-drop, run-past, run-too_far)

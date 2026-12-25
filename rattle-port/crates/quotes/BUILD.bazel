@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "quotes",
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "quotes_test",
+    crate = ":quotes",
+)

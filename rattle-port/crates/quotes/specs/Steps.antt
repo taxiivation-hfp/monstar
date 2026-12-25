@@ -1,0 +1,30 @@
+-- What the loop of `read` rests on.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.quotes.specs use at, piece, run
+from native.List use drop, drop-drop, drop-nil, drop_of_length-le, get_elem?, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub run-skip : (skip : ℕ) (out text : List ℕ) → run skip out text ≡ run 0 out (drop skip text)
+run-skip zero out text = refl
+run-skip (suc skip) out [] = ap (run 0 out) (sym (drop-nil (suc skip)))
+run-skip (suc skip) out (x ∷ xs) = run-skip skip out xs
+
+-- Where an escape ends in the whole text
+pub run-past : (skip next : ℕ) (out text : List ℕ)
+    → run skip out (drop next text) ≡ run 0 out (drop (next + skip) text)
+run-past skip next out text = run-skip skip out (drop next text) ∙ ap (run 0 out) (drop-drop skip next text)
+
+pub run-too_far : (skip : ℕ) (out text : List ℕ) → length text ≤ skip → run skip out text ≡ none
+run-too_far skip out text h = run-skip skip out text ∙ ap (run 0 out) (drop_of_length-le text h)
+
+pub at-inside : (text : List ℕ) (i : ℕ) {x : ℕ} → get_elem? text i ≡ some x → at text i ≡ x
+at-inside [] i h = absurd (grind only (h))
+at-inside (x ∷ xs) zero h = grind only (h)
+at-inside (x ∷ xs) (suc i) h = at-inside xs i h
+
+pub at-outside : (text : List ℕ) (i : ℕ) → length text ≤ i → at text i ≡ 0
+at-outside [] i h = refl
+at-outside (x ∷ xs) zero h = absurd (omega h)
+at-outside (x ∷ xs) (suc i) h = at-outside xs i (omega h)

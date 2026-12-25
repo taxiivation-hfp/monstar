@@ -1,0 +1,276 @@
+//! The strings of JSON, as `JSON.stringify` writes them and `JSON.parse` reads them.
+//!
+//! Text is bytes of UTF-8, and only ASCII bytes have a special meaning. Unlike in JavaScript, a lone surrogate in a
+//! `\u` escape becomes U+FFFD, which UTF-8 can hold.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use drop };
+
+/// The letter behind the `\` that stands for a byte, or 0 if there is none.
+#[total]
+fn letter(byte: u8) -> u8
+    ensures { result ≡ specs.letter byte }
+{
+    match byte {
+        34 => 34,
+        92 => 92,
+        10 => 110,
+        13 => 114,
+        9 => 116,
+        8 => 98,
+        12 => 102,
+        _ => 0,
+    }
+}
+
+/// The byte that a letter behind a `\` stands for, or 0 if there is none.
+#[total]
+fn meaning(letter: u8) -> u8
+    ensures { result ≡ specs.meaning letter }
+{
+    match letter {
+        34 => 34,
+        92 => 92,
+        47 => 47,
+        98 => 8,
+        102 => 12,
+        110 => 10,
+        114 => 13,
+        116 => 9,
+        _ => 0,
+    }
+}
+
+#[total]
+fn hex_digit(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result ≡ specs.hex_digit value }
+{
+    if value < 10 { 48 + value } else { 87 + value }
+}
+
+#[total]
+fn escape(byte: u8, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.escaped byte }
+{
+    let short = letter(byte);
+    if short != 0 {
+        out.push(92);
+        out.push(short);
+    } else if byte < 32 {
+        out.push(92);
+        out.push(117);
+        out.push(48);
+        out.push(48);
+        if byte < 16 {
+            out.push(48);
+            out.push(hex_digit(byte));
+        } else {
+            out.push(49);
+            out.push(hex_digit(byte - 16));
+        }
+    } else {
+        out.push(byte);
+    }
+}
+
+/// Writes `text` between quotes.
+#[total]
+pub fn write(text: &[u8], out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.quoted text.now }
+{
+    out.push(34);
+    for &byte in text {
+        escape(byte, out);
+    }
+    out.push(34);
+}
+
+/// The byte at `i`, or 0 after the end.
+#[total]
+fn at(text: &[u8], i: usize) -> u8
+    ensures { result ≡ specs.at text.now i }
+{
+    if i < text.len() { text[i] } else { 0 }
+}
+
+/// A hex digit's value, or 16.
+#[total]
+fn hex(byte: u8) -> u32
+    ensures value { result ≡ specs.hex byte }
+    ensures small { result ≤ 16 }
+{
+    if 48 <= byte && byte <= 57 {
+        (byte - 48) as u32
+    } else if 97 <= byte && byte <= 102 {
+        (byte - 87) as u32
+    } else if 65 <= byte && byte <= 70 {
+        (byte - 55) as u32
+    } else {
+        16
+    }
+}
+
+/// The value of four hex digits, or 65536 if there aren't four.
+#[total]
+fn four(a: u32, b: u32, c: u32, d: u32) -> u32
+    ensures value { result ≡ specs.four a b c d }
+    ensures small { result ≤ 65536 }
+{
+    if a < 16 && b < 16 && c < 16 && d < 16 { a * 4096 + b * 256 + c * 16 + d } else { 65536 }
+}
+
+#[total]
+fn four_at(text: &[u8], i: usize) -> u32
+    requires { i < 8 }
+    ensures value { result ≡ specs.four_at text.now i }
+    ensures small { result ≤ 65536 }
+{
+    four(hex(at(text, i)), hex(at(text, i + 1)), hex(at(text, i + 2)), hex(at(text, i + 3)))
+}
+
+/// Writes a character as UTF-8, and U+FFFD for a surrogate.
+#[total]
+fn push_char(code: u32, out: &mut Vec<u8>)
+    requires { code < 1114112 }
+    ensures { out.new ≡ out.old ++ specs.utf8 code }
+{
+    if 55296 <= code && code < 57344 {
+        out.push(239);
+        out.push(191);
+        out.push(189);
+    } else if code < 128 {
+        out.push(code as u8);
+    } else if code < 2048 {
+        out.push((192 + code / 64) as u8);
+        out.push((128 + code % 64) as u8);
+    } else if code < 65536 {
+        out.push((224 + code / 4096) as u8);
+        out.push((128 + code / 64 % 64) as u8);
+        out.push((128 + code % 64) as u8);
+    } else {
+        out.push((240 + code / 262144) as u8);
+        out.push((128 + code / 4096 % 64) as u8);
+        out.push((128 + code / 64 % 64) as u8);
+        out.push((128 + code % 64) as u8);
+    }
+}
+
+/// Reads what is behind a `\`, writes its meaning and gives its size, or 0 if it means nothing.
+#[total]
+fn escaped(text: &[u8], out: &mut Vec<u8>) -> usize
+    ensures bytes { result ≢ 0 → out.new ≡ out.old ++ (specs.piece text.now).0 }
+    ensures size { result ≡ (specs.piece text.now).1 }
+{
+    let first = at(text, 0);
+    if first != 117 {
+        let byte = meaning(first);
+        if byte == 0 {
+            return 0;
+        }
+        out.push(byte);
+        return 1;
+    }
+    let high = four_at(text, 1);
+    if 65536 <= high {
+        return 0;
+    }
+    if 55296 <= high && high < 56320 && at(text, 5) == 92 && at(text, 6) == 117 {
+        let low = four_at(text, 7);
+        if 65536 <= low {
+            return 0;
+        }
+        if 56320 <= low && low < 57344 {
+            push_char(65536 + (high - 55296) * 1024 + (low - 56320), out);
+            return 11;
+        }
+    }
+    push_char(high, out);
+    5
+}
+
+/// A string that was read, and how much of the text it took.
+#[derive(Drop)]
+pub struct Piece {
+    pub bytes: Vec<u8>,
+    pub size: usize,
+}
+
+/// Reads a string from behind its first quote up to and with its last one. `None` is text that JSON refuses.
+#[total]
+pub fn read(text: &[u8]) -> Option<Piece>
+    ensures {
+        specs.read text.now
+        ≡ elim result [
+          | Some piece ↦ Some (piece.bytes, drop piece.size text.now)
+          | None ↦ None
+        ]
+    }
+    ensures bound { (piece : types.Piece) → result ≡ Some piece → piece.size ≤ length text.now }
+{
+    let mut bytes = Vec::new();
+    let mut i = 0;
+    while i < text.len() {
+        let byte = text[i];
+        let next = i + 1;
+        if byte == 34 {
+            return Some(Piece { bytes, size: next });
+        }
+        if byte < 32 {
+            return None;
+        }
+        if byte == 92 {
+            let size = escaped(&text[next..], &mut bytes);
+            if size == 0 || size > text.len() - next {
+                return None;
+            }
+            i = next + size;
+        } else {
+            bytes.push(byte);
+            i = next;
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quoted(text: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        write(text, &mut out);
+        out
+    }
+
+    fn reads(text: &[u8], bytes: &[u8], size: usize) -> bool {
+        match read(text) {
+            Some(piece) => piece.bytes.as_slice() == bytes && piece.size == size,
+            None => false,
+        }
+    }
+
+    #[test]
+    fn writes() {
+        assert!(quoted(b"a\"\\\n\r\t\x08\x0c\x01\x1f/\x7f").as_slice() == b"\"a\\\"\\\\\\n\\r\\t\\b\\f\\u0001\\u001f/\x7f\"".as_slice());
+    }
+
+    #[test]
+    fn reads_escapes() {
+        assert!(reads(b"a\\/\\u0041\\n\", 1", b"a/A\n", 12));
+        assert!(reads(b"\\u00e9\\u20ac\\ud83d\\ude00\"", b"\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80", 25));
+        assert!(reads(b"\\ud83dx\\ud83d\\u0041\"", b"\xef\xbf\xbdx\xef\xbf\xbdA", 20));
+    }
+
+    #[test]
+    fn refuses() {
+        assert!(read(b"").is_none());
+        assert!(read(b"a").is_none());
+        assert!(read(b"\\x\"").is_none());
+        assert!(read(b"\\u12g4\"").is_none());
+        assert!(read(b"\\ud83d\\u12\"").is_none());
+        assert!(read(b"\n\"").is_none());
+        assert!(read(b"\\").is_none());
+    }
+}
