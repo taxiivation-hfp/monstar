@@ -3,11 +3,13 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Prim.Native.Nat use suc, zero
+from Rattle.store.crate.needs use script-to_fixed-nearest-requires-goal
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
-    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
 from native.List use drop_of_length-le
+from native.Nat use mod-eq_of_lt, one-le-pow, pow-le-pow_right
 from std.List use append-nil, append_assoc, map
 from std.Path use ap, sym, ◌∙◌
 
@@ -16,3 +18,14 @@ map-append f [] ys = refl
 map-append f (x ∷ xs) ys = ap (f x ∷◌) (map-append f xs ys)
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, map-append)
+
+-- Shifting 1 by less than 64 leaves something.
+power-stays : (n : ℕ) → n < 64 → 0 < (1 * 2 ^ n) % (2 ^ 64)
+power-stays n small =
+    let below = pow-le-pow_right {2} omega {n} {63} (omega small) in
+    let above = one-le-pow n 2 omega in
+    let same = mod-eq_of_lt {1 * 2 ^ n} {2 ^ 64} (omega below) in
+    omega (same, above)
+
+pub script-to_fixed-nearest-requires {𝓁} : script-to_fixed-nearest-requires-goal {𝓁}
+script-to_fixed-nearest-requires known = power-stays _ known.shl-3.passed
