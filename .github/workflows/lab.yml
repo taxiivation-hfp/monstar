@@ -40,9 +40,7 @@ jobs:
         run: |
           set +e
           (cd app/frontend && npx ng build --stats-json > /dev/null 2>&1; cp "$(find dist -name stats.json | head -1)" "$OUT/stats-after.json")
-          git clone -q https://github.com/wiredmonash/monstar.git main-app; cd main-app; git checkout -q ebade7e739e8bb9e119514bc2b9d72a586e417c9; cd frontend
-          npm ci --no-audit --no-fund > /dev/null; for i in 1 2 3; do rm -rf .angular dist; /usr/bin/time -f "main %e s %M KB" -a -o "$OUT/time.txt" npx ng build > /dev/null 2>&1; done
-          npx ng build --stats-json > /dev/null 2>&1; cp "$(find dist -name stats.json | head -1)" "$OUT/stats-before.json"; ls -l "$OUT"/stats-*.json; cat "$OUT/time.txt"
+          ls -l "$OUT"/stats-*.json
       - name: lint and test
         if: "!cancelled()"
         working-directory: app/frontend

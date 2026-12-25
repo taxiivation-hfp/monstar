@@ -48,7 +48,7 @@ const click = async (p, s, i = 0) => { await L(p, s).nth(i).click({ timeout: 400
 // old and new PrimeNG class names, so the same steps drive both builds
 const S = { select: ':is(.p-dropdown,.p-select)', multi: ':is(p-multiselect,p-multiSelect)', sw: ':is(p-inputswitch,p-inputSwitch,p-toggleswitch)', opt: ':is(.p-dropdown-item,.p-select-option,.p-multiselect-item,.p-multiselect-option)' };
 const next = async (p, n) => { for (let i = 0; i < n; i++) { await p.keyboard.press(']'); await p.waitForTimeout(1200); } };
-const review = async (p) => { await L(p, 'p-button').filter({ hasText: 'Review' }).first().click({ timeout: 4000 }); await p.waitForTimeout(1200); };
+const review = async (p) => { await L(p, 'p-button').filter({ hasText: 'Review' }).first().click({ timeout: 4000 }); await p.mouse.move(1, 1); await p.waitForTimeout(1200); };
 const scenes = [
   ['home', '/', ''], ['home-in', '/', 'in'], ['home-loading', '/', 'slow'],
   ['home-faq-open', '/', '', async (p) => { for (let i = 0; i < 4; i++) await click(p, 'app-faq :is(.p-accordion-header-link,.p-accordionheader)', i); }],
@@ -95,7 +95,7 @@ for (const [name, path, m, act, fold] of scenes) {
     if (act) try { await act(p); } catch (x) { e.failed = String(x).split('\n')[0].slice(0, 160); }
     await p.waitForLoadState('networkidle', { timeout: 1500 }).catch(() => {});
     // Differences kept on purpose, put back to prove nothing hides behind them
-    if (process.env.UNDO) { await p.addStyleTag({ content: '.p-dialog{transform:scale(1)}p-button:has(>button:disabled){opacity:.6}.p-toggleswitch:has(input:focus) .p-toggleswitch-slider{outline:1px solid var(--primary-color);outline-offset:2px}' }); await p.waitForTimeout(300); }
+    if (process.env.UNDO) { await p.addStyleTag({ content: 'p-button:has(>button:disabled){opacity:.6}.p-toggleswitch:has(input:focus) .p-toggleswitch-slider{outline:1px solid var(--primary-color);outline-offset:2px}' }); await p.waitForTimeout(300); }
     await p.screenshot({ path: join(out, `${name}.png`), fullPage: !fold, animations: 'disabled', caret: 'hide' });
     // Enough geometry to say why pixels moved
     e.boxes = await p.evaluate(() => [...document.querySelectorAll('[class*="p-"],[class*="pi "],h1,h2,p,input,textarea')].filter((x) => /(^|\s)p-/.test(x.className?.baseVal ?? x.className) || !x.className).slice(0, 260).map((x) => { const r = x.getBoundingClientRect(), c = getComputedStyle(x); return [x.tagName.toLowerCase(), String(x.className?.baseVal ?? x.className).replace(/ng-\S+/g, '').trim().slice(0, 60), Math.round(r.x * 10) / 10, Math.round(r.y * 10) / 10, Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10, c.padding, c.margin, c.font.slice(0, 70), c.color, c.backgroundColor, c.border.slice(0, 40), c.borderRadius, c.boxShadow.slice(0, 60)].join('|'); }));
