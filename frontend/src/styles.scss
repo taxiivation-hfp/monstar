@@ -11,6 +11,7 @@
 // PrimeNG adds its own styles to the primeng layer at run time, see primeng-theme.ts
 @import '../node_modules/primeflex/primeflex.css' layer(primeflex);
 @import './app/styles/variables.scss';
+@import './app/styles/primeng';
 
 /** 
 *  ! |======================================================================|
@@ -103,19 +104,6 @@ body {
   --surface-hover: rgba(255, 255, 255, 0.03);
 
   color-scheme: dark;
-}
-
-@layer primeng {
-  :root,
-  .p-component {
-    font-family: 'Inter var', sans-serif;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
-  }
-
-  .p-component {
-    font-size: 1rem;
-    font-weight: 400;
-  }
 }
 
 /** 

@@ -215,6 +215,10 @@
   margin-top: 0.5rem;
 }
 
+:host ::ng-deep :is(.job-card, .right-panel) :is(.p-tag, .p-chip) {
+  margin-top: 1px;
+}
+
 :host ::ng-deep .role-chip {
   background-color: rgba($primary-color, 0.15);
   color: $primary-color;

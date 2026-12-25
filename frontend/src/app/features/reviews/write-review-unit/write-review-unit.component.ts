@@ -1,4 +1,3 @@
-import { animate, style, transition, trigger } from '@angular/animations';
 import { CommonModule } from '@angular/common';
 import {
   Component,
@@ -40,15 +39,6 @@ import { RatingComponent } from '../rating/rating.component';
   providers: [MessageService],
   templateUrl: './write-review-unit.component.html',
   styleUrl: './write-review-unit.component.scss',
-  animations: [
-    trigger('fadeAnimation', [
-      transition(':enter', [
-        style({ opacity: 0 }),
-        animate('300ms ease-in', style({ opacity: 1 })),
-      ]),
-      transition(':leave', [animate('300ms ease-out', style({ opacity: 0 }))]),
-    ]),
-  ],
 })
 export class WriteReviewUnitComponent {
   // View children for the input fields and buttons
@@ -113,7 +103,6 @@ export class WriteReviewUnitComponent {
   openDialog() {
     this.stateIndex = 0;
     this.visible = true;
-    this.focusCurrentInput();
 
     // Only show the keyboard shortcut helper toast on desktop and laptop viewports
     if (this.viewportType === 'desktop' || this.viewportType === 'laptop') {
@@ -132,6 +121,7 @@ export class WriteReviewUnitComponent {
     if (this.viewportType !== 'desktop' && this.viewportType !== 'laptop') {
       dialog.maximize();
     }
+    this.focusCurrentInput();
   }
   closeDialog() {
     this.visible = false;

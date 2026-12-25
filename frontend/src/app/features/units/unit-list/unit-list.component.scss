@@ -184,6 +184,10 @@ $padding: 40px;
   flex-basis: 100%;
   flex-wrap: wrap;
   gap: 0.75rem 1.4rem;
+
+  p-toggleswitch {
+    margin-bottom: 5.7px;
+  }
 }
 
 .segments {
@@ -214,30 +218,23 @@ $padding: 40px;
   }
 }
 
-.pill ::ng-deep {
-  .p-multiselect {
-    border: 0;
-    border-radius: 999px;
-    background: $bg-dark-color;
-    box-shadow: 0 0 0 1px #3d3d3d;
-    font-family: $poppins;
+.pill {
+  border: 0;
+  border-radius: 999px;
+  background: $bg-dark-color;
+  box-shadow: 0 0 0 1px #3d3d3d;
+  font-family: $poppins;
+
+  &.set {
+    box-shadow: 0 0 0 1.5px #fff;
   }
 
-  .p-multiselect-label {
+  ::ng-deep .p-multiselect-label {
     padding: 0.55rem 0.4rem 0.55rem 1rem;
     color: #eee;
     font-size: 0.85rem;
     font-weight: 500;
-
-    // PrimeNG hides the label of an unset picker; ours says "Any …"
-    &.p-multiselect-label-empty {
-      visibility: visible;
-    }
   }
-}
-
-.pill.set ::ng-deep .p-multiselect {
-  box-shadow: 0 0 0 1.5px #fff;
 }
 
 .results {
@@ -316,7 +313,7 @@ $padding: 40px;
     }
 
     .p-paginator-pages {
-      gap: 2px;
+      gap: 0;
     }
 
     .p-paginator-page,

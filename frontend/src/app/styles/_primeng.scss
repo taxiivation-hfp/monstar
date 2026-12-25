@@ -1,0 +1,116 @@
+// What the theme tokens can't say. PrimeNG adds its own rules to this layer at
+// run time, after these, so `:root` lifts the ones that must win.
+@layer primeng {
+  :root,
+  :root .p-component {
+    font-family: 'Inter var', sans-serif;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  .p-component {
+    font-size: 1rem;
+    font-weight: 400;
+  }
+
+  .p-tag,
+  .p-tag-icon {
+    line-height: 1.5 !important;
+  }
+
+  :root .p-tag-icon {
+    height: auto;
+  }
+
+  .p-toggleswitch-handle {
+    margin-left: 1px;
+  }
+
+  // PrimeNG keeps these on their own layer for good, which greys their text
+  :root
+    :is(
+      .p-dialog,
+      .p-overlay-content,
+      .p-popover,
+      .p-confirmpopup,
+      .p-menu-overlay,
+      .p-select-overlay,
+      .p-multiselect-overlay
+    ) {
+    will-change: auto;
+  }
+
+  .p-card-title {
+    margin-bottom: 0.5rem;
+  }
+
+  // Else a toast inside the panel ends up under a dialog's dark backdrop
+  :root .p-scrollpanel-content-container {
+    z-index: auto;
+  }
+
+  .p-menu-overlay,
+  .p-select-overlay,
+  .p-multiselect-overlay {
+    margin-top: 2px;
+  }
+
+  .p-select-list-container {
+    padding-bottom: 2px;
+  }
+
+  .p-accordionheader {
+    line-height: 1 !important;
+  }
+
+  :root .p-accordionheader > svg {
+    margin-right: 0.5rem;
+  }
+
+  :root .p-accordionpanel:last-child {
+    border-bottom: 0;
+  }
+
+  :root .p-paginator-rpp-dropdown {
+    margin-right: 0.5rem;
+  }
+
+  :root .p-paginator .p-select-label {
+    padding-right: 0;
+  }
+
+  :root .p-dialog-header-actions .p-button,
+  :root .p-carousel-prev-button .p-button,
+  :root .p-carousel-next-button .p-button {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  :root .p-carousel-prev-button,
+  :root .p-carousel-next-button {
+    margin: 0.5rem;
+  }
+
+  :root .p-scrolltop.p-button.p-component {
+    width: 3rem;
+    height: 3rem;
+    border-color: transparent;
+    background: #3f3f46;
+    color: #fff;
+
+    .p-icon {
+      width: 2.25rem;
+      height: 2.25rem;
+    }
+  }
+
+  // The keyboard hint is text only
+  :root .p-toast-message-contrast {
+    .p-toast-message-icon {
+      display: none !important;
+    }
+
+    .p-toast-message-text {
+      margin-left: 0.5rem;
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import { definePreset } from '@primeuix/themes';
-import Aura from '@primeuix/themes/aura';
+import { aura } from './primeng-aura';
 
 // Soft message colours, shared by tags and toasts
 const tint = (rgb: string) => `rgba(${rgb}, 0.16)`;
@@ -18,7 +18,7 @@ const focusRing = {
 };
 
 /** Aura with a white primary on zinc. The site only has a dark theme. */
-export const theme = definePreset(Aura, {
+export const theme = definePreset(aura, {
   semantic: {
     focusRing: { color: 'var(--primary-color)' },
     formField: { focusRing },
@@ -54,13 +54,27 @@ export const theme = definePreset(Aura, {
     },
   },
   components: {
-    accordion: { panel: { borderColor: '{surface.800}' } },
+    accordion: {
+      panel: { borderColor: '{surface.800}' },
+      header: {
+        borderRadius: '{content.border.radius}',
+        last: { activeBottomBorderRadius: '{content.border.radius}' },
+      },
+    },
     badge: { root: { borderRadius: '10px' } },
+    button: {
+      root: {
+        paddingX: '1rem',
+        sm: { paddingX: '0.875rem', paddingY: '0.4375rem' },
+      },
+    },
     card: {
       body: { padding: '1.5rem', gap: '1rem' },
       title: { fontWeight: '600' },
     },
     carousel: {
+      content: { gap: '0' },
+      indicatorList: { padding: '1rem 1.5rem 1.5rem 1rem' },
       colorScheme: {
         dark: { indicator: { hoverBackground: '{surface.700}' } },
       },
@@ -69,9 +83,16 @@ export const theme = definePreset(Aura, {
       root: { paddingY: '0.25rem' },
       colorScheme: { dark: { root: { background: '{surface.700}' } } },
     },
-    scrollpanel: {
-      colorScheme: { dark: { bar: { background: '{surface.700}' } } },
+    menu: { list: { gap: '0' } },
+    multiselect: {
+      list: { padding: '0' },
+      option: { focusBackground: '{content.hover.background}' },
     },
+    scrollpanel: {
+      bar: { borderRadius: '3px' },
+      colorScheme: { dark: { bar: { background: '#c1c1c1' } } },
+    },
+    select: { list: { padding: '0' } },
     tag: {
       root: { fontSize: '0.75rem', padding: '0.25rem 0.4rem' },
       colorScheme: {
@@ -84,6 +105,7 @@ export const theme = definePreset(Aura, {
       },
     },
     toast: {
+      detail: { fontWeight: '400' },
       colorScheme: {
         dark: {
           info: toast('59, 130, 246', '29, 78, 216', '{blue.500}'),

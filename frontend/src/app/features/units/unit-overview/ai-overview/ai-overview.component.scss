@@ -27,6 +27,7 @@
 
 .ai-overview-card {
   border-radius: 12px;
+  background-color: $fg-dark-color;
 
   ::ng-deep .p-card-header {
     padding: 1rem 1.5rem 0.5rem 1.5rem;
@@ -35,11 +36,6 @@
 
   ::ng-deep .p-card-body {
     padding: 0.5rem 1.5rem 1.5rem 1.5rem;
-  }
-
-  ::ng-deep .p-card {
-    background-color: $fg-dark-color;
-    border-radius: inherit;
   }
 }
 

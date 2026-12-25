@@ -87,9 +87,12 @@
       scrollHeight="40vh"
       appendTo="body"
       ariaLabel="Semester"
+      placeholder="Any semester"
+      [autoOptionFocus]="true"
+      [highlightOnSelect]="false"
     >
       <ng-template pTemplate="selectedItems" let-value>{{
-        phrase(value, 'Any semester')
+        phrase(value)
       }}</ng-template>
     </p-multiselect>
     <p-multiselect
@@ -102,9 +105,12 @@
       scrollHeight="40vh"
       appendTo="body"
       ariaLabel="Campus"
+      placeholder="Any campus"
+      [autoOptionFocus]="true"
+      [highlightOnSelect]="false"
     >
       <ng-template pTemplate="selectedItems" let-value>{{
-        phrase(value, 'Any campus')
+        phrase(value)
       }}</ng-template>
     </p-multiselect>
 
@@ -160,6 +166,7 @@
           id="sortByDropdown"
           [options]="sortOptions"
           [(ngModel)]="filterData.sort"
+          [autoOptionFocus]="true"
           placeholder="Sort By"
           ariaLabel="Sort units by"
           variant="filled"

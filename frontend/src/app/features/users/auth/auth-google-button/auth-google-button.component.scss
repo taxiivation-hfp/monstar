@@ -2,6 +2,7 @@
 
 // The primeng modified google button
 :host ::ng-deep .google-custom-btn {
+  gap: 0;
   background: $bg-dark-color;
   color: white;
   border: 1px solid #747775;

@@ -30,6 +30,7 @@
         [(ngModel)]="statusFilter"
         optionLabel="label"
         optionValue="value"
+        [autoOptionFocus]="true"
         (onChange)="applyFilters()"
         styleClass="filter-dropdown"
       ></p-select>
@@ -38,6 +39,7 @@
         [(ngModel)]="roleTypeFilter"
         optionLabel="label"
         optionValue="value"
+        [autoOptionFocus]="true"
         (onChange)="applyFilters()"
         styleClass="filter-dropdown"
       ></p-select>

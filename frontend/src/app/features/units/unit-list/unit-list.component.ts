@@ -153,8 +153,8 @@ export class UnitListComponent implements OnInit, OnDestroy {
   }
 
   /** A picker's words in the sentence: the first pick, then how many more. */
-  phrase(picked: string[] | null, none: string) {
-    if (!picked?.length) return none;
+  phrase(picked: string[] | null) {
+    if (!picked?.length) return '';
     return picked.length > 1 ? `${picked[0]} +${picked.length - 1}` : picked[0];
   }
 
