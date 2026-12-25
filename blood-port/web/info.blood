@@ -1,0 +1,205 @@
+/// About, terms, privacy, changelog and the error page. Ported from features/info/**.
+namespace monstar.web
+
+priv const CONTRIBUTORS_URL: str = "https://api.github.com/repos/wiredmonash/monstar/contributors"
+priv const CONTRIBUTORS_TTL: u64 = 3600
+
+/// A contributor as GitHub's API returns it. Only the fallback list has a `name`.
+@derive(std.Json, Eq, Show)
+pub struct Contributor {
+    pub login: str,
+    pub name: Option<str> = .None,
+    pub avatar_url: str,
+    pub contributions: i64,
+    pub html_url: str,
+    @std.Json(rename: "type") pub kind: str = "User",
+}
+
+priv fn known(login: str, name: str, contributions: i64) -> Contributor {
+    Contributor {
+        login: login.clone(),
+        name: .Some(name.clone()),
+        avatar_url: "https://avatars.githubusercontent.com/u/$login",
+        contributions,
+        html_url: "https://github.com/$login",
+    }
+}
+
+priv fn fallback_contributors() -> Vec<Contributor> {
+    [
+        known("jenul-ferdinand", "Jenul Ferdinand", 150),
+        known("Rikidink", "Ricky Zhang", 45),
+        known("dlnphng", "Phuong Do", 32),
+        known("neviskawatra", "Nevis Kawatra", 28),
+    ]
+}
+
+/// The repository's ten top people. Cached for an hour, since GitHub limits anonymous callers; a
+/// failure answers a fixed list, which is not cached.
+pub fn contributors() -> Vec<Contributor> needs { http.Client, monstar.cache.Cache } {
+    if monstar.cache.get_as<Vec<Contributor>>("github:contributors") is .Some(hit) { return hit }
+    let all: Vec<Contributor> = try {
+        let req = http.ClientRequest.get(CONTRIBUTORS_URL)
+            .with_header("Accept", "application/vnd.github+json")?
+            .with_header("User-Agent", "monstar")?
+            .with_timeout(http.ClientTimeout { connect_ms: 3_000, headers_ms: 5_000, total_ms: 5_000, idle_ms: 5_000 })
+        http.Client.execute(req)?.filter_status_ok()?.json<Vec<Contributor>>()?
+    } catch { _ => return fallback_contributors() }
+    if all.len() == 0 { return fallback_contributors() }
+    let people: Vec<Contributor> = []
+    for c in all {
+        if c.kind == "User" && people.len() < 10 { people.push(c.clone()) }
+    }
+    people.sort_by { a, b => b.contributions.cmp(a.contributions) }
+    monstar.cache.Cache.put("github:contributors", std.json.encode(people), CONTRIBUTORS_TTL)
+    people
+}
+
+/// `n` of `total` in tenths of a percent, rounded.
+priv fn per_mille(n: i64, total: i64) -> i64 {
+    if total == 0 { 0 } else { (n * 1000 + total / 2) / total }
+}
+
+priv fn bar_colour(share: i64) -> str {
+    if share >= 400 { return "#28a745" }
+    if share >= 200 { return "#17a2b8" }
+    if share >= 100 { return "#ffc107" }
+    "#6c757d"
+}
+
+priv fn person(mut b: http.HtmlBuf, c: Contributor, total: i64) {
+    let share = per_mille(c.contributions, total)
+    let percent = "${share / 10}.${share % 10}%"
+    b.raw(r#"<a class="person" target="_blank""#)
+    let _ = b.attr_url("href", c.html_url)
+    b.raw("><header><img alt=\"\" loading=\"lazy\"")
+    let _ = b.attr_url("src", c.avatar_url)
+    b.raw("><div><h3>")
+    b.text(c.name.clone() ?? c.login.clone())
+    b.raw("</h3><span>@")
+    b.text(c.login)
+    b.raw("</span></div></header><p><b>")
+    b.i64(c.contributions)
+    b.raw("</b><span>")
+    b.text(percent)
+    b.raw(r#"</span></p><div class="bar"><i"#)
+    let _ = b.attr("style", "width:$percent;background:${bar_colour(share)}")
+    b.raw("></i></div></a>")
+}
+
+/// `/about`: who built MonSTAR.
+pub fn about_page(viewer: Option<Viewer>) -> http.Response needs { http.Client, monstar.cache.Cache } {
+    let people = contributors()
+    let total: i64 = 0
+    for c in people { total += c.contributions }
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<div class="page"><section class="panel"><h1>MonSTAR Project Contributions</h1><div class="summary"><span>Total Contributors<b>"#)
+    b.u64(people.len())
+    b.raw("</b></span><span>Total Contributions<b>")
+    b.i64(total)
+    b.raw(r#"</b></span></div><div class="people">"#)
+    for c in people { person(mut b, c, total) }
+    b.raw(r#"</div><div class="center">"#)
+    link_button(mut b, "https://github.com/wiredmonash/monstar", ICON_GITHUB, "View Repository")
+    b.raw("</div></section>")
+    b.raw(MENTIONS)
+    b.raw("</div>")
+    render(200, Page { path: "/about", viewer: viewer.clone() }, b.finish())
+}
+
+priv const MENTIONS: str = r#"<section class="panel"><h1>Honourable Mentions</h1><div class="box"><h2>Sai Kumar Murali Krishnan</h2><p>Contributed the <a href="https://github.com/saikumarmk/monash-handbook-scraper" target="_blank">monash-handbook-scraper</a>, a vital tool for gathering information about all Monash University units for our database.</p></div><div class="box"><h2>Muskan Verma</h2><p>Initial project contributor who designed our initial draft UI/UX.</p></div></section>"#
+
+/// `/terms-and-conditions`.
+pub fn terms_page(viewer: Option<Viewer>) -> http.Response { legal(TERMS_HTML, "/terms-and-conditions", viewer) }
+
+/// `/privacy`.
+pub fn privacy_page(viewer: Option<Viewer>) -> http.Response { legal(PRIVACY_HTML, "/privacy", viewer) }
+
+/// `html` must be a constant: it is written as it stands.
+priv fn legal(html: str, path: str, viewer: Option<Viewer>) -> http.Response {
+    let b = http.HtmlBuf.new()
+    b.raw(html)
+    render(200, Page { path: path.clone(), viewer: viewer.clone() }, b.finish())
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ChangelogEntry {
+    pub month: Option<i64> = .None,
+    pub month_start: Option<i64> = .None,
+    pub month_end: Option<i64> = .None,
+    /// Category to its lines, in the file's order.
+    pub content: Map<str, Vec<str>>,
+}
+
+@derive(std.Json)
+pub struct ChangelogYear {
+    pub year: i64,
+    pub entries: Vec<ChangelogEntry>,
+}
+
+@derive(std.Json)
+pub struct Changelog {
+    pub records: Vec<ChangelogYear>,
+}
+
+priv const MONTHS: [str; 12] = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+
+priv fn month_name(m: i64) -> str {
+    if m >= 1 && m <= 12 { MONTHS[(m - 1).to_u64()].clone() } else { "" }
+}
+
+/// `April – May 2025`, `July 2026`, or nothing for an entry without a month.
+pub fn month_header(e: ChangelogEntry, year: i64) -> str {
+    if e.month_start is .Some(from) && e.month_end is .Some(to) {
+        return "${month_name(from)} – ${month_name(to)} $year"
+    }
+    if e.month is .Some(m) { "${month_name(m)} $year" } else { "" }
+}
+
+/// `/changelog`.
+pub fn changelog_page(viewer: Option<Viewer>) -> http.Response {
+    let log = std.json.decode<Changelog>(CHANGELOG_JSON) ?? Changelog { records: [] }
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<div class="page"><section class="panel"><h1>Changelog</h1><ol class="timeline">"#)
+    for y in log.records {
+        for e in y.entries {
+            b.raw("<li><h2>")
+            b.text(month_header(e, y.year))
+            b.raw("</h2>")
+            for category in e.content.keys_view() {
+                b.raw("<h3>")
+                b.text(category)
+                b.raw("</h3><ul>")
+                let lines: Vec<str> = e.content.get(category) ?? []
+                for line in lines {
+                    b.raw("<li>")
+                    b.text(line)
+                    b.raw("</li>")
+                }
+                b.raw("</ul>")
+            }
+            b.raw("</li>")
+        }
+    }
+    b.raw("</ol></section></div>")
+    render(200, Page { path: "/changelog", viewer: viewer.clone() }, b.finish())
+}
+
+/// An error as a page: the original's card for a 404, and the message for any other status.
+pub fn error_page(status: u16, message: str, viewer: Option<Viewer>) -> http.Response {
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<div class="lost">"#)
+    b.raw(SKULL)
+    b.raw("<div><h2>")
+    b.text(if status == 404 { "404 Not Found" } else { "$status" })
+    b.raw("</h2><p>")
+    b.text(if status == 404 { "Where did you end up?" } else { message.clone() })
+    b.raw(r#"</p><a class="btn" href="/">Go Home</a></div></div>"#)
+    render(status, Page { path: "/404", viewer: viewer.clone() }, b.finish())
+}
+
+priv const SKULL: str = r##"<svg class="emoji" viewBox="0 0 32 32" aria-hidden="true" fill="none"><path fill="#9B9B9B" d="M16.028 1c-8.282 0-15 6.715-15 14.995 0 2.773.762 4.743 2.286 6.033 1.262 1.067 2.919 1.554 4.714 1.785V28c0 1.652 1.348 2.999 3 2.999a3 3 0 0 0 2.5-1.345 3 3 0 0 0 2.5 1.345 3 3 0 0 0 2.5-1.345 3 3 0 0 0 2.5 1.345c1.652 0 3-1.347 3-3v-4.189c1.794-.234 3.451-.72 4.713-1.787 1.524-1.288 2.287-3.256 2.287-6.029 0-8.28-6.718-14.995-15-14.995"/><path fill="#fff" d="M16.028 2c-7.73 0-14 6.268-14 13.995 0 5.178 2.82 6.568 7 6.918V28c0 1.1.9 1.999 2 1.999s2-.9 2-2v-2.508a.5.5 0 1 1 1 0V28c0 1.1.9 1.999 2 1.999s2-.9 2-2v-2.508a.5.5 0 1 1 1 0V28c0 1.1.9 1.999 2 1.999s2-.9 2-2v-5.087c4.18-.36 7-1.74 7-6.918 0-7.727-6.27-13.995-14-13.995"/><path fill="#402A32" d="M14 16.762C14 19.392 11.987 20 9.5 20S5 19.393 5 16.762 7.013 12 9.5 12s4.5 2.13 4.5 4.762M27 16.762C27 19.392 24.987 20 22.5 20s-4.5-.607-4.5-3.238S20.013 12 22.5 12s4.5 2.13 4.5 4.762M15.01 21.97h1.97c.5 0 .85-.49.68-.96l-.37-1.08c-.19-.56-.71-.93-1.3-.93s-1.12.38-1.31.93l-.36 1.08c-.16.47.19.96.69.96"/></svg>"##

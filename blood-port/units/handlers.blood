@@ -1,0 +1,119 @@
+/// `/api/v2/units`. Ported from units.v2.routes.ts, unit.controller.ts and unit.service.ts.
+namespace monstar.units
+
+/// Route table; `handle` takes the index into it.
+pub fn routes() -> Vec<http.Endpoint> {
+    [
+        http.get_route("/api/v2/units"),
+        http.get_route("/api/v2/units/popular"),
+        http.get_route("/api/v2/units/filter"),
+        http.get_route("/api/v2/units/{unitCode}"),
+        http.get_route("/api/v2/units/{unitCode}/required-by"),
+        http.put_route("/api/v2/units/update/{unitCode}"),
+    ]
+}
+
+priv fn number(pairs: Vec<(str, str)>, key: str, fallback: i64) -> i64 {
+    let .Some(raw) = monstar.query_first(pairs, key) else { return fallback }
+    let n = std.num.parse_i64(raw) ?? fallback
+    if n < 0 { fallback } else { n }
+}
+
+/// The list filter a query string asks for, or the answer to an invalid sort.
+pub fn filter_of(req: http.Request) -> Filter fails { monstar.Fail } {
+    let q = monstar.query_pairs(req)
+    let sort_name = monstar.query_first(q, "sort") ?? "Alphabetic"
+    let .Some(sort) = Sort.parse(sort_name) else {
+        fail monstar.bad_request("Invalid sort options: $sort_name. Must be one of: Alphabetic, Most Reviews, Highest Overall, or Lowest Overall")
+    }
+    let level: Vec<i64> = [std.num.parse_i64(x) ?? -1 for x in monstar.query_all(q, "level")]
+    Filter {
+        search: monstar.query_first(q, "search") ?? "",
+        faculty: monstar.query_all(q, "faculty"),
+        semesters: monstar.query_all(q, "semesters"),
+        campuses: monstar.query_all(q, "campuses"),
+        level,
+        show_reviewed: (monstar.query_first(q, "showReviewed") ?? "") == "true",
+        show_unreviewed: (monstar.query_first(q, "showUnreviewed") ?? "") == "true",
+        hide_no_offerings: (monstar.query_first(q, "hideNoOfferings") ?? "") == "true",
+        sort,
+        offset: number(q, "offset", 0),
+        limit: number(q, "limit", 10),
+    }
+}
+
+/// The unit, or the 404 every caller answers.
+pub fn fetch_by_code(code: str) -> Unit needs { sql.Db } fails { monstar.Fail, sql.Error } {
+    let .Some(u) = find_by_code(code)? else { fail monstar.not_found("Unit not found") }
+    u
+}
+
+pub fn fetch_required_by(code: str) -> Vec<Unit> needs { sql.Db } fails { monstar.Fail, sql.Error } {
+    let _ = fetch_by_code(code)?
+    find_required_by(code)?
+}
+
+/// The part of a review the popular list shows.
+@derive(std.Json, sql.Row)
+@std.Json(rename_all: "camelCase")
+priv struct ReviewSummary {
+    @std.Json(rename: "_id") id: str,
+    title: str,
+    description: str,
+    overall_rating: f64,
+    relevancy_rating: f64,
+    faculty_rating: f64,
+    content_rating: f64,
+    likes: i64,
+    dislikes: i64,
+}
+
+priv fn review_summaries(unit_id: str) -> str needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT id, title, description, overall AS overall_rating, relevancy AS relevancy_rating, faculty AS faculty_rating, content AS content_rating, likes, dislikes FROM reviews WHERE unit_id = $unit_id ORDER BY created_at, id".query_as<ReviewSummary>()?
+    std.json.encode(rows)
+}
+
+/// The ten most reviewed units, cached for a week.
+pub fn fetch_popular() -> Vec<Unit> needs { sql.Db, monstar.cache.Cache } fails { sql.Error } {
+    if monstar.cache.get_as<Vec<Unit>>("units:popular") is .Some(hit) { return hit }
+    let units = find_most_reviewed(10)?
+    for i in 0..units.len() { units[i].reviews = review_summaries(units[i].id)? }
+    monstar.cache.Cache.put("units:popular", std.json.encode(units), monstar.cache.POPULAR_UNITS_TTL)
+    units
+}
+
+pub fn handle(route: u32, req: http.Request) -> http.Response
+    needs { sql.Db, monstar.cache.Cache, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    match route {
+        0 => {
+            let _ = monstar.require_admin(req)?
+            let units = find_all()?
+            for i in 0..units.len() { units[i].reviews = monstar.reviews.reviews_json(units[i].id, false)? }
+            http.Response.json(200, units)
+        }
+        1 => http.Response.json(200, fetch_popular()?),
+        2 => {
+            let page = find_page(filter_of(req)?)?
+            if page.units.len() == 0 { return monstar.error_response(404, "No units match the given query") }
+            http.Response.json(200, page)
+        }
+        3 => {
+            let q = monstar.query_pairs(req)
+            let u = fetch_by_code(monstar.path_param(req, 0))?
+            if monstar.query_first(q, "populateReviews") is .Some(_) {
+                let with_author = monstar.query_first(q, "populateReviewsAuthor") is .Some(_)
+                u.reviews = monstar.reviews.reviews_json(u.id, with_author)?
+            }
+            http.Response.json(200, u)
+        }
+        4 => http.Response.json(200, fetch_required_by(monstar.path_param(req, 0))?),
+        5 => {
+            let _ = monstar.require_admin(req)?
+            let _ = update_unit(monstar.path_param(req, 0), json_body(req)?)?
+            http.Response.no_content()
+        }
+        _ => http.Response.status(404),
+    }
+}

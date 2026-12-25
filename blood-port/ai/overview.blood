@@ -1,0 +1,90 @@
+/// AI overviews of units. Ported from aiOverview.service.ts.
+namespace monstar.ai
+
+priv const DEFAULT_MODEL: str = "gemini-1.5-flash"
+priv const MAX_REVIEW_SAMPLES: i64 = 15
+/// Roughly a semester.
+priv const MIN_REGENERATION_MS: i64 = 10_368_000_000
+
+/// Pause between units when the caller names none.
+pub const DEFAULT_DELAY_MS: i64 = 500
+
+/// What happened to one unit: `updated` with a summary, or `skipped` or `error` with a reason.
+@derive(std.Json, Eq, Show)
+pub struct Outcome {
+    pub status: str,
+    @std.Json(omit_empty: true) pub reason: Option<str> = .None,
+    @std.Json(omit_empty: true) pub summary: Option<str> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+pub struct Totals {
+    pub processed: i64,
+    pub updated: i64,
+}
+
+priv fn skipped(reason: str) -> Outcome { Outcome { status: "skipped", reason: .Some(reason.clone()) } }
+
+priv fn broken(reason: str) -> Outcome { Outcome { status: "error", reason: .Some(reason.clone()) } }
+
+/// Whether `u` needs a new overview: none yet, a different number of reviews, or 120 days old.
+pub fn should_generate(u: monstar.units.Unit, force: bool, now_ms: i64) -> bool {
+    if force { return true }
+    if u.ai_overview is .Some(ai) {
+        if ai.summary.len() == 0 || ai.generated_at.len() == 0 { return true }
+        if ai.total_reviews_considered != u.review_count { return true }
+        let made = std.time.parse_rfc3339(ai.generated_at) catch { _ => return false }
+        return now_ms - made.ns / 1_000_000 >= MIN_REGENERATION_MS
+    }
+    true
+}
+
+/// Asks Gemini for an overview of `u` and stores it, unless the stored one is still fresh.
+pub fn generate_for_unit(u: monstar.units.Unit, force: bool) -> Outcome
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock }
+    fails { sql.Error }
+{
+    if u.review_count == 0 { return skipped("no-reviews") }
+    let now = monstar.now_ms()
+    if !should_generate(u, force, now) { return skipped("fresh") }
+    let .Some(api_key) = monstar.Config.setting("GEMINI_API_KEY") else { return skipped("no-client") }
+    let model = monstar.Config.setting("GEMINI_MODEL") ?? DEFAULT_MODEL
+
+    let samples = sql"SELECT title, semester, year, grade, overall, relevancy, faculty, content, description FROM reviews WHERE unit_id = ${u.id} ORDER BY created_at DESC, id DESC LIMIT $MAX_REVIEW_SAMPLES".query_as<Sample>()?
+    if samples.len() == 0 { return skipped("no-reviews") }
+
+    let text = generate(build_prompt(u, samples, u.review_count), model, api_key) catch {
+        _ => return broken("gemini-error"),
+    }
+    if text.len() == 0 { return broken("empty-response") }
+
+    let summary = text.trim()
+    let stored = std.json.encode(monstar.units.AiOverview {
+        summary: summary.clone(),
+        generated_at: monstar.iso_ms(now),
+        model: model.clone(),
+        total_reviews_considered: u.review_count,
+        review_sample_size: samples.len().to_i64(),
+    })
+    let _ = sql"UPDATE units SET ai_overview = $stored WHERE id = ${u.id}".exec()?
+    Outcome { status: "updated", summary: .Some(summary) }
+}
+
+@derive(sql.Row)
+priv struct ReviewedUnit { id: str }
+
+/// Runs `generate_for_unit` over every reviewed unit, waiting `delay_ms` after each.
+pub fn generate_for_all(force: bool, delay_ms: i64) -> Totals
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock }
+    fails { sql.Error }
+{
+    let ids = sql"SELECT id FROM units WHERE id IN (SELECT unit_id FROM reviews) ORDER BY unit_code".query_as<ReviewedUnit>()?
+    let updated: i64 = 0
+    for row in ids {
+        if monstar.units.find_by_id(row.id)? is .Some(u) {
+            if generate_for_unit(u, force)?.status == "updated" { updated += 1 }
+        }
+        if delay_ms > 0 { std.time.sleep(std.time.millis(delay_ms)) }
+    }
+    Totals { processed: ids.len().to_i64(), updated }
+}

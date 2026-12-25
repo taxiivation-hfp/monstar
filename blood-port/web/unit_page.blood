@@ -1,0 +1,309 @@
+/// `/unit/{unitcode}`: a unit, its ratings and its reviews. Ported from unit-overview/**,
+/// unit-json-ld.ts and unit-overview.seo.ts.
+namespace monstar.web
+
+/// The `sort` values of the reviews and their names; the first is the default.
+priv const REVIEW_SORTS: [(str, str); 6] = [
+    ("most-likes", "Most liked"),
+    ("most-dislikes", "Most disliked"),
+    ("recent", "Recent"),
+    ("oldest", "Oldest"),
+    ("highest-rating", "Highest"),
+    ("lowest-rating", "Lowest"),
+]
+
+priv fn tenths(x: f64) -> i64 { (x * 10.0).round().to_i64() }
+
+priv fn net_likes(r: monstar.reviews.ReviewRow) -> i64 { r.likes - r.dislikes }
+
+/// Sorts `rows`, given oldest first, by the sort named `by`. Equal reviews stay in that order.
+pub fn sort_reviews(mut rows: Vec<monstar.reviews.ReviewRow>, by: str) {
+    if by == "oldest" { return }
+    if by == "recent" {
+        rows.sort_by { a, b => b.created_at.cmp(a.created_at) }
+    } else if by == "highest-rating" {
+        rows.sort_by { a, b => tenths(b.overall).cmp(tenths(a.overall)) }
+    } else if by == "lowest-rating" {
+        rows.sort_by { a, b => tenths(a.overall).cmp(tenths(b.overall)) }
+    } else if by == "most-dislikes" {
+        rows.sort_by { a, b => net_likes(a).cmp(net_likes(b)) }
+    } else {
+        rows.sort_by { a, b => net_likes(b).cmp(net_likes(a)) }
+    }
+}
+
+@derive(std.Json)
+priv struct LdNamed {
+    @std.Json(rename: "@type") kind: str,
+    name: str,
+    @std.Json(rename: "sameAs", omit_empty: true) same_as: str = "",
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct LdRating {
+    @std.Json(rename: "@type") kind: str,
+    rating_value: f64,
+    best_rating: i64 = 5,
+    worst_rating: i64 = 0,
+    @std.Json(omit_empty: true) review_count: Option<i64> = .None,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct LdReview {
+    @std.Json(rename: "@type") kind: str,
+    name: str,
+    review_body: str,
+    date_published: str,
+    author: LdNamed,
+    review_rating: LdRating,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct LdCourse {
+    @std.Json(rename: "@context") context: str,
+    @std.Json(rename: "@type") kind: str,
+    name: str,
+    course_code: str,
+    @std.Json(omit_empty: true) description: str,
+    url: str,
+    provider: LdNamed,
+    @std.Json(omit_empty: true) aggregate_rating: Option<LdRating>,
+    @std.Json(omit_empty: true) review: Vec<LdReview>,
+}
+
+/// `json` as a JSON-LD script tag. No `<` is left in it, so no value can close the tag.
+priv fn ld_script(json: str) -> str {
+    let safe = json.replace("<", "\\u003c")
+    "<script type=\"application/ld+json\">$safe</script>"
+}
+
+/// The schema.org course of `u` with the reviews `rows`.
+priv fn unit_ld(u: monstar.units.Unit, rows: Vec<monstar.reviews.ReviewRow>) -> str {
+    let code = std.text.upper(u.unit_code)
+    let review: Vec<LdReview> = []
+    for r in rows {
+        let author = if r.username is .Some(n) { n.clone() } else { "Anonymous" }
+        review.push(LdReview {
+            kind: "Review",
+            name: r.title.clone(),
+            review_body: r.description.clone(),
+            date_published: std.time.format_civil(std.time.utc(std.time.Timestamp { ns: r.created_at * 1_000_000 }), "%Y-%m-%d"),
+            author: LdNamed { kind: "Person", name: author },
+            review_rating: LdRating { kind: "Rating", rating_value: r.overall },
+        })
+    }
+    let aggregate_rating: Option<LdRating> = if rows.len() > 0 {
+        .Some(LdRating {
+            kind: "AggregateRating",
+            rating_value: (u.avg_overall_rating * 10.0).round() / 10.0,
+            review_count: .Some(rows.len().to_i64()),
+        })
+    } else { .None }
+    ld_script(std.json.encode(LdCourse {
+        context: "https://schema.org",
+        kind: "Course",
+        name: "$code - ${u.name}",
+        course_code: code,
+        description: u.description.clone(),
+        url: "$SITE_URL${unit_path(u.unit_code)}",
+        provider: LdNamed { kind: "CollegeOrUniversity", name: "Monash University", same_as: "https://www.monash.edu" },
+        aggregate_rating,
+        review,
+    }))
+}
+
+/// `2 March 2026` for an RFC 3339 time, or nothing when it isn't one.
+priv fn long_date(iso: str) -> str {
+    let .Some(t) = (try std.time.parse_rfc3339(iso)).ok() else { return "" }
+    std.time.format_civil(std.time.utc(t), "%e %B %Y").trim().clone()
+}
+
+/// A ring filled to `rating` out of five.
+priv fn ring(mut b: http.HtmlBuf, label: str, hint: str, rating: f64) {
+    b.raw(r#"<div class="ring""#)
+    let _ = b.attr("title", hint)
+    let _ = b.attr("style", "--fill:${tenths(rating) * 2}%")
+    b.raw("><b>")
+    b.text(one_decimal(rating))
+    b.raw("</b><span>")
+    b.text(label)
+    b.raw("</span></div>")
+}
+
+priv fn unit_header(mut b: http.HtmlBuf, u: monstar.units.Unit, mapped: bool) {
+    let year = if u.handbook_year is .Some(y) { "$y" } else { "current" }
+    b.raw(r#"<header class="unit-head"><div><h1><a target="_blank" title="Handbook""#)
+    let _ = b.attr_url("href", "https://handbook.monash.edu/$year/units/${u.unit_code}")
+    b.raw(">")
+    b.text(std.text.upper(u.unit_code))
+    icon(mut b, ICON_ARROW_UP_RIGHT)
+    b.raw("</a></h1><p>")
+    b.text(u.name)
+    b.raw("</p>")
+    if u.discontinued { b.raw("<p>No longer in the handbook.</p>") }
+    b.raw(r#"<div class="overall"><b>"#)
+    b.text(one_decimal(u.avg_overall_rating))
+    b.raw("</b> out of 5")
+    stars(mut b, u.avg_overall_rating)
+    b.raw("<span>")
+    b.text(if u.review_count == 0 { "No reviews" } else if u.review_count == 1 { "1 review" } else { "${u.review_count} reviews" })
+    b.raw(r#"</span></div></div><div class="rings">"#)
+    ring(mut b, "Enjoyment", "How much enjoyment you get out of this unit", u.avg_content_rating)
+    ring(mut b, "Simplicity", "How easy it is to manage the workload of this unit", u.avg_faculty_rating)
+    ring(mut b, "Usefulness", "How useful is the content for your future career or studies", u.avg_relevancy_rating)
+    b.raw("</div>")
+    if mapped {
+        let map = "/map/"
+        std.url.encode_component(mut map, u.unit_code)
+        link_button(mut b, map, ICON_COMPASS, "Map")
+    }
+    b.raw("</header>")
+}
+
+/// One line of a `dl`.
+priv fn dl_line(mut b: http.HtmlBuf, name: str, value: str) {
+    b.raw("<dt>")
+    b.text(name)
+    b.raw("</dt><dd>")
+    b.text(value)
+    b.raw("</dd>")
+}
+
+/// A line of requisite rules: the units of each, after how many of them it takes.
+priv fn rules(mut b: http.HtmlBuf, name: str, list: Vec<monstar.units.Requisite>) {
+    if list.len() == 0 { return }
+    b.raw("<dt>")
+    b.text(name)
+    b.raw("</dt>")
+    for rule in list {
+        b.raw("<dd>")
+        if rule.num_req is .Some(n) && n < rule.units.len().to_i64() { b.text("$n of ") }
+        for code in rule.units { code_link(mut b, code) }
+        b.raw("</dd>")
+    }
+}
+
+priv fn unit_facts(mut b: http.HtmlBuf, u: monstar.units.Unit) {
+    b.raw(r#"<section class="card">"#)
+    if u.description.len() > 0 {
+        b.raw(r#"<p class="prose">"#)
+        linked_text(mut b, u.description)
+        b.raw("</p>")
+    }
+    b.raw("<dl>")
+    dl_line(mut b, "Level", "${u.level}")
+    dl_line(mut b, "Credit points", "${u.credit_points}")
+    dl_line(mut b, "School", u.school)
+    if u.sca_band.len() > 0 { dl_line(mut b, "SCA band", u.sca_band) }
+    if u.offerings.len() > 0 {
+        b.raw(r#"<dt>Offered</dt><dd class="wrap">"#)
+        for place in locations_of(u.offerings) { chip(mut b, "chip place", "", place) }
+        for short in short_period_names(u.offerings) { chip(mut b, "chip period", full_period_name(short), short) }
+        b.raw("</dd>")
+    }
+    rules(mut b, "Prerequisites", u.requisites.prerequisites)
+    rules(mut b, "Corequisites", u.requisites.corequisites)
+    if u.requisites.prohibitions.len() > 0 {
+        b.raw("<dt>Prohibitions</dt><dd>")
+        for code in u.requisites.prohibitions { code_link(mut b, code) }
+        b.raw("</dd>")
+    }
+    if u.requisites.cp_required > 0 { dl_line(mut b, "Needs", "${u.requisites.cp_required} credit points") }
+    if u.requisites.permission { dl_line(mut b, "Needs", "Permission") }
+    b.raw("</dl></section>")
+}
+
+priv fn ai_overview(mut b: http.HtmlBuf, u: monstar.units.Unit) {
+    if u.ai_overview is .Some(o) {
+        if o.summary.trim().len() == 0 { return }
+        b.raw(r#"<section class="card ai"><h2>"#)
+        icon(mut b, ICON_SPARK)
+        b.raw(r#"AI Overview</h2><p class="prose">"#)
+        linked_text(mut b, o.summary)
+        b.raw("</p><small>")
+        let date = long_date(o.generated_at)
+        if date.len() > 0 { b.text("Generated $date ") }
+        b.text(o.model.replace("-", " "))
+        b.raw("</small></section>")
+    }
+}
+
+priv fn sort_links(mut b: http.HtmlBuf, code: str, by: str) {
+    b.raw(r#"<nav class="segments" aria-label="Sort">"#)
+    for i in 0..REVIEW_SORTS.len() {
+        let on = REVIEW_SORTS[i].0 == by
+        page_link(mut b, "${unit_path(code)}?sort=${REVIEW_SORTS[i].0}#reviews", REVIEW_SORTS[i].1, REVIEW_SORTS[i].1, on)
+    }
+    b.raw("</nav>")
+}
+
+/// The page of unit `code`. An unknown code is a 404, and an unknown `sort` is the default one.
+pub fn unit_page(req: http.Request, code: str, viewer: Option<Viewer>) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let u = monstar.units.fetch_by_code(code)?
+    let rows = monstar.reviews.find_rows(sql"WHERE r.unit_id = ${u.id} ORDER BY r.created_at, r.id")?
+    // A review whose author is gone is not shown.
+    rows.retain(|r: monstar.reviews.ReviewRow| -> bool { r.author_found is .Some(_) })
+    let head = unit_ld(u, rows)
+
+    let asked = monstar.query_first(monstar.query_pairs(req), "sort") ?? ""
+    let by = REVIEW_SORTS[0].0.clone()
+    for i in 0..REVIEW_SORTS.len() {
+        if REVIEW_SORTS[i].0 == asked { by = asked.clone() }
+    }
+    sort_reviews(mut rows, by)
+
+    let reader: Option<monstar.users.User> = if viewer is .Some(v) { monstar.users.find_user(v.id)? } else { .None }
+    let reviewed = false
+    if reader is .Some(me) {
+        for r in rows {
+            if r.author_id == me.id { reviewed = true }
+        }
+    }
+    let mapped = prerequisite_codes(u).len() > 0 || monstar.units.fetch_required_by(u.unit_code)?.len() > 0
+    let key = form_key(req)?
+
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<div class="unit-page">"#)
+    unit_header(mut b, u, mapped)
+    ai_overview(mut b, u)
+    unit_facts(mut b, u)
+    b.raw(r#"<section id="reviews"><div class="review-bar">"#)
+    if rows.len() > 1 { sort_links(mut b, u.unit_code, by) }
+    if reader is .None {
+        link_button(mut b, "/auth", ICON_SIGN_IN, "Review")
+    } else if !reviewed {
+        b.raw(r#"<details class="fold wide"><summary class="btn">"#)
+        icon(mut b, ICON_EDIT)
+        b.raw("Review</summary>")
+        review_form(mut b, "${unit_path(u.unit_code)}/review", key.token, .None)
+        b.raw("</details>")
+    }
+    b.raw("</div>")
+    for r in rows { review_card(mut b, r, u.unit_code, false, reader, key.token) }
+    b.raw(r#"<p class="end">"#)
+    b.raw(if rows.len() > 0 { "That's all the reviews..." } else { "No reviews for this unit..." })
+    if !reviewed { b.raw("<br>Have you done this unit? You should write a review!") }
+    b.raw("</p></section></div>")
+
+    let big = std.text.upper(u.unit_code)
+    let n = u.review_count
+    let page = render(200, Page {
+        title: "$big (${u.name}) Student Reviews at Monash University",
+        description: "Read $n student reviews for $big (${u.name}) at Monash University. See ratings, difficulty level, and student experiences.",
+        keywords: "$big, ${u.name}, Monash, Monash Uni, Monash University, unit reviews, student reviews, MonSTAR, $big reviews, $big difficulty, $big ratings, $big monstar",
+        og_description: "See what students think about $big. Average rating: ${one_decimal(u.avg_overall_rating)}/5 from $n reviews.",
+        path: unit_path(u.unit_code),
+        viewer: viewer.clone(),
+        csrf: key.token.clone(),
+        head,
+    }, b.finish())
+    // A guest's page has no form.
+    if reader is .None { return page }
+    with_form_key(move page, key)
+}

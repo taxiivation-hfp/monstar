@@ -1,0 +1,95 @@
+/// The prompt for an overview: instructions, then the unit and a sample of its reviews as XML.
+/// Ported from aiOverview.service.ts.
+namespace monstar.ai
+
+priv const MAX_REVIEW_TEXT_LENGTH: u64 = 800
+
+/// A review as the prompt shows it.
+@derive(sql.Row)
+pub struct Sample {
+    pub title: str,
+    pub semester: str,
+    pub year: i64,
+    pub grade: Option<str>,
+    pub overall: f64,
+    pub relevancy: f64,
+    pub faculty: f64,
+    pub content: f64,
+    pub description: str,
+}
+
+/// `text` with XML's five special characters escaped.
+pub fn escape_xml(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+}
+
+/// The first `max` UTF-16 units of `text`, the way JavaScript counts, and `...` when some are cut.
+priv fn clip(text: str, max: u64) -> str {
+    let units: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        // Bytes 0x80 to 0xBF continue a character; four-byte ones take two units.
+        if b >= 128 && b < 192 { continue }
+        units += if b >= 240 { 2 } else { 1 }
+        if units > max {
+            let head: view str = text[0..i]
+            return "$head..."
+        }
+    }
+    text.clone()
+}
+
+/// Review text for the prompt: cut to length, whitespace runs made one space, escaped.
+pub fn sanitise_body(text: str) -> str {
+    let flat = clip(text, MAX_REVIEW_TEXT_LENGTH).replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    let words: Vec<str> = []
+    for w in flat.split(" ") {
+        if w.len() > 0 { words.push(w.clone()) }
+    }
+    escape_xml(std.text.join(words, " "))
+}
+
+/// `x` the way JavaScript prints a rating: no point for a whole number.
+priv fn plain_number(x: f64) -> str {
+    let out = ""
+    out.push_f64_trimmed(x, 6)
+    out
+}
+
+priv fn push_review(mut out: str, r: Sample) {
+    let grade = r.grade ?? ""
+    out.push("    <review>\n")
+    out.push("      <title>${escape_xml(r.title)}</title>\n")
+    out.push("      <semester>${escape_xml(r.semester)}</semester>\n")
+    out.push("      <year>${r.year}</year>\n")
+    out.push("      <grade>${escape_xml(grade)}</grade>\n")
+    out.push("      <overall>${plain_number(r.overall)}</overall>\n")
+    out.push("      <enjoyment>${plain_number(r.content)}</enjoyment>\n")
+    out.push("      <simplicity>${plain_number(r.faculty)}</simplicity>\n")
+    out.push("      <usefulness>${plain_number(r.relevancy)}</usefulness>\n")
+    out.push("      <description>${sanitise_body(r.description)}</description>\n")
+    out.push("    </review>\n")
+}
+
+/// The whole prompt for `u`, showing `samples` of its `total` reviews.
+pub fn build_prompt(u: monstar.units.Unit, samples: Vec<Sample>, total: i64) -> str {
+    let out = "You summarise Monash University student feedback. Speak as a summariser (e.g. \"Students report...\"). Highlight consensus, note disagreements, and avoid speculation."
+    out.push("\n\nUse the XML below as your only source. Produce a concise (3-4 sentences) overview.\n\n")
+    out.push("<unit>\n")
+    out.push("  <code>${escape_xml(u.unit_code)}</code>\n")
+    out.push("  <name>${escape_xml(u.name)}</name>\n")
+    out.push("  <avg-overall>${std.text.fmt_f64_fixed(u.avg_overall_rating, 2)}</avg-overall>\n")
+    out.push("  <avg-enjoyment>${std.text.fmt_f64_fixed(u.avg_content_rating, 2)}</avg-enjoyment>\n")
+    out.push("  <avg-simplicity>${std.text.fmt_f64_fixed(u.avg_faculty_rating, 2)}</avg-simplicity>\n")
+    out.push("  <avg-usefulness>${std.text.fmt_f64_fixed(u.avg_relevancy_rating, 2)}</avg-usefulness>\n")
+    out.push("  <total-reviews>$total</total-reviews>\n")
+    if samples.len() == 0 {
+        out.push("  <reviews />\n")
+    } else {
+        out.push("  <reviews>\n")
+        for r in samples { push_review(mut out, r) }
+        out.push("  </reviews>\n")
+    }
+    out.push("</unit>")
+    out
+}

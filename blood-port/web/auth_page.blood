@@ -1,0 +1,86 @@
+/// `/auth`: signing in and out. Ported from users/auth/**. The original loads Google's script for a
+/// popup; here the button is a link to Google's own page, which posts the ID token back to
+/// `/auth/google`. That address must be a redirect URI of the client in Google's console.
+namespace monstar.web
+
+/// Where this site is, as Google must know it.
+priv fn own_origin() -> str needs { monstar.Config } {
+    if !monstar.is_development() { return SITE_URL.clone() }
+    let port = monstar.Config.setting("PORT") ?? "8080"
+    "http://localhost:$port"
+}
+
+priv fn google_url(nonce: str) -> str needs { monstar.Config } {
+    let out = "https://accounts.google.com/o/oauth2/v2/auth?response_type=id_token&response_mode=form_post"
+    add(mut out, "scope", "openid email profile")
+    add(mut out, "client_id", monstar.Config.setting("GOOGLE_CLIENT_ID") ?? "")
+    add(mut out, "redirect_uri", "${own_origin()}/auth/google")
+    add(mut out, "nonce", nonce)
+    out
+}
+
+/// The `nonce` an ID token carries. Read without checking the token; `google_authenticate` does that.
+priv fn nonce_of(id_token: str) -> Option<str> {
+    let parts = id_token.split(".")
+    if parts.len() != 3 { return .None }
+    let .Some(raw) = (try std.enc.base64_decode_vec(parts[1], .UrlNoPad)).ok() else { return .None }
+    let .Some(claims) = (try std.json.Value.parse_bytes(raw)).ok() else { return .None }
+    let .Some(nonce) = claims.get_view("nonce") else { return .None }
+    nonce.as_str()
+}
+
+/// The sign-in page, next to the most liked reviews. A signed-in user goes to the list instead.
+pub fn auth_page(viewer: Option<Viewer>) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    if viewer is .Some(_) { return see_other("/list") }
+    let nonce = monstar.random_hex(18)?
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<div class="auth"><section class="card sign-in"><h1>Hi, Wanna sign in?</h1><p>Please use your monash student email</p>"#)
+    link_button(mut b, google_url(nonce), ICON_SIGN_IN, "Sign in with Google")
+    b.raw(r#"<p><a href="/privacy">Privacy</a> <a href="/list">Continue as guest</a></p></section><section class="liked" aria-label="Most liked reviews">"#)
+    for r in monstar.reviews.find_rows(sql"ORDER BY r.likes DESC, r.id LIMIT 10")? {
+        if r.author_found is .None { continue }
+        let .Some(u) = monstar.units.find_by_id(r.unit_id)? else { continue }
+        review_card(mut b, r, u.unit_code, true, .None, "")
+    }
+    b.raw("</section></div>")
+    let page = render(200, Page { path: "/auth", hide_footer: true }, b.finish())
+    // Google's answer is a cross-site POST, which only a `SameSite=None` cookie travels with.
+    let options = http.CookieOptions { http_only: true, secure: true, same_site: .None, path: "/auth", max_age: .Some(600) }
+    let .Some(line) = http.Cookie.format("g_nonce", nonce, options) else { return page }
+    http.Response.with_added_header(move page, "Set-Cookie", line)
+}
+
+/// `POST /auth/google`: Google's answer. Its nonce must be the one this browser was given, which is
+/// what stands in for the CSRF token here.
+priv fn post_google(req: http.Request) -> http.Response
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    // Google sends `error` alone when the user turns back.
+    let .Some(id_token) = monstar.form_first(req, "id_token") else { return see_other("/auth") }
+    let given = monstar.cookie(req, "g_nonce") ?? ""
+    let nonce = nonce_of(id_token) ?? ""
+    if given.len() == 0 || !std.crypto.ct_eq(given, nonce) { fail monstar.forbidden("Please sign in again") }
+    let (tokens, _) = monstar.users.google_authenticate(id_token)?
+    // A redirect would still count as Google's navigation and leave the new cookies behind, so the
+    // page moves on by itself.
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<div class="empty">"#)
+    link_button(mut b, "/list", ICON_UNITS, "Units")
+    b.raw("</div>")
+    let page = render(200, Page { path: "/auth", head: r#"<meta http-equiv="refresh" content="0;url=/list">"# }, b.finish())
+    monstar.users.with_session(move page, tokens)
+}
+
+/// `POST /auth/logout`.
+priv fn post_logout(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    monstar.users.clear_refresh_token(s.id)?
+    monstar.users.without_session(see_other("/"))
+}

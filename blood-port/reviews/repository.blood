@@ -1,0 +1,144 @@
+/// Review storage. Ported from review.repository.ts.
+namespace monstar.reviews
+
+@derive(sql.Row)
+pub struct ReviewRow {
+    pub id: str,
+    pub title: str,
+    pub semester: str,
+    pub year: i64,
+    pub grade: Option<str>,
+    pub overall: f64,
+    pub relevancy: f64,
+    pub faculty: f64,
+    pub content: f64,
+    pub description: str,
+    pub likes: i64,
+    pub dislikes: i64,
+    pub unit_id: str,
+    pub author_id: str,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub author_found: Option<str>,
+    pub username: Option<str>,
+    pub profile_img: Option<str>,
+}
+
+priv const SELECT_REVIEW: str = "SELECT r.id, r.title, r.semester, r.year, r.grade, r.overall, r.relevancy, r.faculty, r.content, r.description, r.likes, r.dislikes, r.unit_id, r.author_id, r.created_at, r.updated_at, a.id AS author_found, a.username, a.profile_img FROM reviews r LEFT JOIN users a ON a.id = r.author_id"
+
+/// A user as the permission checks need them.
+@derive(sql.Row)
+pub struct Actor {
+    pub id: str,
+    pub admin: bool,
+}
+
+/// Reviews matching `tail`, the clauses after `FROM reviews r`.
+pub fn find_rows(tail: sql.Query) -> Vec<ReviewRow> needs { sql.Db } fails { sql.Error } {
+    sql"${sql.frag(SELECT_REVIEW)} $tail".query_as<ReviewRow>()?
+}
+
+/// The review with this id.
+pub fn find_row(id: str) -> Option<ReviewRow> needs { sql.Db } fails { sql.Error } {
+    sql"${sql.frag(SELECT_REVIEW)} WHERE r.id = $id".query_opt<ReviewRow>()?
+}
+
+/// The user with this id.
+pub fn find_actor(id: str) -> Option<Actor> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, admin FROM users WHERE id = $id".query_opt<Actor>()?
+}
+
+/// The author as populated JSON, or `null` when the account is gone.
+priv fn author_json(r: ReviewRow) -> str {
+    if r.author_found is .None { return "null" }
+    std.json.encode(Author { id: r.author_id.clone(), username: r.username.clone(), profile_img: r.profile_img.clone() })
+}
+
+/// The review with `unit` and `author` as given, both raw JSON.
+priv fn review_with(r: ReviewRow, unit: str, author: str) -> Review {
+    Review {
+        id: r.id.clone(),
+        title: r.title.clone(),
+        semester: r.semester.clone(),
+        year: r.year,
+        grade: r.grade.clone(),
+        overall_rating: r.overall,
+        relevancy_rating: r.relevancy,
+        faculty_rating: r.faculty,
+        content_rating: r.content,
+        description: r.description.clone(),
+        likes: r.likes,
+        dislikes: r.dislikes,
+        unit: unit.clone(),
+        author: author.clone(),
+        created_at: monstar.iso_ms(r.created_at),
+        updated_at: monstar.iso_ms(r.updated_at),
+    }
+}
+
+/// The review with ids for its unit and author.
+pub fn plain(r: ReviewRow) -> Review {
+    review_with(r, std.json.encode(r.unit_id), std.json.encode(r.author_id))
+}
+
+/// The review with its author populated.
+pub fn with_author(r: ReviewRow) -> Review {
+    review_with(r, std.json.encode(r.unit_id), author_json(r))
+}
+
+/// `rows` with their units populated, and their authors too when `authors` is set.
+pub fn with_units(rows: Vec<ReviewRow>, authors: bool) -> Vec<Review> needs { sql.Db } fails { sql.Error } {
+    let units: Map<str, str> = Map.new()
+    let out: Vec<Review> = []
+    for r in rows {
+        if !units.contains(r.unit_id) {
+            let text = if monstar.units.find_by_id(r.unit_id)? is .Some(u) { std.json.encode(u) } else { "null" }
+            units.insert(r.unit_id.clone(), move text)
+        }
+        let unit = units.get_cloned(r.unit_id) ?? "null"
+        let author = if authors { author_json(r) } else { std.json.encode(r.author_id) }
+        out.push(review_with(r, unit, author))
+    }
+    out
+}
+
+/// The JSON array that fills a unit's `reviews`, with whole authors when `with_author` is set.
+pub fn reviews_json(unit_id: str, with_author: bool) -> str needs { sql.Db } fails { sql.Error } {
+    let rows = find_rows(sql"WHERE r.unit_id = $unit_id ORDER BY r.created_at, r.id")?
+    let out: Vec<Review> = []
+    for r in rows {
+        out.push(if with_author { monstar.reviews.with_author(r) } else { plain(r) })
+    }
+    std.json.encode(out)
+}
+
+/// Stores a new review and returns its id.
+pub fn insert(unit_id: str, author_id: str, d: Draft) -> str
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let id = monstar.new_id()?
+    let now = monstar.now_ms()
+    let _ = sql"INSERT INTO reviews(id, title, semester, year, grade, overall, relevancy, faculty, content, description, unit_id, author_id, created_at, updated_at) VALUES($id, ${d.title}, ${d.semester}, ${d.year}, ${d.grade}, ${d.overall}, ${d.relevancy}, ${d.faculty}, ${d.content}, ${d.description}, $unit_id, $author_id, $now, $now)".exec()?
+    id
+}
+
+/// Writes every field of `d` over the review with this id.
+pub fn write(id: str, d: Draft) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = monstar.now_ms()
+    let _ = sql"UPDATE reviews SET title = ${d.title}, semester = ${d.semester}, year = ${d.year}, grade = ${d.grade}, overall = ${d.overall}, relevancy = ${d.relevancy}, faculty = ${d.faculty}, content = ${d.content}, description = ${d.description}, updated_at = $now WHERE id = $id".exec()?
+}
+
+@derive(sql.Row)
+priv struct Averages {
+    overall: f64,
+    relevancy: f64,
+    faculty: f64,
+    content: f64,
+}
+
+/// Sets the unit's four averages from its reviews, all 0 when it has none.
+pub fn recalculate_averages(unit_id: str) needs { sql.Db } fails { sql.Error } {
+    let a = sql"SELECT coalesce(avg(overall), 0.0) AS overall, coalesce(avg(relevancy), 0.0) AS relevancy, coalesce(avg(faculty), 0.0) AS faculty, coalesce(avg(content), 0.0) AS content FROM reviews WHERE unit_id = $unit_id".query_one<Averages>()?
+    let _ = sql"UPDATE units SET avg_overall = ${a.overall}, avg_relevancy = ${a.relevancy}, avg_faculty = ${a.faculty}, avg_content = ${a.content} WHERE id = $unit_id".exec()?
+}

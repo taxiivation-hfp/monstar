@@ -1,0 +1,46 @@
+/// CSRF tokens the way `csurf` makes them: a random secret in the `_csrf` cookie, and a token that
+/// is a salt and the hash of salt and secret.
+namespace monstar
+
+priv fn digest(salt: str, secret: str) -> str {
+    let text = "$salt-$secret"
+    std.enc.hex_32(std.crypto.sha256(text))
+}
+
+/// A token for `secret`; each call salts it anew.
+pub fn csrf_token(secret: str) -> str needs { std.sys.Random } fails { Fail } {
+    let salt = random_hex(4)?
+    "$salt-${digest(salt, secret)}"
+}
+
+/// `n` random bytes as hex.
+pub fn random_hex(n: u64) -> str needs { std.sys.Random } fails { Fail } {
+    let raw = std.sys.Random.bytes(n) catch {
+        _ => fail Fail { status: 500, message: "no random bytes" },
+    }
+    std.enc.hex_str(raw)
+}
+
+pub fn csrf_valid(secret: str, token: str) -> bool {
+    let .Some(cut) = (try token.find("-")).ok() else { return false }
+    let salt = token[0..cut]
+    let want = "$salt-${digest(salt, secret)}"
+    secret.len() > 0 && std.crypto.ct_eq(token, want)
+}
+
+/// Refuses a POST, PUT, PATCH or DELETE whose `X-CSRF-Token` header (or `_csrf` form field, or
+/// query value) does not match its cookie.
+pub fn csrf_guard(req: http.Request) fails { Fail } {
+    let safe = match req.method() { .Get | .Head | .Options => true, _ => false }
+    if safe { return }
+    let token = req.header("X-CSRF-Token") ?? form_first(req, "_csrf") ?? query_first(query_pairs(req), "_csrf") ?? ""
+    let secret = cookie(req, "_csrf") ?? ""
+    if !csrf_valid(secret, token) { fail forbidden("invalid csrf token") }
+}
+
+/// The first non-empty `key` in a form body, or `None` for any other body.
+pub fn form_first(req: http.Request, key: str) -> Option<str> {
+    let kind = req.header("Content-Type") ?? ""
+    if !kind.starts_with("application/x-www-form-urlencoded") { return .None }
+    query_first(http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? ""), key)
+}

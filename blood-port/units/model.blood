@@ -1,0 +1,71 @@
+/// The unit document as the API returns it. Ported from unit.model.ts.
+namespace monstar.units
+
+/// One requisite rule: `num_req` of `units`.
+@derive(std.Json, Eq, Show)
+pub struct Requisite {
+    @std.Json(rename: "NumReq") pub num_req: Option<i64>,
+    pub units: Vec<str> = [],
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct Requisites {
+    pub permission: bool = false,
+    pub prohibitions: Vec<str> = [],
+    pub corequisites: Vec<Requisite> = [],
+    pub prerequisites: Vec<Requisite> = [],
+    pub cp_required: i64 = 0,
+}
+
+@derive(std.Json, sql.Row, Eq, Show)
+pub struct Offering {
+    pub location: str,
+    pub mode: str,
+    pub name: str,
+    pub period: str,
+}
+
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct AiOverview {
+    pub summary: str,
+    pub generated_at: str,
+    pub model: str,
+    pub total_reviews_considered: i64,
+    pub review_sample_size: i64,
+}
+
+/// `reviews` is raw JSON: ids normally, whole reviews when the caller asked to populate them.
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct Unit {
+    @std.Json(rename: "_id") pub id: str,
+    pub unit_code: str,
+    pub name: str,
+    pub description: str = "",
+    @std.Json(raw: true) pub reviews: str,
+    pub avg_overall_rating: f64 = 0.0,
+    pub avg_relevancy_rating: f64 = 0.0,
+    pub avg_faculty_rating: f64 = 0.0,
+    pub avg_content_rating: f64 = 0.0,
+    pub level: i64,
+    pub credit_points: i64,
+    pub school: str,
+    pub academic_org: str,
+    pub sca_band: str,
+    pub requisites: Requisites,
+    pub offerings: Vec<Offering>,
+    pub handbook_year: Option<i64>,
+    pub discontinued: bool = false,
+    pub tags: Vec<str>,
+    pub ai_overview: Option<AiOverview>,
+    pub review_count: i64 = 0,
+}
+
+/// A page of units, as `/api/v2/units/filter` answers it.
+@derive(std.Json, Eq, Show)
+pub struct UnitPage {
+    pub units: Vec<Unit>,
+    pub total: i64,
+}

@@ -1,0 +1,197 @@
+/// The jobs database, read from Notion's own web API (v3). Ported from notion.gateway.ts. Columns
+/// are whatever the Notion table has, so a job is a JSON object rather than a struct.
+namespace monstar.jobs
+
+priv const NOTION_API: str = "https://www.notion.so/api/v3"
+
+/// Where the table lives. The original keeps this in memory between requests; here it is cached
+/// under the `jobs:` prefix, so a cache refresh clears it too.
+@derive(std.Json)
+priv struct NotionMeta {
+    collection_id: str,
+    view_id: str,
+    space_id: str,
+    schema: std.json.Value,
+}
+
+priv const META_KEY: str = "jobs:notion-meta"
+priv const META_TTL: u64 = 604_800
+
+@derive(std.Json)
+priv struct PageCursor { stack: Vec<str> = [] }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct PageChunkQuery {
+    page_id: str,
+    limit: i64 = 50,
+    chunk_number: i64 = 0,
+    cursor: PageCursor,
+    vertical_columns: bool = false,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct SpaceRef { id: str, space_id: str }
+
+@derive(std.Json)
+priv struct ResultsReducer { @std.Json(rename: "type") kind: str, limit: i64 }
+
+@derive(std.Json)
+priv struct Reducers { collection_group_results: ResultsReducer }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Loader {
+    @std.Json(rename: "type") kind: str,
+    reducers: Reducers,
+    search_query: str,
+    user_time_zone: str,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct CollectionQuery {
+    collection: SpaceRef,
+    collection_view: SpaceRef,
+    loader: Loader,
+}
+
+/// The value at `key`, or JSON null.
+priv fn child(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? std.json.Value.Null }
+
+/// The value at index `i`, or JSON null.
+priv fn item(v: std.json.Value, i: u64) -> std.json.Value { v.at(i) ?? std.json.Value.Null }
+
+priv fn text_of(v: std.json.Value, key: str) -> str { child(v, key).as_str() ?? "" }
+
+/// A page id with the dashes of a UUID.
+pub fn to_uuid(raw: str) -> str {
+    if raw.contains("-") || raw.len() < 20 { return raw.clone() }
+    "${raw[0..8]}-${raw[8..12]}-${raw[12..16]}-${raw[16..20]}-${raw[20..raw.len()]}"
+}
+
+priv fn notion_post(endpoint: str, body: str) -> std.json.Value needs { http.Client } fails { monstar.Fail } {
+    let res = try {
+        let req = http.ClientRequest.post("$NOTION_API/$endpoint")
+            .with_json_body(body)
+            .with_header("Content-Type", "application/json")?
+            .with_header("User-Agent", "monstar")?
+        http.Client.execute(req)?
+    } catch {
+        _ => fail monstar.Fail { status: 500, message: "Notion $endpoint could not be reached" },
+    }
+    if !res.is_ok() {
+        fail monstar.Fail { status: 500, message: "Notion $endpoint failed with ${res.status}" }
+    }
+    std.json.decode_bytes<std.json.Value>(res.bytes()) catch {
+        _ => fail monstar.Fail { status: 500, message: "Notion $endpoint answered no JSON" },
+    }
+}
+
+priv fn load_meta(page_id: str) -> NotionMeta
+    needs { http.Client, monstar.cache.Cache }
+    fails { monstar.Fail }
+{
+    if monstar.cache.get_as<NotionMeta>(META_KEY) is .Some(hit) { return hit }
+    let page = notion_post("loadPageChunk", std.json.encode(PageChunkQuery { page_id: to_uuid(page_id), cursor: PageCursor {} }))?
+    let record = child(page, "recordMap")
+    let table_view = std.json.Value.Null
+    match child(record, "block") {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let value = child(values.get(i), "value")
+                if text_of(value, "type") == "collection_view" {
+                    table_view = move value
+                    break
+                }
+            }
+        }
+        _ => {}
+    }
+    if table_view.is_null() {
+        fail monstar.Fail { status: 500, message: "No collection_view block found on this Notion page" }
+    }
+    let collection_id = text_of(table_view, "collection_id")
+    let table = child(child(child(record, "collection"), collection_id), "value")
+    let meta = NotionMeta {
+        collection_id,
+        view_id: item(child(table_view, "view_ids"), 0).as_str() ?? "",
+        space_id: text_of(table_view, "space_id"),
+        schema: child(table, "schema"),
+    }
+    monstar.cache.Cache.put(META_KEY, std.json.encode(meta), META_TTL)
+    meta
+}
+
+/// A cell as its column type reads. Notion stores a cell as segments of `[text, decorations]`.
+priv fn cell(kind: str, prop: std.json.Value) -> std.json.Value {
+    let first = item(item(prop, 0), 0)
+    if kind == "status" || kind == "select" || kind == "url" { return first }
+    if kind == "multi_select" {
+        let raw = first.as_str() ?? ""
+        let names: Vec<str> = []
+        if raw.len() > 0 {
+            for part in raw.split(",") { names.push(part.trim().clone()) }
+        }
+        return std.json.Value.parse(std.json.encode(names)) ?? std.json.Value.Null
+    }
+    if kind == "date" {
+        let decoration = item(item(item(prop, 0), 1), 0)
+        return child(item(decoration, 1), "start_date")
+    }
+    let text = ""
+    for i in 0..prop.len() { text.push(item(item(prop, i), 0).as_str() ?? "") }
+    std.json.Value.Str { value: text }
+}
+
+/// A row block as a job: its id, then one field per column of `schema`.
+pub fn parse_row(block: std.json.Value, schema: std.json.Value) -> std.json.Value {
+    let outer = child(block, "value")
+    let inner = child(outer, "value")
+    let props = child(inner, "properties")
+    if props.is_null() { props = child(outer, "properties") }
+    let id = child(inner, "id")
+    if id.is_null() { id = child(outer, "id") }
+    let row = std.json.object()
+    row.push("notionId", id)
+    match schema {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let prop = child(props, keys.get(i))
+                row.push(text_of(values.get(i), "name"), cell(text_of(values.get(i), "type"), prop))
+            }
+        }
+        _ => {}
+    }
+    row.finish()
+}
+
+/// Every row of the jobs table; none when `NOTION_PAGE_ID` is not set.
+pub fn fetch_database() -> Vec<std.json.Value>
+    needs { http.Client, monstar.Config, monstar.cache.Cache }
+    fails { monstar.Fail }
+{
+    let .Some(page_id) = monstar.Config.setting("NOTION_PAGE_ID") else { return [] }
+    let meta = load_meta(page_id)?
+    let query = CollectionQuery {
+        collection: SpaceRef { id: meta.collection_id.clone(), space_id: meta.space_id.clone() },
+        collection_view: SpaceRef { id: meta.view_id.clone(), space_id: meta.space_id.clone() },
+        loader: Loader {
+            kind: "reducer",
+            reducers: Reducers { collection_group_results: ResultsReducer { kind: "results", limit: 999 } },
+            search_query: "",
+            user_time_zone: "UTC",
+        },
+    }
+    let data = notion_post("queryCollection", std.json.encode(query))?
+    let group = child(child(child(data, "result"), "reducerResults"), "collection_group_results")
+    let ids = child(group, "blockIds")
+    let blocks = child(child(data, "recordMap"), "block")
+    let jobs: Vec<std.json.Value> = []
+    for i in 0..ids.len() {
+        let block = child(blocks, item(ids, i).as_str() ?? "")
+        jobs.push(parse_row(block, meta.schema))
+    }
+    jobs
+}

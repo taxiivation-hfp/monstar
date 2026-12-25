@@ -1,0 +1,132 @@
+/// The review document as the API returns it. Ported from review.model.ts.
+namespace monstar.reviews
+
+/// `unit` and `author` are raw JSON: an id, or the whole document when the route populates it.
+@derive(std.Json, Eq, Show)
+@std.Json(rename_all: "camelCase")
+pub struct Review {
+    @std.Json(rename: "_id") pub id: str,
+    pub title: str,
+    pub semester: str,
+    pub year: i64,
+    pub grade: Option<str>,
+    pub overall_rating: f64,
+    pub relevancy_rating: f64,
+    pub faculty_rating: f64,
+    pub content_rating: f64,
+    pub description: str,
+    pub likes: i64,
+    pub dislikes: i64,
+    @std.Json(raw: true) pub unit: str,
+    @std.Json(raw: true) pub author: str,
+    pub created_at: str,
+    pub updated_at: str,
+}
+
+/// The public part of a review's author.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Author {
+    @std.Json(rename: "_id") id: str,
+    @std.Json(omit_empty: true) username: Option<str>,
+    @std.Json(omit_empty: true) profile_img: Option<str>,
+}
+
+@derive(std.Json, Copy, Eq, Show)
+pub struct Reactions {
+    pub liked: bool,
+    pub disliked: bool,
+}
+
+/// What toggling a reaction answers.
+@derive(std.Json, Eq, Show)
+pub struct Toggled {
+    pub review: Review,
+    pub reactions: Reactions,
+}
+
+/// The fields a user writes.
+pub struct Draft {
+    pub title: str = "",
+    pub semester: str = "",
+    pub year: i64 = 0,
+    pub grade: Option<str> = .None,
+    pub overall: f64 = 0.0,
+    pub relevancy: f64 = 0.0,
+    pub faculty: f64 = 0.0,
+    pub content: f64 = 0.0,
+    pub description: str = "",
+}
+
+priv fn read_text(body: std.json.Value, key: str, required: bool, mut out: str, mut bad: Vec<str>) {
+    let .Some(v) = body.get_view(key) else {
+        if required { bad.push("$key: Path `$key` is required.") }
+        return
+    }
+    if v.is_object() || v.is_array() {
+        bad.push("$key: Cast to string failed at path \"$key\"")
+        return
+    }
+    let text = monstar.units.text_of(v) ?? ""
+    if text.len() == 0 { bad.push("$key: Path `$key` is required.") } else { out = text }
+}
+
+priv fn read_year(body: std.json.Value, required: bool, mut out: i64, mut bad: Vec<str>) {
+    let .Some(v) = body.get_view("year") else {
+        if required { bad.push("year: Path `year` is required.") }
+        return
+    }
+    if v.is_null() {
+        bad.push("year: Path `year` is required.")
+        return
+    }
+    if monstar.units.number_of(v) is .Some(n) {
+        out = n.to_i64()
+    } else {
+        bad.push("year: Cast to Number failed at path \"year\"")
+    }
+}
+
+priv fn read_grade(body: std.json.Value, mut out: Option<str>, mut bad: Vec<str>) {
+    let .Some(v) = body.get_view("grade") else { return }
+    if v.is_null() {
+        out = .None
+        return
+    }
+    let text = monstar.units.text_of(v) ?? ""
+    let grades: Vec<str> = ["HD", "D", "C", "P", "N"]
+    if grades.contains(text) {
+        out = .Some(text)
+    } else {
+        bad.push("grade: `$text` is not a valid enum value for path `grade`.")
+    }
+}
+
+/// `base` with the fields of `body` over it, or the validation errors as one failure. Every field
+/// but `grade` must be there when `required`.
+pub fn read_draft(body: std.json.Value, move base: Draft, required: bool) -> Draft fails { monstar.Fail } {
+    let Draft { title, semester, year, grade, overall, relevancy, faculty, content, description } = move base
+    let bad: Vec<str> = []
+    read_text(body, "title", required, mut title, mut bad)
+    read_text(body, "semester", required, mut semester, mut bad)
+    read_year(body, required, mut year, mut bad)
+    read_grade(body, mut grade, mut bad)
+    monstar.units.read_rating(body, "overallRating", required, mut overall, mut bad)
+    monstar.units.read_rating(body, "relevancyRating", required, mut relevancy, mut bad)
+    monstar.units.read_rating(body, "facultyRating", required, mut faculty, mut bad)
+    monstar.units.read_rating(body, "contentRating", required, mut content, mut bad)
+    read_text(body, "description", required, mut description, mut bad)
+    if bad.len() > 0 {
+        let what = if required { "Review validation failed" } else { "Validation failed" }
+        let detail = std.text.join(bad, ", ")
+        fail monstar.Fail { status: 500, message: "$what: $detail" }
+    }
+    Draft { title, semester, year, grade, overall, relevancy, faculty, content, description }
+}
+
+/// `text` with three or more newlines in a row cut to two.
+pub fn collapse_newlines(text: str) -> str {
+    let out = text.clone()
+    while out.contains("\n\n\n") { out = out.replace("\n\n\n", "\n\n") }
+    out
+}

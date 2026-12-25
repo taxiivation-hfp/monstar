@@ -1,0 +1,91 @@
+/// Formats areas of study and courses, with their nested course map. Ported from
+/// format/format_aos.go, format_courses.go and format_structure.go.
+namespace monstar.scraper
+
+priv fn json_str(text: str) -> std.json.Value { std.json.Value.Str { value: text.clone() } }
+
+/// A list of JSON values as one JSON value.
+priv fn json_list(items: Vec<std.json.Value>) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(items)) ?? std.json.Value.Null
+}
+
+/// The course map inside `container`: titled parts with their units and nested parts. Empty
+/// fields are left out.
+priv fn structure_of(owner: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for element in list_at(owner, "container") {
+        let part = std.json.object()
+        part.push("title", json_str(text_at(element, "title")))
+        let description = text_at(element, "description")
+        if description.len() > 0 { part.push("description", json_str(description)) }
+        let points = int_at(element, "credit_points")
+        if points != 0 { part.push("credit_points", std.json.Value.from_i64(points)) }
+
+        let courses = std.json.object()
+        let count: u64 = 0
+        for course in list_at(element, "relationship") {
+            let code = text_at(course, "academic_item_code")
+            if code.len() > 0 {
+                courses.push(code, json_str(text_at(course, "academic_item_name")))
+                count += 1
+            }
+        }
+        let units = courses.finish()
+        if count > 0 { part.push("courses", units) }
+
+        let nested = structure_of(element)
+        if nested.len() > 0 { part.push("structure", json_list(nested)) }
+        let connector = nested_text(element, "parent_connector", "label")
+        if connector.len() > 0 { part.push("parent_connector", json_str(connector)) }
+        out.push(part.finish())
+    }
+    out
+}
+
+/// The `curriculumStructure` of a raw item; null when it has none.
+pub fn format_structure(raw: std.json.Value) -> std.json.Value {
+    let parts = structure_of(child(raw, "curriculumStructure"))
+    if parts.len() == 0 { std.json.Value.Null } else { json_list(parts) }
+}
+
+/// One raw area of study.
+pub fn format_aos(raw: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("aos_type", child(raw, "academic_item_type"))
+    out.push("code", child(raw, "code"))
+    out.push("credit_points", child(raw, "credit_points"))
+    out.push("curriculum_structure", format_structure(raw))
+    out.push("handbook_description", child(raw, "handbook_description"))
+    out.push("locations", child(raw, "aos_offering_locations"))
+    out.push("school", child(child(raw, "school"), "name"))
+    out.push("study_level", child(raw, "study_level"))
+    out.push("title", child(raw, "title"))
+    out.finish()
+}
+
+/// One raw course.
+pub fn format_course(raw: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("abbreviated_name", child(raw, "abbreviated_name"))
+    out.push("aos_type", child(raw, "academic_item_type"))
+    out.push("aqf_level", child(child(raw, "aqf_level"), "label"))
+    out.push("code", child(raw, "code"))
+    out.push("curriculum_structure", format_structure(raw))
+    out.push("school", child(child(raw, "school"), "value"))
+    out.push("structure", child(raw, "structure"))
+    out.push("title", child(raw, "title"))
+    out.finish()
+}
+
+/// The step `format aos` or `format courses`: `raw_<category>.json` to `formatted_<category>.json`,
+/// keyed by code.
+pub fn format_structures_file(dir: str, category: str) needs { std.sys.Fs } fails { ScrapeError } {
+    let out: Map<str, std.json.Value> = []
+    for raw in read_json<Vec<std.json.Value>>("$dir/raw_${category}.json")? {
+        let code = text_at(raw, "code")
+        if code.len() == 0 { continue }
+        let item = if category == "aos" { format_aos(raw) } else { format_course(raw) }
+        out.insert(move code, move item)
+    }
+    write_file("$dir/formatted_${category}.json", std.json.encode(out))?
+}

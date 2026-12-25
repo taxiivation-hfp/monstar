@@ -1,0 +1,315 @@
+/// One review: its card, its form and its actions. Ported from reviews/**.
+namespace monstar.web
+
+/// The longest description a card shows unfolded.
+priv const LONG_REVIEW: u64 = 350
+/// How many years back a review can go.
+priv const REVIEW_YEARS: i64 = 10
+
+priv fn is_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' }
+
+/// Whether a unit code, three letters and four digits, stands alone at byte `i` of `s`.
+priv fn code_at(s: str, i: u64) -> bool {
+    if i + 7 > s.len() { return false }
+    if i > 0 && is_word(s.byte(i - 1)) { return false }
+    if i + 7 < s.len() && is_word(s.byte(i + 7)) { return false }
+    for n in 0u64..3 {
+        if !std.text.is_ascii_alpha(s.byte(i + n)) { return false }
+    }
+    for n in 3u64..7 {
+        if !std.text.is_ascii_digit(s.byte(i + n)) { return false }
+    }
+    true
+}
+
+priv fn code_link(mut b: http.HtmlBuf, code: str) {
+    b.raw(r#"<a class="code""#)
+    let _ = b.attr_url("href", unit_path(std.text.lower(code)))
+    b.raw(">")
+    b.text(std.text.upper(code))
+    b.raw("</a>")
+}
+
+/// Writes `s` as text, with every unit code in it a link.
+pub fn linked_text(mut b: http.HtmlBuf, s: str) {
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if code_at(s, i) {
+            b.text(s[from..i])
+            code_link(mut b, s[i..i + 7])
+            i += 7
+            from = i
+        } else {
+            i += 1
+        }
+    }
+    b.text(s[from..s.len()])
+}
+
+/// A description, folded when it is long.
+priv fn review_text(mut b: http.HtmlBuf, s: str) {
+    if s.len() <= LONG_REVIEW {
+        b.raw(r#"<p class="prose">"#)
+        linked_text(mut b, s)
+        b.raw("</p>")
+        return
+    }
+    b.raw(r#"<details class="long"><summary><span class="prose">"#)
+    linked_text(mut b, s[0..s.floor_char_boundary(LONG_REVIEW)])
+    b.raw(r#"...</span></summary><p class="prose">"#)
+    linked_text(mut b, s)
+    b.raw("</p></details>")
+}
+
+/// A labelled row of five dots, filled in halves.
+priv fn dots(mut b: http.HtmlBuf, label: str, rating: f64) {
+    b.raw(r#"<span class="dots""#)
+    let _ = b.attr("title", "$label ${one_decimal(rating)}")
+    b.raw("><b>")
+    b.text(label)
+    b.raw("</b>")
+    for n in 1i64..6 {
+        let edge = n.to_f64()
+        b.raw(if rating >= edge { r#"<i class="on"></i>"# } else if rating > edge - 1.0 { r#"<i class="half"></i>"# } else { "<i></i>" })
+    }
+    b.raw("</span>")
+}
+
+/// The path of a user's page.
+pub fn user_path(username: str) -> str {
+    let out = "/user/"
+    std.url.encode_component(mut out, username)
+    out
+}
+
+/// Where the actions on review `id` of unit `code` post to.
+priv fn review_path(code: str, id: str) -> str {
+    let out = unit_path(code)
+    out.push("/review/")
+    std.url.encode_component(mut out, id)
+    out
+}
+
+priv fn option(mut b: http.HtmlBuf, value: str, label: str, on: bool) {
+    b.raw("<option")
+    let _ = b.attr("value", value)
+    if on { b.raw(" selected") }
+    b.raw(">")
+    b.text(label)
+    b.raw("</option>")
+}
+
+/// A 0 to 5 rating in halves.
+priv fn rating_field(mut b: http.HtmlBuf, name: str, label: str, value: f64) {
+    b.raw(r#"<label class="field">"#)
+    b.text(label)
+    b.raw("<select")
+    let _ = b.attr("name", name)
+    b.raw(">")
+    let chosen = (value * 2.0).round().to_i64()
+    for half in 0i64..11 {
+        let shown = one_decimal(half.to_f64() / 2.0)
+        option(mut b, shown, shown, half == chosen)
+    }
+    b.raw("</select></label>")
+}
+
+/// The form for a new review, or for editing `old`.
+priv fn review_form(mut b: http.HtmlBuf, action: str, token: str, old: Option<monstar.reviews.ReviewRow>) needs { std.sys.Clock } {
+    let this_year = std.time.utc(std.time.Timestamp { ns: std.time.wall_ns() }).date.year.to_i64()
+    let title = ""
+    let text = ""
+    let semester = SEMESTERS[0].clone()
+    let year = this_year
+    let content: f64 = 0.0
+    let faculty: f64 = 0.0
+    let relevancy: f64 = 0.0
+    if old is .Some(r) {
+        title = r.title.clone()
+        text = r.description.clone()
+        semester = r.semester.clone()
+        year = r.year
+        content = r.content
+        faculty = r.faculty
+        relevancy = r.relevancy
+    }
+    open_form(mut b, "fold-body review-form", action, token)
+    b.raw(r#"<input name="title" placeholder="Title" aria-label="Title" required"#)
+    let _ = b.attr("value", title)
+    b.raw(r#"><div class="fields"><label class="field">Semester<select name="semester">"#)
+    let listed = false
+    for s in SEMESTERS {
+        if s == semester { listed = true }
+        option(mut b, s, s, s == semester)
+    }
+    if !listed { option(mut b, semester, semester, true) }
+    b.raw(r#"</select></label><label class="field">Year<select name="year">"#)
+    if year < this_year - REVIEW_YEARS || year > this_year { option(mut b, "$year", "$year", true) }
+    for back in 0i64..REVIEW_YEARS + 1 {
+        let y = this_year - back
+        option(mut b, "$y", "$y", y == year)
+    }
+    b.raw("</select></label>")
+    rating_field(mut b, "contentRating", "Enjoyment", content)
+    rating_field(mut b, "facultyRating", "Simplicity", faculty)
+    rating_field(mut b, "relevancyRating", "Usefulness", relevancy)
+    b.raw(r#"</div><textarea name="description" rows="8" placeholder="Review" aria-label="Review" required>"#)
+    // A browser drops the first newline of a textarea.
+    b.raw("\n")
+    b.text(text)
+    b.raw(r#"</textarea><button class="btn">Submit</button></form>"#)
+}
+
+/// The JSON body the API takes, from the fields of `review_form`. The overall rating is the mean of
+/// the ratings above zero; with none, an edit (`fresh` false) leaves it as it was. The grade isn't
+/// in the form, so an edit keeps it.
+priv fn review_body(req: http.Request, fresh: bool) -> std.json.Value {
+    let body = std.json.object()
+    let keys: Vec<str> = ["title", "semester", "year"]
+    for key in keys { body.push(key, .Str(monstar.form_first(req, key) ?? "")) }
+    let text = monstar.form_first(req, "description") ?? ""
+    body.push("description", .Str(text.replace("\r\n", "\n")))
+    let sum: f64 = 0.0
+    let count: f64 = 0.0
+    let ratings: Vec<str> = ["contentRating", "facultyRating", "relevancyRating"]
+    for key in ratings {
+        let raw = monstar.form_first(req, key) ?? ""
+        let n = std.num.parse_f64(raw) ?? 0.0
+        if n > 0.0 {
+            sum += n
+            count += 1.0
+        }
+        body.push(key, .Str(raw))
+    }
+    if count > 0.0 {
+        body.push("overallRating", std.json.Value.from_f64((sum / count * 10.0).round() / 10.0))
+    } else if fresh {
+        body.push("overallRating", std.json.Value.from_f64(0.0))
+    }
+    body.finish()
+}
+
+priv fn react_button(mut b: http.HtmlBuf, kind: str, shape: str, title: str, count: i64, on: bool, usable: bool) {
+    b.raw(r#"<button name="reaction""#)
+    let _ = b.attr("value", kind)
+    if title.len() > 0 { let _ = b.attr("title", title) }
+    let _ = b.attr("aria-label", kind)
+    let _ = b.attr("aria-pressed", if on { "true" } else { "false" })
+    if !usable { b.raw(" disabled") }
+    b.raw(">")
+    icon(mut b, shape)
+    b.i64(count)
+    b.raw("</button>")
+}
+
+priv fn face(mut b: http.HtmlBuf, img: Option<str>) {
+    if img is .Some(url) {
+        b.raw(r#"<img class="avatar" alt="" loading="lazy""#)
+        let _ = b.attr_url("src", url)
+        b.raw(">")
+    } else {
+        icon(mut b, ICON_USER)
+    }
+}
+
+/// Writes the card of `r`, a review of unit `code`, as `reader` sees it. `shows_unit` names the unit
+/// too, for pages about more than one.
+pub fn review_card(mut b: http.HtmlBuf, r: monstar.reviews.ReviewRow, code: str, shows_unit: bool, reader: Option<monstar.users.User>, token: str)
+    needs { std.sys.Clock }
+{
+    let path = review_path(code, r.id)
+    let name = r.username ?? ""
+    b.raw(r#"<article class="review""#)
+    let _ = b.attr("id", "r-${r.id}")
+    b.raw("><header>")
+    face(mut b, r.profile_img)
+    b.raw("<div><h3>")
+    b.text(if r.title.len() > 0 { r.title.clone() } else { "No Title" })
+    b.raw("</h3>")
+    if name.len() > 0 {
+        b.raw("<a")
+        let _ = b.attr_url("href", user_path(name))
+        b.raw(">")
+        b.text(name)
+        b.raw("</a>")
+    } else {
+        b.raw("<span>Anonymous</span>")
+    }
+    b.raw("</div>")
+    if shows_unit { code_link(mut b, code) }
+    chip(mut b, "chip", r.semester, "${r.year}")
+    stars(mut b, r.overall)
+    b.raw(r#"</header><div class="ratings">"#)
+    dots(mut b, "Enjoyment", r.content)
+    dots(mut b, "Simplicity", r.faculty)
+    dots(mut b, "Usefulness", r.relevancy)
+    b.raw("</div>")
+    review_text(mut b, r.description)
+    b.raw("<footer>")
+    if reader is .Some(u) {
+        let mine = u.id == r.author_id
+        let hint = if mine { "Cant like yours :(" } else { "" }
+        open_form(mut b, "react", "$path/react", token)
+        react_button(mut b, "like", ICON_LIKE, hint, r.likes, u.liked_reviews.contains(r.id), true)
+        react_button(mut b, "dislike", ICON_DISLIKE, hint, r.dislikes, u.disliked_reviews.contains(r.id), true)
+        b.raw("</form>")
+        if mine {
+            b.raw(r#"<details class="fold wide"><summary title="Edit" aria-label="Edit">"#)
+            icon(mut b, ICON_EDIT)
+            b.raw("</summary>")
+            review_form(mut b, "$path/edit", token, .Some(r.clone()))
+            b.raw("</details>")
+            confirm_button(mut b, "$path/delete", token, ICON_DELETE, "Delete")
+        }
+    } else {
+        b.raw(r#"<div class="react">"#)
+        react_button(mut b, "like", ICON_LIKE, "Login to like", r.likes, false, false)
+        react_button(mut b, "dislike", ICON_DISLIKE, "Login to dislike", r.dislikes, false, false)
+        b.raw("</div>")
+    }
+    b.raw("</footer></article>")
+}
+
+/// `POST /unit/{unitcode}/review`: writes the signed-in user's review.
+priv fn post_review(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    let code = monstar.path_param(req, 0)
+    let made = monstar.reviews.create_review(code, s.id, review_body(req, true))?
+    see_other("${unit_path(code)}#r-${made.id}")
+}
+
+/// `POST /unit/{unitcode}/review/{reviewId}/edit`.
+priv fn post_edit(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    let r = monstar.reviews.update_review(monstar.path_param(req, 1), s.id, review_body(req, false))?
+    see_other("${unit_path(monstar.path_param(req, 0))}#r-${r.id}")
+}
+
+/// `POST /unit/{unitcode}/review/{reviewId}/delete`.
+priv fn post_delete(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    monstar.reviews.delete_review(monstar.path_param(req, 1), s.id)?
+    see_other(unit_path(monstar.path_param(req, 0)))
+}
+
+/// `POST /unit/{unitcode}/review/{reviewId}/react`: `reaction` is `like` or `dislike`.
+priv fn post_reaction(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    let kind = monstar.form_first(req, "reaction") ?? ""
+    if kind != "like" && kind != "dislike" { fail monstar.bad_request("Invalid reaction type") }
+    let done = monstar.reviews.toggle_reaction(monstar.path_param(req, 1), s.id, kind == "like")?
+    see_other("${unit_path(monstar.path_param(req, 0))}#r-${done.review.id}")
+}

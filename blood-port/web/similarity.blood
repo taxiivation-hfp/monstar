@@ -1,0 +1,55 @@
+/// How alike two names are, for finding a job's logo. Ported from string-similarity.ts.
+namespace monstar.web
+
+/// The least likeness that counts as the same organisation.
+priv const LOOKALIKE: f64 = 0.7
+
+/// The pairs of neighbouring characters in `s`, lowercased and trimmed, each pair as one number.
+priv fn letter_pairs(s: str) -> Vec<u64> {
+    let low = std.text.lower(s)
+    let out: Vec<u64> = []
+    let last: u64 = 0
+    for c in low.trim().chars() {
+        if last > 0 { out.push(last * 0x100_0000 + c.to_u64()) }
+        last = c.to_u64()
+    }
+    out
+}
+
+/// The Dice coefficient of the letter pairs in `a` and `b`, from 0 (nothing shared) to 1 (equal).
+/// Case and outer spaces don't count.
+pub fn compare_two_strings(a: str, b: str) -> f64 {
+    let low_a = std.text.lower(a)
+    let low_b = std.text.lower(b)
+    if low_a.trim() == low_b.trim() { return 1.0 }
+    let left = letter_pairs(a)
+    let right = letter_pairs(b)
+    if left.len() == 0 || right.len() == 0 { return 0.0 }
+    let total = left.len() + right.len()
+    let shared: u64 = 0
+    for pair in right {
+        for i in 0..left.len() {
+            if left[i] == pair {
+                // A pair counts once for each time both have it.
+                left[i] = std.u64.MAX
+                shared += 1
+                break
+            }
+        }
+    }
+    (2 * shared).to_f64() / total.to_f64()
+}
+
+/// The logo of `organisation`: the one stored under its name, else the most alike above the limit.
+pub fn logo_for(organisation: str, logos: Vec<monstar.jobs.OrgLogo>) -> Option<str> {
+    let best: f64 = 0.0
+    let url = ""
+    for logo in logos {
+        let score = compare_two_strings(organisation, logo.organisation)
+        if score > best {
+            best = score
+            url = logo.logo_url.clone()
+        }
+    }
+    if best >= LOOKALIKE { .Some(url) } else { .None }
+}

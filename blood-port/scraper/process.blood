@@ -1,0 +1,129 @@
+/// Combines MonPlan's requisites with the handbook's into `processed_units.json`, the file the
+/// unit sync reads. Ported from process/process_units.go.
+namespace monstar.scraper
+
+/// A unit's requisites as MonSTAR stores them.
+@derive(std.Json, Eq, Show)
+pub struct MergedRequisites {
+    pub permission: bool = false,
+    pub prohibitions: Vec<str> = [],
+    pub corequisites: Vec<Group> = [],
+    pub prerequisites: Vec<Group> = [],
+    pub cp_required: i64 = 0,
+}
+
+/// A unit in `processed_units.json`.
+@derive(std.Json, Eq, Show)
+pub struct ProcessedUnit {
+    pub academic_org: str,
+    pub code: str,
+    pub credit_points: str,
+    pub handbook_year: i64,
+    pub level: i64,
+    pub offerings: Option<Vec<ScrapedOffering>>,
+    pub requisites: MergedRequisites,
+    pub sca_band: i64,
+    pub school: str,
+    pub title: str,
+}
+
+/// The unit a MonPlan message is about, or empty.
+priv fn message_unit(message: std.json.Value) -> str {
+    let references = list_at(message, "references")
+    if references.len() == 0 { "" } else { text_at(references[0], "unitCode") }
+}
+
+/// "Pass 2 units from: FIT1045, FIT1053 or FIT1008" as a rule.
+priv fn listed_group(description: str) -> Group {
+    let parts = description.split(":")
+    let units: Vec<str> = []
+    if parts.len() > 1 {
+        for name in parts[1].replace(" or", ",").split(", ") { units.push(name.trim().clone()) }
+    }
+    Group { num_req: first_number(parts[0]), units }
+}
+
+/// Adds one MonPlan message to a unit's requisites.
+pub fn add_message(mut r: MergedRequisites, title: str, description: str) {
+    if title == "Prohibited unit" {
+        r.prohibitions.append_move(unit_codes(description))
+    } else if title == "Have not enrolled in a unit" || title == "Have not completed enough units" {
+        r.prerequisites.push(Group { num_req: 1, units: unit_codes(description) })
+    } else if title == "Have not passed enough units" {
+        r.prerequisites.push(listed_group(description))
+    } else if title == "Missing corequisites" {
+        r.corequisites.push(listed_group(description))
+    } else if title == "Not enough passed credit points" || title == "Not enough enrolled credit points" {
+        r.cp_required = first_number(description)
+    } else if title == "Permission is required for this unit" {
+        r.permission = true
+    }
+}
+
+/// Adds every message in `answers` to its unit; only prohibitions when `prohibitions_only`.
+priv fn add_answers(mut out: Map<str, MergedRequisites>, answers: Vec<std.json.Value>, prohibitions_only: bool) {
+    for answer in answers {
+        for message in list_at(answer, "courseErrors") {
+            let title = text_at(message, "title")
+            if prohibitions_only && title != "Prohibited unit" { continue }
+            let unit = message_unit(message)
+            let r = out.get_cloned(unit) ?? MergedRequisites {}
+            add_message(mut r, title, text_at(message, "description"))
+            out.insert(move unit, move r)
+        }
+    }
+}
+
+/// What MonPlan reports for each unit. `checks` are the answers for units planned together to
+/// confirm prohibitions; nothing else in them counts.
+pub fn monplan_requisites(alone: Vec<std.json.Value>, checks: Vec<std.json.Value>) -> Map<str, MergedRequisites> {
+    let out: Map<str, MergedRequisites> = []
+    add_answers(mut out, alone, false)
+    add_answers(mut out, checks, true)
+    out
+}
+
+/// What MonPlan reports for `code` joined with the blocks on its handbook page. Prohibitions come
+/// from both, sorted and without the unit itself; the handbook's prerequisites and corequisites
+/// stand in where MonPlan has none.
+pub fn merge_requisites(code: str, monplan: Option<MergedRequisites>, handbook: HandbookRequisites) -> MergedRequisites {
+    let out = if monplan is .Some(m) { m.clone() } else { MergedRequisites {} }
+    out.prohibitions.append_cloned(handbook.prohibitions)
+    out.prohibitions.retain(|x: str| -> bool { x != code })
+    out.prohibitions.sort()
+    out.prohibitions.dedup()
+    if out.prerequisites.len() == 0 { out.prerequisites = handbook.prerequisites.clone() }
+    if out.corequisites.len() == 0 { out.corequisites = handbook.corequisites.clone() }
+    out
+}
+
+/// The step `process`: writes `processed_units.json`, indented and sorted by unit code so a
+/// refresh shows up in git as a line diff.
+pub fn process_units_file(dir: str) needs { std.sys.Fs } fails { ScrapeError } {
+    let monplan = monplan_requisites(
+        read_json<Vec<std.json.Value>>("$dir/raw_prerequisites.json")?,
+        read_json<Vec<std.json.Value>>("$dir/raw_prohibitions.json")?,
+    )
+    let formatted = read_json<Map<str, FormattedUnit>>("$dir/formatted_units.json")?
+    let codes: Vec<str> = [code.clone() for code in formatted.keys_view()]
+    codes.sort()
+    let out: Map<str, ProcessedUnit> = []
+    for code in codes {
+        let .Some(u) = formatted.get_view(code) else { continue }
+        out.insert(code.clone(), ProcessedUnit {
+            academic_org: u.academic_org.clone(),
+            code: u.code.clone(),
+            credit_points: u.credit_points.clone(),
+            handbook_year: u.handbook_year,
+            level: u.level,
+            offerings: u.offerings.clone(),
+            requisites: merge_requisites(code, monplan.get_cloned(code), u.handbook_requisites),
+            sca_band: u.sca_band,
+            school: u.school.clone(),
+            title: u.title.clone(),
+        })
+    }
+    let text = std.json.encode_pretty_with(out, std.json.PrettyOptions { indent: 4 })
+    // Go's encoder writes these three characters escaped, and the committed file is full of them
+    write_file("$dir/processed_units.json", text.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e"))?
+}

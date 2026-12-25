@@ -1,0 +1,136 @@
+/// Image storage on Cloudinary's REST API. Ported from infrastructure/storage/cloudinary.ts, with
+/// the multipart reading that `multer` did.
+namespace monstar.users
+
+/// Largest upload Cloudinary takes on its free plan, plus room for the form around it.
+pub const MAX_UPLOAD_BYTES: u64 = 10_500_000
+
+@derive(std.Json)
+priv struct Uploaded { secure_url: str }
+
+@derive(std.Json)
+priv struct Destroyed { result: str }
+
+/// The hex SHA-1 Cloudinary expects over `params`, which must be sorted by name.
+pub fn cloudinary_signature(params: Vec<(str, str)>, secret: str) -> str {
+    let text = ""
+    for p in params {
+        if text.len() > 0 { text.push("&") }
+        text.push("${p.0}=${p.1}")
+    }
+    text.push(secret)
+    std.enc.hex_str(std.crypto.sha1(text))
+}
+
+priv fn push_field(mut b: std.bytes.Bytes, boundary: str, name: str, value: str) {
+    b.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n")
+    b.push_str(value)
+    b.push_str("\r\n")
+}
+
+priv fn endpoint(action: str) -> str needs { monstar.Config } {
+    let cloud = monstar.Config.setting("CLOUDINARY_CLOUD_NAME") ?? ""
+    "https://api.cloudinary.com/v1_1/$cloud/image/$action"
+}
+
+/// Uploads `file` cropped to 300 by 300 into `user_avatars` and returns its delivery URL.
+pub fn upload_avatar_image(file: [u8]) -> str
+    needs { http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail }
+{
+    let params: Vec<(str, str)> = [
+        ("allowed_formats", "jpg,png,jpeg"),
+        ("folder", "user_avatars"),
+        ("timestamp", "${monstar.now_ms() / 1000}"),
+        ("transformation", "c_fill,f_auto,g_auto,h_300,q_auto,w_300"),
+    ]
+    let signature = cloudinary_signature(params, monstar.Config.setting("CLOUDINARY_API_SECRET") ?? "")
+    let nonce = monstar.random_hex(16)?
+    let boundary = "monstar$nonce"
+    let b = std.bytes.Bytes.with_capacity(file.len() + 1024)
+    for p in params { push_field(mut b, boundary, p.0, p.1) }
+    push_field(mut b, boundary, "api_key", monstar.Config.setting("CLOUDINARY_API_KEY") ?? "")
+    push_field(mut b, boundary, "signature", signature)
+    b.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"avatar\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+    b.push_bytes(file)
+    b.push_str("\r\n--$boundary--\r\n")
+    let uploaded: Uploaded = try {
+        let req = http.ClientRequest.post(endpoint("upload"))
+            .with_header("Content-Type", "multipart/form-data; boundary=$boundary")?
+            .with_bytes_body(std.bytes.Bytes.into_vec(move b))
+        http.Client.execute(req)?.filter_status_ok()?.json<Uploaded>()?
+    } catch {
+        _ => fail monstar.Fail { status: 500, message: "Avatar upload failed" },
+    }
+    uploaded.secure_url.clone()
+}
+
+/// The id Cloudinary knows an image by: its folder, then the URL's file name without extension.
+pub fn public_id_of(url: str, folder: str) -> str {
+    let file = url.clone()
+    if (try url.rfind("/")).ok() is .Some(i) { file = url[i + 1..url.len()].clone() }
+    if (try file.find(".")).ok() is .Some(dot) { return "$folder/${file[0..dot]}" }
+    "$folder/$file"
+}
+
+/// Deletes the image behind `url` from `folder`; whether Cloudinary said it is gone.
+pub fn destroy_by_url(url: str, folder: str) -> bool needs { http.Client, monstar.Config, std.sys.Clock } {
+    let params: Vec<(str, str)> = [
+        ("public_id", public_id_of(url, folder)),
+        ("timestamp", "${monstar.now_ms() / 1000}"),
+    ]
+    let signature = cloudinary_signature(params, monstar.Config.setting("CLOUDINARY_API_SECRET") ?? "")
+    let form = "signature=$signature&api_key="
+    std.url.encode_form(mut form, monstar.Config.setting("CLOUDINARY_API_KEY") ?? "")
+    for p in params {
+        form.push("&${p.0}=")
+        std.url.encode_form(mut form, p.1)
+    }
+    try {
+        let req = http.ClientRequest.post(endpoint("destroy"))
+            .with_text_body(form)
+            .with_header("Content-Type", "application/x-www-form-urlencoded")?
+        http.Client.execute(req)?.filter_status_ok()?.json<Destroyed>()?.result == "ok"
+    } catch { _ => false }
+}
+
+priv fn is_file_field(head: [u8], field: str) -> bool {
+    let text = std.bytes.to_str(head) ?? ""
+    for line in text.split("\r\n") {
+        if std.text.lower(line).starts_with("content-disposition:") {
+            return line.contains("; name=\"$field\"") && line.contains("; filename=")
+        }
+    }
+    false
+}
+
+/// The bytes of the file sent as `field` in a multipart `body`.
+pub fn multipart_file(body: [u8], boundary: str, field: str) -> Option<Vec<u8>> {
+    let n = body.len()
+    let open = "--$boundary"
+    let next = "\r\n--$boundary"
+    let at = std.bytes.find(body, 0, n, open)
+    while at < n {
+        let head = at + open.len()
+        let head_end = std.bytes.find(body, head, n, "\r\n\r\n")
+        if head_end == n { return .None }
+        let start = head_end + 4
+        let end = std.bytes.find(body, start, n, next)
+        if end == n { return .None }
+        if is_file_field(body[head..head_end], field) { return .Some(std.slice.to_vec(body[start..end])) }
+        at = end + 2
+    }
+    .None
+}
+
+/// The file sent as `field` in a multipart request.
+pub fn request_file(req: http.Request, field: str) -> Option<Vec<u8>> {
+    let kind = req.header("Content-Type") ?? ""
+    if !kind.starts_with("multipart/form-data") { return .None }
+    let .Some(cut) = (try kind.find("boundary=")).ok() else { return .None }
+    let rest = kind[cut + 9..kind.len()].clone()
+    let tail = rest.split(";")
+    let boundary = tail[0].trim().replace("\"", "")
+    if boundary.len() == 0 { return .None }
+    multipart_file(req.body_bytes(), boundary, field)
+}

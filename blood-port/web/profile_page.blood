@@ -1,0 +1,220 @@
+/// `/user/{username}`: a user's reviews and, on one's own page, the account and its notifications.
+/// Ported from users/user-profile/** and notifications/**.
+namespace monstar.web
+
+/// A review with the unit it is about.
+priv struct Reviewed { row: monstar.reviews.ReviewRow, code: str, name: str }
+
+/// The year level a unit code starts its digits with; the reviews are grouped by it.
+priv fn level_digit(code: str) -> u8 { if code.len() > 3 { code.byte(3) } else { 0 } }
+
+priv fn reviews_by(author_id: str) -> Vec<Reviewed> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Reviewed> = []
+    for r in monstar.reviews.find_rows(sql"WHERE r.author_id = $author_id ORDER BY r.created_at, r.id")? {
+        let .Some(u) = monstar.units.find_by_id(r.unit_id)? else { continue }
+        out.push(Reviewed { row: r.clone(), code: u.unit_code.clone(), name: u.name.clone() })
+    }
+    out.sort_by { a, b =>
+        if level_digit(a.code) == level_digit(b.code) { a.code.cmp(b.code) } else { level_digit(a.code).cmp(level_digit(b.code)) }
+    }
+    out
+}
+
+/// `n` of `unit` ago, with JavaScript's word for exactly one when it has one.
+priv fn ago(n: i64, unit: str, one: str) -> str {
+    if n > 1 { "$n ${unit}s ago" } else if one.len() > 0 { one.clone() } else { "1 $unit ago" }
+}
+
+/// How long before `now_ms` the time `iso` was, such as `3 hours ago`.
+pub fn time_ago(iso: str, now_ms: i64) -> str {
+    let .Some(t) = (try std.time.parse_rfc3339(iso)).ok() else { return "" }
+    let secs = (now_ms - t.ns / 1_000_000) / 1000
+    if secs < 60 { return "just now" }
+    if secs >= 604_800 { return ago(secs / 604_800, "week", "last week") }
+    if secs >= 86_400 { return ago(secs / 86_400, "day", "yesterday") }
+    if secs >= 3600 { return ago(secs / 3600, "hour", "") }
+    ago(secs / 60, "minute", "")
+}
+
+/// Writes a message with the username it starts with in bold and the unit code it ends with a chip.
+/// Any other message stays whole.
+pub fn message_text(mut b: http.HtmlBuf, message: str, username: str) {
+    let from: u64 = 0
+    if username.len() > 0 && message.starts_with("$username ") {
+        from = username.len()
+        b.raw("<b>")
+        b.text(username)
+        b.raw("</b>")
+    }
+    let size = message.len()
+    if size >= from + 8 && message.byte(size - 8) == ' ' && code_at(message, size - 7) {
+        b.text(message[from..size - 7])
+        chip(mut b, "chip", "", message[size - 7..size])
+    } else {
+        b.text(message[from..size])
+    }
+}
+
+priv fn notes_section(mut b: http.HtmlBuf, path: str, user_id: str, token: str)
+    needs { sql.Db, std.sys.Clock }
+    fails { sql.Error }
+{
+    let list = monstar.notifications.find_for_user(user_id)?
+    let now = monstar.now_ms()
+    b.raw(r#"<section class="card notes" id="notifications"><h2>"#)
+    icon(mut b, ICON_BELL)
+    b.raw("Notifications</h2>")
+    if list.len() == 0 {
+        b.raw("<p>Nothing new. Likes on your reviews show up here.</p></section>")
+        return
+    }
+    open_form(mut b, "", "$path/notifications/clear", token)
+    b.raw("<button>Clear all</button></form><ul>")
+    for n in list {
+        b.raw("<li>")
+        face(mut b, n.data.user.profile_img)
+        b.raw("<a")
+        let _ = b.attr_url("href", n.navigate_to)
+        b.raw("><span>")
+        message_text(mut b, n.data.message, n.data.user.username ?? "")
+        b.raw("</span><small>")
+        b.text(time_ago(n.timestamp, now))
+        b.raw("</small></a>")
+        let id = ""
+        std.url.encode_component(mut id, n.id)
+        open_form(mut b, "", "$path/notifications/$id/delete", token)
+        b.raw(r#"<button title="Dismiss" aria-label="Dismiss">"#)
+        icon(mut b, ICON_CLOSE)
+        b.raw("</button></form></li>")
+    }
+    b.raw("</ul></section>")
+}
+
+/// The forms of one's own account.
+priv fn account(mut b: http.HtmlBuf, path: str, me: monstar.users.User, token: str) {
+    let email = me.email
+    b.raw("<small>")
+    b.text(email[0..email.floor_char_boundary(std.num.min<u64>(8, email.len()))])
+    b.raw("</small>")
+    b.raw(r#"<form method="post" enctype="multipart/form-data" class="line""#)
+    // A multipart body can't carry the token where the CSRF check looks, so the address does.
+    let upload = "$path/avatar?"
+    std.url.push_query(mut upload, "_csrf", token)
+    let _ = b.attr_url("action", upload)
+    b.raw(r#"><input type="file" name="avatar" accept="image/*" aria-label="Avatar" required><button class="btn" title="Upload avatar" aria-label="Upload avatar">"#)
+    icon(mut b, ICON_CAMERA)
+    b.raw("</button></form>")
+    open_form(mut b, "line", "$path/rename", token)
+    b.raw(r#"<input name="username" aria-label="Username" minlength="3" maxlength="20" required"#)
+    let _ = b.attr("value", me.username ?? "")
+    b.raw(r#"><button class="btn" title="Rename" aria-label="Rename">"#)
+    icon(mut b, ICON_EDIT)
+    b.raw(r#"</button></form><div class="line">"#)
+    open_form(mut b, "", "/auth/logout", token)
+    b.raw(r#"<button class="btn">"#)
+    icon(mut b, ICON_LOGOUT)
+    b.raw("Logout</button></form>")
+    confirm_button(mut b, "$path/delete", token, ICON_DELETE, "Delete account")
+    b.raw("</div>")
+}
+
+/// The page of the user named `username`, or a 404.
+pub fn profile_page(req: http.Request, username: str, viewer: Option<Viewer>) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let .Some(user) = monstar.users.find_by_username(username)? else { fail monstar.not_found("User not found") }
+    let reader: Option<monstar.users.User> = if viewer is .Some(v) { monstar.users.find_user(v.id)? } else { .None }
+    let own = if reader is .Some(me) { me.id == user.id } else { false }
+    let path = user_path(username)
+    let key = form_key(req)?
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<div class="profile"><div class="side"><section class="card"><header>"#)
+    face(mut b, user.profile_img)
+    b.raw("<h1>")
+    b.text(username)
+    b.raw("</h1></header>")
+    if own {
+        if reader is .Some(me) { account(mut b, path, me, key.token) }
+    }
+    b.raw("</section>")
+    if own { notes_section(mut b, path, user.id, key.token)? }
+    b.raw("</div><section><h2>")
+    b.raw(if own { "Your amazing contributions" } else { "Contributions" })
+    b.raw("</h2>")
+    for x in reviews_by(user.id)? {
+        b.raw(r#"<h3 class="about">"#)
+        code_link(mut b, x.code)
+        b.text(x.name)
+        b.raw("</h3>")
+        review_card(mut b, x.row, x.code, false, reader, key.token)
+    }
+    b.raw("</section></div>")
+    let page = render(200, Page {
+        title: "$username | MonSTAR",
+        path,
+        viewer: viewer.clone(),
+        csrf: key.token.clone(),
+    }, b.finish())
+    if reader is .None { return page }
+    with_form_key(move page, key)
+}
+
+/// The id of the user the path names.
+priv fn named_user(req: http.Request) -> str needs { sql.Db } fails { monstar.Fail, sql.Error } {
+    let .Some(user) = monstar.users.find_by_username(monstar.path_param(req, 0))? else { fail monstar.not_found("User not found") }
+    user.id.clone()
+}
+
+/// `POST /user/{username}/rename`.
+priv fn post_rename(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    let name = monstar.users.update_username(s.id, named_user(req)?, monstar.form_first(req, "username") ?? "")?
+    see_other(user_path(name))
+}
+
+/// `POST /user/{username}/avatar`: a multipart form with the file `avatar`, for one's own page.
+priv fn post_avatar(req: http.Request) -> http.Response
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    if named_user(req)? != s.id { fail monstar.forbidden("You are not authorised to update user details") }
+    let .Some(file) = monstar.users.request_file(req, "avatar") else { fail monstar.bad_request("No file uploaded") }
+    let _ = monstar.users.change_avatar(s.id, file)?
+    see_other(user_path(monstar.path_param(req, 0)))
+}
+
+/// `POST /user/{username}/delete`: one's own account also ends the session.
+priv fn post_delete_account(req: http.Request) -> http.Response
+    needs { sql.Db, http.Client, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    let id = named_user(req)?
+    monstar.users.delete_account(s.id, id)?
+    if id == s.id { monstar.users.without_session(see_other("/")) } else { see_other("/") }
+}
+
+/// `POST /user/{username}/notifications/clear`: dismisses all of the signed-in user's own.
+priv fn post_clear_notifications(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    for n in monstar.notifications.find_for_user(s.id)? { monstar.notifications.delete_owned(n.id, s.id)? }
+    see_other("${user_path(monstar.path_param(req, 0))}#notifications")
+}
+
+/// `POST /user/{username}/notifications/{id}/delete`: dismisses one, for its owner.
+priv fn post_dismiss(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.Config, std.sys.Clock }
+    fails { monstar.Fail, sql.Error }
+{
+    let s = monstar.require_user(req)?
+    monstar.notifications.delete_owned(monstar.path_param(req, 1), s.id)?
+    see_other("${user_path(monstar.path_param(req, 0))}#notifications")
+}

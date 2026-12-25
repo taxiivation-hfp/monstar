@@ -1,0 +1,111 @@
+/// The response cache. Ported from infrastructure/cache/cache.ts: `CacheProvider` becomes a
+/// service that stores JSON text, with one layer per backend.
+namespace monstar.cache
+
+pub const POPULAR_UNITS_TTL: u64 = 604_800
+
+pub service Cache {
+    /// The live value under `key`. A backend failure reads as a miss.
+    fn get(key: str) -> Option<str>;
+    /// Stores `value` for `ttl_secs`. A backend failure is dropped.
+    fn put(key: str, value: str, ttl_secs: u64);
+    /// Removes `pattern`, or every key it matches when it ends in `*`.
+    fn invalidate(pattern: str);
+}
+
+/// No cache: what the original does when Redis is not configured.
+pub layer Cache.None: Cache {
+    fn get(key: str) -> Option<str> { .None }
+    fn put(key: str, value: str, ttl_secs: u64) {}
+    fn invalidate(pattern: str) {}
+}
+
+priv struct Entry { value: str, expires_ns: i64 }
+
+priv struct Store { entries: Map<str, Entry> }
+
+priv fn new_store() -> std.sync.Shared<std.sync.Mutex<Store>> {
+    std.sync.Shared.new_mutex<Store>(Store { entries: [] })
+}
+
+priv fn hit(pattern: str, key: str) -> bool {
+    if pattern.ends_with("*") { key.starts_with(pattern[0..pattern.len() - 1]) } else { key == pattern }
+}
+
+/// A cache in this process, for tests and single-process use.
+pub layer Cache.Memory: Cache needs { std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<Store>> = new_store()
+
+    fn get(key: str) -> Option<str> {
+        let now = std.time.wall_ns()
+        state.with_mutex(|mut st: Store| -> Option<str> {
+            let .Some(e) = st.entries.get_view(key) else { return .None }
+            if e.expires_ns > now { .Some(e.value.clone()) } else { .None }
+        })
+    }
+
+    fn put(key: str, value: str, ttl_secs: u64) {
+        let until = std.time.wall_ns() + ttl_secs.to_i64() * 1_000_000_000
+        state.with_mutex(|mut st: Store| {
+            st.entries.insert(key.clone(), Entry { value: value.clone(), expires_ns: until })
+        })
+    }
+
+    fn invalidate(pattern: str) {
+        state.with_mutex(|mut st: Store| {
+            st.entries.retain(|key: str, _e: Entry| -> bool { !hit(pattern, key) })
+        })
+    }
+}
+
+@derive(std.Json)
+priv struct Reply { result: Option<str> = .None }
+
+@derive(std.Json)
+priv struct KeysReply { result: Vec<str> = [] }
+
+/// Sends one Redis command to Upstash's REST API. `None` on any failure, as the original falls back.
+priv fn command(url: str, token: str, words: Vec<str>) -> Option<http.ClientResponse> needs { http.Client } {
+    let answer: Result<http.ClientResponse, http.ClientError> = try {
+        let req = http.ClientRequest.post(url).with_header("Authorization", "Bearer $token") catch {
+            _ => return .None,
+        }
+        http.Client.execute(req.with_json(words))?.filter_status_ok()?
+    }
+    answer.ok()
+}
+
+/// Upstash Redis over REST, the original's backend. An empty `url` or `token` turns caching off.
+pub layer Cache.Upstash(move url: str, move token: str): Cache needs { http.Client } {
+    fn get(key: str) -> Option<str> {
+        if url.len() == 0 || token.len() == 0 { return .None }
+        let .Some(answer) = command(url, token, ["GET", key.clone()]) else { return .None }
+        let .Some(reply) = (try answer.json<Reply>()).ok() else { return .None }
+        reply.result.clone()
+    }
+
+    fn put(key: str, value: str, ttl_secs: u64) {
+        if url.len() == 0 || token.len() == 0 { return }
+        let _ = command(url, token, ["SETEX", key.clone(), "$ttl_secs", value.clone()])
+    }
+
+    fn invalidate(pattern: str) {
+        if url.len() == 0 || token.len() == 0 { return }
+        if !pattern.contains("*") {
+            let _ = command(url, token, ["DEL", pattern.clone()])
+            return
+        }
+        let .Some(answer) = command(url, token, ["KEYS", pattern.clone()]) else { return }
+        let .Some(found) = (try answer.json<KeysReply>()).ok() else { return }
+        if found.result.len() == 0 { return }
+        let words: Vec<str> = ["DEL"]
+        for k in found.result { words.push(k.clone()) }
+        let _ = command(url, token, words)
+    }
+}
+
+/// The cached value of type `T` under `key`; `None` on a miss or when the text does not decode.
+pub fn get_as<T: std.Json>(key: str) -> Option<T> needs { Cache } {
+    let .Some(text) = Cache.get(key) else { return .None }
+    (try std.json.decode<T>(text)).ok()
+}

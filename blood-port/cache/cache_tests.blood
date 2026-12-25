@@ -1,0 +1,28 @@
+/// The cache layers, with no real Redis.
+namespace monstar.cache
+
+test "memory keeps values and drops a whole prefix" {
+    provide { std.sys.Clock.Fixed, Cache.Memory } {
+        Cache.put("jobs:a", "1", 60)
+        Cache.put("units:popular", "2", 60)
+        assert Cache.get("jobs:a") == .Some("1")
+        Cache.invalidate("jobs:*")
+        assert Cache.get("jobs:a") == .None
+        assert Cache.get("units:popular") == .Some("2")
+    }
+}
+
+test "upstash is asked with one JSON command, and an outage reads as a miss" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/", 200, r#"{"result":"[1,2]"}"#)
+        provide { Cache.Upstash("http://cache.test/", "t") } {
+            assert Cache.get("units:popular") == .Some("[1,2]")
+        }
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/", 500, "")
+        provide { Cache.Upstash("http://cache.test/", "t") } {
+            assert Cache.get("units:popular") == .None
+        }
+    }
+}

@@ -1,0 +1,53 @@
+/// Refresh tokens and the two session cookies. Ported from token.service.ts.
+namespace monstar.users
+
+pub const REFRESH_TOKEN_SECONDS: i64 = 15_552_000
+
+/// A signed-in session's two tokens, as the cookies carry them.
+pub struct Tokens {
+    pub access: str,
+    pub refresh: str,
+}
+
+/// What the database keeps of a refresh token: its SHA-256 as hex.
+pub fn hash_refresh_token(token: str) -> str { std.enc.hex_32(std.crypto.sha256(token)) }
+
+priv fn refresh_expiry() -> i64 needs { std.sys.Clock } { monstar.now_ms() + REFRESH_TOKEN_SECONDS * 1000 }
+
+/// Starts a session for a user, replacing any earlier refresh token.
+pub fn start_session(id: str, admin: bool) -> Tokens
+    needs { sql.Db, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let access = monstar.sign_access_token(id, admin)?
+    let refresh = monstar.random_hex(40)?
+    set_refresh_token(id, hash_refresh_token(refresh), refresh_expiry())?
+    Tokens { access, refresh }
+}
+
+/// Trades a refresh token for two new tokens, or answers 403.
+pub fn rotate_session(old: str) -> Tokens
+    needs { sql.Db, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let refresh = monstar.random_hex(40)?
+    let swapped = swap_refresh_token(hash_refresh_token(old), hash_refresh_token(refresh), monstar.now_ms(), refresh_expiry())?
+    let .Some(account) = swapped else { fail monstar.forbidden("Invalid or expired refresh token") }
+    Tokens { access: monstar.sign_access_token(account.id, account.admin)?, refresh }
+}
+
+priv fn cookie_line(name: str, value: str, seconds: i64) -> str {
+    http.Cookie.format(name, value, http.CookieOptions { same_site: .Strict, max_age: .Some(seconds.to_u64()) }) ?? ""
+}
+
+/// `res` with both session cookies set.
+pub fn with_session(move res: http.Response, tokens: Tokens) -> http.Response {
+    let first = http.Response.with_added_header(move res, "Set-Cookie", cookie_line("access_token", tokens.access, monstar.ACCESS_TOKEN_SECONDS))
+    http.Response.with_added_header(move first, "Set-Cookie", cookie_line("refresh_token", tokens.refresh, REFRESH_TOKEN_SECONDS))
+}
+
+/// `res` with both session cookies cleared.
+pub fn without_session(move res: http.Response) -> http.Response {
+    let first = http.Response.with_added_header(move res, "Set-Cookie", cookie_line("access_token", "", 0))
+    http.Response.with_added_header(move first, "Set-Cookie", cookie_line("refresh_token", "", 0))
+}

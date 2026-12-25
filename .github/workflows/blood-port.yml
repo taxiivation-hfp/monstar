@@ -1,0 +1,158 @@
+name: Blood port
+
+on:
+  push:
+    branches: [port-to-blood]
+    paths: [blood-port/**, .github/workflows/blood-port.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-port
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: blood-port
+    env:
+      BLOOD_VERSION: 0.0.22
+      BLOOD_TOOLCHAIN: local
+      FIXTURES: ../backend/src/shared/testing/fixtures
+      BLOOD_PKG_CACHE: ${{ github.workspace }}/.blood-pkgs
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        working-directory: ${{ runner.temp }}
+        run: |
+          base="https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION"
+          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          curl -fsSLO "$base/$archive"
+          curl -fsSL -o SHA256SUMS.txt "$base/SHA256SUMS.txt"
+          grep "  $archive\$" SHA256SUMS.txt | sha256sum -c -
+          mkdir toolchain && tar -xzf "$archive" -C toolchain
+          bin=$(dirname "$(find "$PWD/toolchain" -type f -name blood -perm -u+x | head -1)")
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/blood" --version
+          clang --version | head -1
+
+      - uses: actions/cache@v4
+        with:
+          path: .blood-pkgs
+          key: blood-pkgs-${{ hashFiles('blood-port/package.blood') }}
+
+      - name: Lock
+        timeout-minutes: 6
+        run: blood pkg lock
+
+      - name: Check
+        timeout-minutes: 8
+        run: |
+          set -o pipefail
+          /usr/bin/time -v blood check --all-errors 2>&1 | tee check.log | head -c 200000
+
+      - name: Test
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          blood test 2>&1 | tee test.log | tail -c 200000
+          grep -qE 'executed=[1-9][0-9]* .*failed=0 skipped=0 refused=0' test.log
+
+      - name: A wrong test must fail
+        timeout-minutes: 6
+        run: |
+          sed -i 's/assert page.total == 2/assert page.total == 3/' units/units_tests.blood
+          if blood test > canary.log 2>&1; then echo "a broken test passed"; exit 1; fi
+          git checkout units/units_tests.blood
+          tail -3 canary.log
+          grep -q ' failed=1 ' canary.log
+
+      # users.json looks like real people, so the job never seeds it.
+      - name: Make up the users
+        if: ${{ !cancelled() }}
+        run: |
+          python3 ci/made_up_users.py make "$FIXTURES" "$RUNNER_TEMP/fixtures"
+          python3 ci/made_up_users.py check "$FIXTURES" "$RUNNER_TEMP/fixtures"
+
+      - name: List units over HTTP
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          PORT: 8099
+          PRODUCTION_MACHINE: "false"
+          MONSTAR_DB: ${{ runner.temp }}/monstar.db
+          JWT_SECRET: only-for-this-runner-0123456789abcdef
+        run: |
+          set -o pipefail
+          blood build -o "$RUNNER_TEMP/monstar" 2>&1 | tee build.log | tail -c 60000
+          "$RUNNER_TEMP/monstar" seed "$RUNNER_TEMP/fixtures" 2>&1 | tee serve.log
+          "$RUNNER_TEMP/monstar" >> serve.log 2>&1 & pid=$!
+          trap 'kill $pid; tail -20 serve.log' EXIT
+          sleep 2
+          base="http://127.0.0.1:$PORT"
+          curl -fsS -i "$base/api/v2/units/filter?limit=2" | tee http.log | head -c 1500; echo
+          curl -fsS "$base/api/v2/units/filter?search=accounting&sort=Highest%20Overall" | jq -e '.total > 0 and (.units | all(.name | test("accounting"; "i")))'
+          curl -fsS "$base/api/v2/units/filter?limit=2" | jq -e '.total == 11 and (.units | length) == 2'
+          # Every line is: expected status, path. A wrong status fails the job.
+          while read -r want path; do
+            got=$(curl -s -o /dev/null -w "%{http_code}" "$base$path" || true)
+            echo "$got (want $want) $path" | tee -a http.log
+            [ "$got" = "$want" ]
+          done <<'PATHS'
+          200 /
+          200 /list
+          200 /jobs
+          200 /auth
+          200 /terms-and-conditions
+          200 /privacy
+          200 /changelog
+          200 /styles.css
+          200 /robots.txt
+          200 /unit/fit2095
+          200 /map/fit2095
+          404 /unit/abc9999
+          404 /nope
+          200 /api/v2/reviews/popular
+          200 /api/v2/units/popular
+          200 /api/v2/units/fit2095?populateReviews=true
+          400 /api/v2/units/filter?sort=Nope
+          401 /api/v2/units
+          401 /api/v2/notifications/user/678e359d39d199c3f6b3b44f
+          200 /api/v1/csrf-token
+          404 /docs
+          PATHS
+          head -c 200000 /dev/zero > big.bin
+          got=$(curl -s -o /dev/null -w "%{http_code}" -X POST --data-binary @big.bin "$base/api/v2/jobs/refresh-cache" || true)
+          echo "$got (want 413) 200 kB body" | tee -a http.log; [ "$got" = 413 ]
+          # Screenshots with every other host blocked.
+          mkdir -p shots pages
+          for page in home: list:list unit:unit/fit2095 map:map/fit2095 auth:auth changelog:changelog; do
+            curl -fsS -o "pages/${page%%:*}.html" "$base/${page#*:}"
+            google-chrome --headless=new --hide-scrollbars --window-size=1280,900 --virtual-time-budget=3000 \
+              --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" \
+              --screenshot="shots/${page%%:*}.png" "http://127.0.0.1:$PORT/${page#*:}" 2>/dev/null || true
+          done
+
+      # A screenshot can't be searched, so its page's HTML is.
+      - name: No original user in the output
+        id: private
+        if: ${{ !cancelled() }}
+        run: |
+          shopt -s nullglob
+          python3 ci/made_up_users.py check "$FIXTURES" *.log pages shots "$RUNNER_TEMP"/monstar.db*
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.private.outcome == 'success' }}
+        with:
+          name: logs
+          path: |
+            blood-port/*.log
+            blood-port/shots/*.png
+            blood-port/package.lock

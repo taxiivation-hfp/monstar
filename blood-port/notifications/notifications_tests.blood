@@ -1,0 +1,70 @@
+/// Notifications over HTTP and the calls reviews make, in memory.
+namespace monstar.notifications
+
+priv layer TestApp: http.App needs { sql.Db, monstar.Config, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let table = monstar.notifications.routes()
+        for i in 0..table.len() { b.add_endpoint(table[i], i.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        try { monstar.notifications.handle(req.route_id(), req)? } catch {
+            monstar.Fail { status, message } => monstar.fail_response(monstar.Fail { status, message }),
+            e => http.Response.text(500, std.text.show(e)),
+        }
+    }
+}
+
+/// Author `a1` with review `r1` on fit1008, and `a2` who can like it.
+priv fn seed() needs { sql.Db } fails { sql.Error } {
+    monstar.db.init()?
+    let _ = sql"INSERT INTO users(id, email, username, profile_img) VALUES('a1', 'one@x', 'one', NULL), ('a2', 'two@x', 'two', 'https://img/2')".exec()?
+    let _ = sql"INSERT INTO units(id, unit_code, name, level, credit_points, school, academic_org, sca_band) VALUES('u1', 'fit1008', 'Algorithms', 1, 6, 's', 'o', '2')".exec()?
+    let _ = sql"INSERT INTO reviews(id, title, semester, year, overall, relevancy, faculty, content, description, unit_id, author_id, created_at, updated_at) VALUES('r1', 't', 'S1', 2024, 4.0, 4.0, 4.0, 4.0, 'd', 'u1', 'a1', 0, 0)".exec()?
+}
+
+test "a like notifies the author once and an unlike takes it back" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        seed()?
+        create_for_reaction("a1", "r1")?
+        assert find_for_user("a1")?.len() == 0
+        create_for_reaction("a2", "r1")?
+        let found = find_for_user("a1")?
+        assert found.len() == 1
+        assert found[0].data.message == "two liked your review on FIT1008"
+        assert found[0].data.user.profile_img == .Some("https://img/2")
+        assert found[0].navigate_to == "/unit/fit1008"
+        assert found[0].review is .Some(r) && r.id == "r1"
+        delete_for_reaction("a1", "r1")?
+        delete_for_reaction("a1", "r1")?
+        assert find_for_user("a1")?.len() == 0
+    }
+}
+
+test "only the owner reads and deletes notifications" {
+    let settings: Vec<(str, str)> = [("JWT_SECRET", "0123456789abcdef0123456789abcdef")]
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.Config.Fixed(move settings) } {
+        seed()?
+        create_for_reaction("a2", "r1")?
+        let made = find_for_user("a1")?
+        let id = made[0].id.clone()
+        let csrf = monstar.csrf_token("s1")?
+        let owner_token = monstar.sign_access_token("a1", false)?
+        let owner = "Cookie: _csrf=s1; access_token=$owner_token\r\nX-CSRF-Token: $csrf\r\n"
+        let other_token = monstar.sign_access_token("a2", false)?
+        let other = "Cookie: _csrf=s1; access_token=$other_token\r\nX-CSRF-Token: $csrf\r\n"
+        let anon = "Cookie: _csrf=s1\r\nX-CSRF-Token: $csrf\r\n"
+        provide { TestApp } {
+            assert http.call(.Get, "/api/v2/notifications/user/a1").status == 401
+            assert http.call(.Get, "/api/v2/notifications/user/a1", other).status == 403
+            let list = http.call(.Get, "/api/v2/notifications/user/a1", owner)
+            assert list.status == 200 && monstar.testing.body(list).contains("\"navigateTo\":\"/unit/fit1008\"")
+            assert http.call(.Delete, "/api/v2/notifications/$id", anon).status == 401
+            assert http.call(.Delete, "/api/v2/notifications/nope", owner).status == 404
+            assert http.call(.Delete, "/api/v2/notifications/$id", other).status == 403
+            assert http.call(.Delete, "/api/v2/notifications/$id", owner).status == 200
+            assert find_for_user("a1")?.len() == 0
+        }
+    }
+}

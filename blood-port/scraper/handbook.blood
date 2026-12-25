@@ -1,0 +1,270 @@
+/// Fetches the handbook index and every unit, course and area of study. Ported from
+/// scrape/handbook.go: goroutines and channels become `http.Client.execute_all`.
+namespace monstar.scraper
+
+priv const HANDBOOK_URL: str = "https://handbook.monash.edu"
+priv const WORKERS: u64 = 10
+priv const BATCH: u64 = 100
+priv const UNIT_ATTEMPTS: u64 = 5
+priv const PAUSE_SECONDS: i64 = 420
+priv const MAX_PAGE_BYTES: u64 = 67_108_864
+
+/// One handbook page the sitemap lists.
+@derive(Eq, Show)
+pub struct SitemapItem {
+    pub year: str,
+    pub category: str,
+    pub code: str,
+}
+
+/// The codes the current handbook has, saved as `content_splits.json`.
+@derive(std.Json, Eq, Show)
+pub struct ContentSplits {
+    pub aos: Vec<str> = [],
+    pub courses: Vec<str> = [],
+    pub units: Vec<str> = [],
+}
+
+/// Which handbook "current" is, and the Next.js build its data URLs belong to.
+@derive(Eq, Show)
+pub struct CurrentHandbook {
+    pub year: str,
+    pub build_id: str,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct NextData { build_id: str = "", props: NextProps = NextProps {} }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct NextProps { page_props: NextPageProps = NextPageProps {} }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct NextPageProps { page_content: NextPage = NextPage {} }
+
+@derive(std.Json)
+priv struct NextPage { implementation_year: str = "" }
+
+/// What one pass fetched, and the items that need another try.
+pub struct ScrapePass {
+    pub pages: Vec<std.json.Value>,
+    pub failed: Vec<str>,
+}
+
+priv fn handbook_get(url: str) -> http.ClientRequest {
+    http.ClientRequest.get(url)
+        .with_timeout(http.ClientTimeout { total_ms: 60_000 })
+        .with_max_response_bytes(MAX_PAGE_BYTES)
+}
+
+/// The body of `url`. Any status other than 200 is an error.
+priv fn fetch_page(url: str) -> str needs { http.Client } fails { ScrapeError } {
+    let res = http.Client.execute(handbook_get(url)) catch { _ => fail stop("$url could not be reached") }
+    if res.status != 200 { fail stop("$url answered ${res.status}") }
+    std.text.from_utf8_lossy(res.bytes())
+}
+
+/// The text of every `<loc>` in a sitemap page.
+pub fn sitemap_locs(page: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = page.split("<loc>")
+    for i in 1..parts.len() {
+        if (try parts[i].find("</loc>")).ok() is .Some(end) {
+            if end > 0 { out.push(parts[i][0..end].clone()) }
+        }
+    }
+    out
+}
+
+priv fn is_item_code(code: str) -> bool {
+    for i in 0..code.len() {
+        let c = code.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' { return false }
+    }
+    code.len() > 0
+}
+
+priv fn is_year(text: str) -> bool {
+    for i in 0..text.len() {
+        if !std.text.is_ascii_digit(text.byte(i)) { return false }
+    }
+    text.len() == 4
+}
+
+/// The handbook items a sitemap page lists, e.g. `/2027/units/FIT3175`. Repeats are kept.
+pub fn sitemap_items(page: str) -> Vec<SitemapItem> {
+    let out: Vec<SitemapItem> = []
+    let base = "$HANDBOOK_URL/"
+    for loc in sitemap_locs(page) {
+        if !loc.starts_with(base) { continue }
+        let rest = loc[base.len()..loc.len()].clone()
+        let parts = rest.split("/")
+        if parts.len() != 3 { continue }
+        let known = parts[1] == "units" || parts[1] == "courses" || parts[1] == "aos"
+        if known && is_year(parts[0]) && is_item_code(parts[2]) {
+            out.push(SitemapItem { year: parts[0].clone(), category: parts[1].clone(), code: parts[2].clone() })
+        }
+    }
+    out
+}
+
+/// The sorted codes of `category` in the `year` handbook, each once.
+priv fn codes_of(items: Vec<SitemapItem>, year: str, category: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in items {
+        if x.year == year && x.category == category { out.push(x.code.clone()) }
+    }
+    sorted_set(move out)
+}
+
+/// The JSON a Next.js page embeds.
+priv fn embedded_data(page: str) -> Option<str> {
+    let open = "<script id=\"__NEXT_DATA__\" type=\"application/json\">"
+    let .Some(at) = (try page.find(open)).ok() else { return .None }
+    let start = at + open.len()
+    let .Some(end) = (try page.find_from("</script>", start)).ok() else { return .None }
+    .Some(page[start..end].clone())
+}
+
+/// The year and build id on one page of the current handbook. The build id is part of every data
+/// URL and changes whenever the handbook site is redeployed.
+pub fn current_handbook(unit: str) -> CurrentHandbook needs { http.Client } fails { ScrapeError } {
+    let page = fetch_page("$HANDBOOK_URL/current/units/$unit")?
+    let .Some(text) = embedded_data(page) else { fail stop("no page data in the handbook page for $unit") }
+    let data = std.json.decode<NextData>(text) catch {
+        _ => fail stop("the page data of the handbook page for $unit is not readable")
+    }
+    let year = data.props.page_props.page_content.implementation_year.clone()
+    if year.len() == 0 || data.build_id.len() == 0 {
+        fail stop("the handbook page for $unit has no year or build id")
+    }
+    CurrentHandbook { year, build_id: data.build_id.clone() }
+}
+
+/// The index of the current handbook, read from the sitemap.
+pub fn fetch_content_splits() -> ContentSplits needs { http.Client } fails { ScrapeError } {
+    let items: Vec<SitemapItem> = []
+    for url in sitemap_locs(fetch_page("$HANDBOOK_URL/sitemap.xml")?) {
+        items.append_move(sitemap_items(fetch_page(url)?))
+    }
+    let years: Vec<str> = []
+    for x in items {
+        if x.category == "units" { years.push(x.year.clone()) }
+    }
+    let listed = sorted_set(move years)
+    if listed.len() == 0 { fail stop("the handbook sitemap lists no units") }
+
+    // "current" is one of the two newest handbooks, so a unit listed in both has a page in it,
+    // and that page says which year "current" is.
+    let latest = codes_of(items, listed[listed.len() - 1], "units")
+    let previous: Map<str, bool> = []
+    let before = if listed.len() > 1 { listed.len() - 2 } else { 0 }
+    for code in codes_of(items, listed[before], "units") { previous.insert(code.clone(), true) }
+    let .Some(probe) = latest.find(|code: str| -> bool { previous.contains(code) }) else {
+        fail stop("the two newest handbooks share no unit")
+    }
+
+    let year = current_handbook(probe)?.year.clone()
+    let splits = ContentSplits {
+        aos: codes_of(items, year, "aos"),
+        courses: codes_of(items, year, "courses"),
+        units: codes_of(items, year, "units"),
+    }
+    if splits.units.len() == 0 { fail stop("the handbook sitemap lists no units for $year") }
+    splits
+}
+
+/// The saved index in `dir`, or a new one that is then saved.
+pub fn load_content_splits(dir: str) -> ContentSplits
+    needs { http.Client, std.sys.Fs }
+    fails { ScrapeError }
+{
+    let path = "$dir/content_splits.json"
+    if (try read_json<ContentSplits>(path)).ok() is .Some(saved) { return saved }
+    let splits = fetch_content_splits()?
+    write_file(path, std.json.encode(splits))?
+    splits
+}
+
+/// Fetches the data of each item once, ten at a time. A network error, a body that is not JSON
+/// and a rate limit notice all count as failed; a page without content is skipped.
+pub fn scrape_items(items: Vec<str>, category: str, build_id: str) -> ScrapePass needs { http.Client } {
+    let pass = ScrapePass { pages: [], failed: [] }
+    // Batches keep one call's responses small, since a full scrape is thousands of pages
+    let at: u64 = 0
+    while at < items.len() {
+        let end = if at + BATCH < items.len() { at + BATCH } else { items.len() }
+        let reqs: Vec<http.ClientRequest> = []
+        for i in at..end {
+            let item = items[i].clone()
+            reqs.push(handbook_get("$HANDBOOK_URL/_next/data/$build_id/current/$category/${item}.json?year=current&catchAll=current&catchAll=$category&catchAll=$item"))
+        }
+        let answers = http.Client.execute_all(reqs, WORKERS)
+        for i in 0..answers.len() {
+            let page: Option<std.json.Value> = match answers[i] {
+                .Ok(res) => (try std.json.decode_bytes<std.json.Value>(res.bytes())).ok(),
+                .Err(_) => .None,
+            }
+            let data = page ?? std.json.Value.Null
+            if !(data is .Object { .. }) || data.get_view("message") is .Some(_) {
+                pass.failed.push(items[at + i].clone())
+                continue
+            }
+            let content = child(child(data, "pageProps"), "pageContent")
+            if !content.is_null() { pass.pages.push(move content) }
+        }
+        at = end
+    }
+    pass
+}
+
+/// One pass over `items`: re-reads the build id, adds what it gets to `raw_<category>.json`,
+/// saves the failures and returns them.
+priv fn scrape_pass(dir: str, category: str, items: Vec<str>, probe: str) -> Vec<str>
+    needs { http.Client, std.sys.Fs }
+    fails { ScrapeError }
+{
+    let build_id = current_handbook(probe)?.build_id.clone()
+    let pass = scrape_items(items, category, build_id)
+    let path = "$dir/raw_${category}.json"
+    let pages: Vec<std.json.Value> = []
+    if has_file(path) { pages = read_json<Vec<std.json.Value>>(path)? }
+    pages.append_cloned(pass.pages)
+    write_file(path, std.json.encode(pages))?
+    write_file("$dir/${category}_failed.json", std.json.encode(pass.failed))?
+    pass.failed.clone()
+}
+
+/// Scrapes a category from scratch into `raw_<category>.json`. Units get five passes, seven
+/// minutes apart, and must all arrive; courses and areas of study get two.
+pub fn scrape_category(dir: str, category: str)
+    needs { http.Client, std.sys.Fs, std.sys.Clock }
+    fails { ScrapeError }
+{
+    let splits = load_content_splits(dir)?
+    let left: Vec<str> = []
+    if category == "units" {
+        left = splits.units.clone()
+    } else if category == "courses" {
+        left = splits.courses.clone()
+    } else if category == "aos" {
+        left = splits.aos.clone()
+    } else { fail stop("Invalid category") }
+    let .Some(probe) = splits.units.get_cloned(0) else { fail stop("the handbook index lists no units") }
+
+    let raw = "$dir/raw_${category}.json"
+    if has_file(raw) { std.sys.Fs.remove(raw) catch { _ => fail stop("Error removing $raw") } }
+
+    let attempts = if category == "units" { UNIT_ATTEMPTS } else { 2 }
+    for attempt in 0..attempts {
+        // The Go version sleeps and runs its second pass even with nothing left to fetch
+        if left.len() == 0 && attempt > 0 { break }
+        if attempt > 0 { std.time.sleep(std.time.seconds(PAUSE_SECONDS)) }
+        left = scrape_pass(dir, category, left, probe)?
+    }
+    if category == "units" && left.len() > 0 {
+        fail stop("${left.len()} units still failed after $UNIT_ATTEMPTS attempts")
+    }
+}

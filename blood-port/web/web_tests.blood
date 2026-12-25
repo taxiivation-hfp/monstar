@@ -1,0 +1,127 @@
+/// The pages over HTTP, in memory.
+namespace monstar.web
+
+/// Mounts this folder's routes alone.
+priv layer Pages: http.App
+    needs { sql.Db, monstar.cache.Cache, monstar.Config, std.sys.Clock, std.sys.Random, http.Client }
+{
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let table = monstar.web.routes()
+        for i in 0..table.len() { b.add_endpoint(table[i], i.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        try { monstar.web.handle(req.route_id(), req)? } catch { _ => http.Response.status(500) }
+    }
+}
+
+priv const SECRET: str = "0123456789abcdef0123456789abcdef"
+
+priv fn unit(id: str, code: str, name: str) -> monstar.units.Unit {
+    monstar.units.Unit {
+        id: id.clone(), unit_code: code.clone(), name: name.clone(), reviews: "[]",
+        level: 1, credit_points: 6, school: "Faculty of Information Technology",
+        academic_org: "Software", sca_band: "2", requisites: monstar.units.Requisites {}, offerings: [],
+        handbook_year: .Some(2026), tags: [], ai_overview: .None,
+    }
+}
+
+priv fn offered(periods: Vec<str>) -> Vec<monstar.units.Offering> {
+    [monstar.units.Offering { location: "Clayton", mode: "On-campus", name: "", period: p.clone() } for p in periods]
+}
+
+priv fn get(path: str) -> str needs { http.App } { monstar.testing.body(http.call(.Get, path)) }
+
+test "period names are shortened once, shortest first, then in table order" {
+    assert short_period_names(offered(["First semester", "First semester", "Teaching period 3"])) == ["TP 3", "Sem 1"]
+    assert short_period_names(offered(["Full year", "Winter semester", "Trimester 2", "Second semester", "First semester"])) == ["Sem 1", "Sem 2", "Tri 2", "Winter", "Full Year"]
+    assert short_period_names(offered(["Other", "Second semester"])) == ["Sem 2", "Other"]
+    assert full_period_name("Oct MY") == "October intake teaching period, Malaysia campus"
+    assert full_period_name("No Offerings in 2027") == "No Offerings in 2027"
+}
+
+test "numbers and page windows" {
+    assert grouped(5) == "5" && grouped(1234567) == "1,234,567"
+    let short = page_window(1, 3)
+    assert short.0 == 1 && short.1 == 3
+    let middle = page_window(5, 9)
+    assert middle.0 == 3 && middle.1 == 7
+    let end = page_window(9, 9)
+    assert end.0 == 5 && end.1 == 9
+}
+
+test "the map puts prerequisites left and parents right" {
+    let u = unit("a1", "fit2004", "Algorithms and data structures")
+    let rule = monstar.units.Requisite { num_req: .Some(1), units: ["fit1008", "fit1054"] }
+    u.requisites.prerequisites = [rule.clone(), rule]
+    let m = build_map(u, [unit("a2", "fit3155", "Advanced data structures")])
+    assert m.nodes.len() == 4 && m.edges.len() == 3
+    assert m.nodes[1].x < m.nodes[0].x && m.nodes[0].x < m.nodes[3].x
+    assert m.nodes[1].y != m.nodes[2].y
+    assert m.edges[2] == MapEdge { from: 0, to: 3, kind: .Parent }
+}
+
+test "pages render for a guest and a signed-in user" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        monstar.Config.Fixed([("JWT_SECRET", SECRET.clone())]),
+        http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        monstar.db.init()?
+        let later = unit("a2", "fit2004", "<b>Algorithms</b> & more")
+        later.requisites.prerequisites = [monstar.units.Requisite { num_req: .Some(1), units: ["fit1008"] }]
+        monstar.units.save(unit("a1", "fit1008", "Computer science"))?
+        monstar.units.save(later)?
+        let _ = sql"INSERT INTO users(id, email, username) VALUES('u1', 'a@student.monash.edu', 'ada')".exec()?
+        let token = monstar.sign_access_token("u1", false)?
+        provide { Pages } {
+            for path in ["/", "/list", "/about", "/terms-and-conditions", "/privacy", "/changelog"] {
+                let res = http.call(.Get, path)
+                assert res.status == 200
+                assert (res.header("Content-Type") ?? "").starts_with("text/html")
+                assert monstar.testing.body(res).contains("href=\"/auth\"")
+            }
+            let home = monstar.testing.body(http.call(.Get, "/", "Cookie: access_token=$token"))
+            assert home.contains("href=\"/user/ada\"") && !home.contains("href=\"/auth\"")
+            assert home.contains("&lt;b&gt;Algorithms&lt;/b&gt; &amp; more")
+
+            assert get("/about").contains("Jenul Ferdinand")
+            assert get("/changelog").contains("April – May 2025")
+            assert (http.call(.Get, "/styles.css").header("Content-Type") ?? "").starts_with("text/css")
+
+            let map = get("/map/FIT1008")
+            assert map.contains("href=\"/unit/fit2004\"") && map.contains("edge parent")
+            let lost = http.call(.Get, "/map/abc0000")
+            assert lost.status == 404 && monstar.testing.body(lost).contains("Where did you end up?")
+        }
+    }
+}
+
+test "the list reads its filters from the query string" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None, monstar.Config.Fixed([]),
+        http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        monstar.db.init()?
+        for i in 10u64..40 { monstar.units.save(unit("id$i", "fit10$i", "Unit $i"))? }
+        let law = unit("law", "law1111", "Torts")
+        law.school = "Faculty of Law"
+        law.offerings = offered(["First semester"])
+        monstar.units.save(law)?
+        provide { Pages } {
+            let first = get("/list?sort=Alphabetic")
+            assert first.contains("31 units") && first.contains("FIT1010") && !first.contains("FIT1039")
+            assert first.contains("page=2")
+            assert get("/list?sort=Alphabetic&page=2").contains("FIT1039")
+
+            let picked = get("/list?faculty=Law&semester=First+semester&offered=yes")
+            assert picked.contains("1 unit<") && picked.contains("LAW1111") && picked.contains("Clear filters")
+            assert picked.contains("value=\"Law\" checked")
+
+            assert get("/list?reviews=yes").contains("No units match your search query.")
+            assert get("/list?search=%22%3E%3Cscript%3E").contains("value=\"&quot;&gt;&lt;script&gt;\"")
+            assert http.call(.Get, "/list?sort=Nope").status == 400
+        }
+    }
+}

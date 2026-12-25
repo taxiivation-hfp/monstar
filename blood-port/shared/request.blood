@@ -1,0 +1,39 @@
+/// Small readers over `http.Request`: query string, path parameters and cookies.
+namespace monstar
+
+/// Every decoded `(key, value)` pair of the query string, in order. A malformed query reads as empty.
+pub fn query_pairs(req: http.Request) -> Vec<(str, str)> {
+    let raw = std.bytes.to_str(req.query()) ?? ""
+    http.Form.parse(raw)
+}
+
+/// The first non-empty value of `key`.
+pub fn query_first(pairs: Vec<(str, str)>, key: str) -> Option<str> {
+    for p in pairs {
+        if p.0 == key && p.1.len() > 0 { return .Some(p.1.clone()) }
+    }
+    .None
+}
+
+/// Every non-empty value of `key`: Express reads a repeated key as an array.
+pub fn query_all(pairs: Vec<(str, str)>, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in pairs {
+        if p.0 == key && p.1.len() > 0 { out.push(p.1.clone()) }
+    }
+    out
+}
+
+/// Path parameter `i`, percent-decoded; the raw text when it does not decode, empty when missing.
+pub fn path_param(req: http.Request, i: u64) -> str {
+    let raw = req.param(i) ?? ""
+    let out = ""
+    try { std.url.decode_segment(raw, mut out)? } catch { _ => return raw }
+    out
+}
+
+/// The value of cookie `name`.
+pub fn cookie(req: http.Request, name: str) -> Option<str> {
+    let .Some(header) = req.header("Cookie") else { return .None }
+    http.Cookie.get(header, name)
+}

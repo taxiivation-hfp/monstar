@@ -1,0 +1,30 @@
+/// The most-reviews tag, in memory.
+namespace monstar.units
+
+priv fn add_bare_review(id: str, unit_id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO reviews(id, title, semester, year, overall, relevancy, faculty, content, description, unit_id, author_id, created_at, updated_at) VALUES($id, 'T', 'First semester', 2025, 4, 4, 4, 4, 'D', $unit_id, $id, 0, 0)".exec()?
+}
+
+priv fn tags_for(code: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    if find_by_code(code)? is .Some(u) { u.tags.clone() } else { [] }
+}
+
+test "the tag moves to the unit with the most reviews, or to none below the threshold" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        monstar.db.init()?
+        save(sample("a1", "fit1008", "Algorithms"))?
+        save(sample("a2", "fit1045", "Programming"))?
+        let stale = "[\"controversial\",\"most-reviews\"]"
+        let _ = sql"UPDATE units SET tags = $stale WHERE id = 'a1'".exec()?
+        add_bare_review("r1", "a1")?
+        add_bare_review("r2", "a2")?
+        add_bare_review("r3", "a2")?
+
+        update_most_reviews_tag(1)?
+        assert tags_for("fit1008")? == ["controversial"]
+        assert tags_for("fit1045")? == ["most-reviews"]
+
+        update_most_reviews_tag(10_000)?
+        assert tags_for("fit1045")?.len() == 0
+    }
+}

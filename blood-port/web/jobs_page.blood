@@ -1,0 +1,273 @@
+/// `/jobs`: the student roles board. Ported from jobs/**. The filters and the picked job live in the
+/// query string.
+namespace monstar.web
+
+priv const JOBS_TITLE: str = "Monash University Student Roles | MonSTAR"
+priv const JOBS_DESCRIPTION: str = "Browse roles for student teams, clubs and societies at Monash University."
+priv const JOBS_KEYWORDS: str = "monash student roles, student opportunities, internships, student experience, monash university, part-time roles monash, MonSTAR roles board"
+priv const JOBS_OG_DESCRIPTION: str = "Discover student roles at Monash University - student teams, clubs and societies."
+
+/// What the board shows. An empty field is no filter.
+pub struct JobFilter {
+    pub search: str = "",
+    pub status: str = "",
+    pub role: str = "",
+}
+
+priv fn job_text(job: std.json.Value, key: str) -> str {
+    let .Some(v) = job.get_view(key) else { return "" }
+    v.as_str() ?? ""
+}
+
+priv fn job_list(job: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(v) = job.get_view(key) else { return out }
+    for i in 0..v.len() {
+        if v.at_view(i) is .Some(x) { out.push(x.as_str() ?? "") }
+    }
+    out
+}
+
+/// Whether `job` has the searched text in its organisation, title, scope or roles, or an
+/// organisation spelled much like it.
+priv fn job_found(job: std.json.Value, search: str) -> bool {
+    let low = std.text.lower(search)
+    let org = job_text(job, "Organisation")
+    if compare_two_strings(org, search) >= LOOKALIKE { return true }
+    let all = job_list(job, "Role Type")
+    all.push(org)
+    all.push(job_text(job, "Opportunity title"))
+    all.push(job_text(job, "Scope"))
+    std.text.lower(std.text.join(all, "\n")).contains(low)
+}
+
+/// The jobs `f` lets through, open ones first.
+pub fn filter_jobs(jobs: Vec<std.json.Value>, f: JobFilter) -> Vec<std.json.Value> {
+    let open: Vec<std.json.Value> = []
+    let rest: Vec<std.json.Value> = []
+    for job in jobs {
+        let status = job_text(job, "Status")
+        if f.status.len() > 0 && status != f.status { continue }
+        if f.role.len() > 0 && !job_list(job, "Role Type").contains(f.role) { continue }
+        if f.search.len() > 0 && !job_found(job, f.search) { continue }
+        if status == monstar.jobs.STATUS_OPEN { open.push(job.clone()) } else { rest.push(job.clone()) }
+    }
+    open.append_move(move rest)
+    open
+}
+
+/// The address of the board with filter `f` and job `id` picked.
+priv fn job_url(f: JobFilter, id: str) -> str {
+    let out = "/jobs?"
+    std.url.push_query(mut out, "job", id)
+    if f.search.len() > 0 { add(mut out, "search", f.search) }
+    if f.status.len() > 0 { add(mut out, "status", f.status) }
+    if f.role.len() > 0 { add(mut out, "role", f.role) }
+    out.push("#job")
+    out
+}
+
+/// The UTC day of a date or time as `YYYY-MM-DD`, or nothing when it is neither.
+priv fn iso_day(text: str) -> str {
+    if (try std.time.parse_date(text)).ok() is .Some(_) { return text.clone() }
+    let .Some(t) = (try std.time.parse_rfc3339(text)).ok() else { return "" }
+    std.time.format_civil(std.time.utc(t), "%Y-%m-%d")
+}
+
+/// A date or time as `5 Jan 2026` in Melbourne; any other text is left alone.
+priv fn short_date(text: str) -> str {
+    let .Some(day) = monstar.jobs.date_key(text) else { return text.clone() }
+    let .Some(t) = (try std.time.parse_rfc3339("${day}T00:00:00Z")).ok() else { return text.clone() }
+    std.time.format_civil(std.time.utc(t), "%e %b %Y").trim().clone()
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct LdJob {
+    @std.Json(rename: "@type") kind: str,
+    position: i64,
+    title: str,
+    hiring_organization: LdNamed,
+    employment_type: Vec<str>,
+    @std.Json(omit_empty: true) valid_through: str,
+    @std.Json(omit_empty: true) url: str,
+    @std.Json(omit_empty: true) date_posted: str,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct LdJobList {
+    @std.Json(rename: "@type") kind: str,
+    item_list_element: Vec<LdJob>,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct LdJobPage {
+    @std.Json(rename: "@context") context: str,
+    @std.Json(rename: "@type") kind: str,
+    name: str,
+    description: str,
+    url: str,
+    main_entity: LdJobList,
+}
+
+/// The schema.org list of the open jobs.
+priv fn jobs_ld(jobs: Vec<std.json.Value>) -> str {
+    let items: Vec<LdJob> = []
+    for job in jobs {
+        if job_text(job, "Status") != monstar.jobs.STATUS_OPEN { continue }
+        items.push(LdJob {
+            kind: "JobPosting",
+            position: items.len().to_i64() + 1,
+            title: job_text(job, "Opportunity title"),
+            hiring_organization: LdNamed { kind: "Organization", name: job_text(job, "Organisation") },
+            employment_type: job_list(job, "Role Type"),
+            valid_through: iso_day(job_text(job, "Close Date")),
+            url: job_text(job, "Application Link"),
+            date_posted: iso_day(job_text(job, "Last Verified")),
+        })
+    }
+    ld_script(std.json.encode(LdJobPage {
+        context: "https://schema.org",
+        kind: "CollectionPage",
+        name: "Monash University Student Roles",
+        description: JOBS_DESCRIPTION,
+        url: "$SITE_URL/jobs",
+        main_entity: LdJobList { kind: "ItemList", item_list_element: items },
+    }))
+}
+
+priv fn job_tags(mut b: http.HtmlBuf, job: std.json.Value) {
+    let status = job_text(job, "Status")
+    b.raw(r#"<span class="wrap">"#)
+    chip(mut b, if status == monstar.jobs.STATUS_OPEN { "tag success" } else { "tag danger" }, "", status)
+    for role in job_list(job, "Role Type") { chip(mut b, "chip", "", role) }
+    b.raw("</span>")
+}
+
+priv fn job_filters(mut b: http.HtmlBuf, jobs: Vec<std.json.Value>, f: JobFilter) {
+    let roles: Vec<str> = []
+    for job in jobs {
+        for role in job_list(job, "Role Type") {
+            if !roles.contains(role) { roles.push(role.clone()) }
+        }
+    }
+    roles.sort_by { a, b => a.cmp(b) }
+    b.raw(r#"<form class="job-filters" action="/jobs"><div class="search"><input type="search" name="search" placeholder="Search" aria-label="Search""#)
+    let _ = b.attr("value", f.search)
+    b.raw(r#"></div><div class="segments" role="group" aria-label="Status">"#)
+    segment(mut b, "radio", "status", "", "All", f.status.len() == 0)
+    segment(mut b, "radio", "status", monstar.jobs.STATUS_OPEN, "Open", f.status == monstar.jobs.STATUS_OPEN)
+    segment(mut b, "radio", "status", monstar.jobs.STATUS_CLOSED, "Closed", f.status == monstar.jobs.STATUS_CLOSED)
+    b.raw(r#"</div><select name="role" aria-label="Role type">"#)
+    option(mut b, "", "All Role Types", f.role.len() == 0)
+    for role in roles { option(mut b, role, role, role == f.role) }
+    b.raw(r#"</select><button class="btn" aria-label="Search">"#)
+    icon(mut b, ICON_SEARCH)
+    b.raw("</button></form>")
+}
+
+priv fn job_card(mut b: http.HtmlBuf, job: std.json.Value, url: str, picked: bool, logos: Vec<monstar.jobs.OrgLogo>) {
+    let org = job_text(job, "Organisation")
+    b.raw(r#"<a class="job-card""#)
+    let _ = b.attr_url("href", url)
+    if picked { b.raw(r#" aria-current="true""#) }
+    b.raw(">")
+    if logo_for(org, logos) is .Some(src) {
+        b.raw(r#"<img alt="" loading="lazy""#)
+        let _ = b.attr_url("src", src)
+        b.raw(">")
+    } else {
+        icon(mut b, ICON_JOBS)
+    }
+    b.raw("<span><b>")
+    b.text(org)
+    b.raw("</b>")
+    job_tags(mut b, job)
+    b.raw("</span></a>")
+}
+
+priv fn job_field(mut b: http.HtmlBuf, name: str, value: str) {
+    if value.len() > 0 { dl_line(mut b, name, value) }
+}
+
+/// A link out of the site, or nothing when `url` is empty.
+priv fn job_link(mut b: http.HtmlBuf, url: str, label: str) {
+    if url.len() == 0 { return }
+    b.raw(r#"<a class="btn" target="_blank" rel="noopener noreferrer""#)
+    let _ = b.attr_url("href", url)
+    b.raw(">")
+    b.text(label)
+    icon(mut b, ICON_ARROW_UP_RIGHT)
+    b.raw("</a>")
+}
+
+priv fn job_detail(mut b: http.HtmlBuf, job: std.json.Value) {
+    b.raw(r#"<section class="card job-detail" id="job"><h2>"#)
+    b.text(job_text(job, "Organisation"))
+    b.raw("</h2><p>")
+    b.text(job_text(job, "Opportunity title"))
+    b.raw("</p>")
+    job_tags(mut b, job)
+    b.raw("<dl>")
+    job_field(mut b, "Time Commitment", std.text.join(job_list(job, "Time Commitment"), ", "))
+    job_field(mut b, "Close Date", short_date(job_text(job, "Close Date")))
+    job_field(mut b, "Eligibility", job_text(job, "Eligibility"))
+    job_field(mut b, "Scope", job_text(job, "Scope"))
+    job_field(mut b, "Interview Window", job_text(job, "Interview Window"))
+    job_field(mut b, "Last Verified", short_date(job_text(job, "Last Verified")))
+    b.raw(r#"</dl><div class="wrap">"#)
+    job_link(mut b, job_text(job, "Application Link"), "Apply Now")
+    job_link(mut b, job_text(job, "Source Link"), "View Source")
+    b.raw("</div></section>")
+}
+
+/// The board for the request's query string. As in the original, a board that can't load is empty.
+pub fn jobs_page(req: http.Request, viewer: Option<Viewer>) -> http.Response
+    needs { sql.Db, monstar.cache.Cache, monstar.Config, std.sys.Clock, http.Client }
+    fails { sql.Error }
+{
+    let q = monstar.query_pairs(req)
+    let status = monstar.query_first(q, "status") ?? ""
+    let f = JobFilter {
+        search: (monstar.query_first(q, "search") ?? "").trim().clone(),
+        status: if status == monstar.jobs.STATUS_OPEN || status == monstar.jobs.STATUS_CLOSED { status } else { "" },
+        role: monstar.query_first(q, "role") ?? "",
+    }
+    let jobs: Vec<std.json.Value> = monstar.jobs.fetch_all() ?? []
+    let logos = monstar.jobs.find_logos()?
+    let shown = filter_jobs(jobs, f)
+    let asked = monstar.query_first(q, "job") ?? ""
+    let picked: u64 = 0
+    for i in 0..shown.len() {
+        if job_text(shown[i], "notionId") == asked { picked = i }
+    }
+
+    let b = http.HtmlBuf.new()
+    b.raw(r#"<div class="jobs"><header><h1>Monash University Student Roles</h1><p>Thanks to <a href="https://www.instagram.com/openuniroles" target="_blank" rel="noopener noreferrer">@openuniroles</a></p></header>"#)
+    job_filters(mut b, jobs, f)
+    if shown.len() == 0 {
+        b.raw(r#"<div class="empty">"#)
+        b.raw(SAD_FACE)
+        b.raw("<b>No jobs match your filters.</b></div>")
+    } else {
+        b.raw(r#"<div class="board"><nav aria-label="Roles">"#)
+        for i in 0..shown.len() {
+            job_card(mut b, shown[i], job_url(f, job_text(shown[i], "notionId")), i == picked, logos)
+        }
+        b.raw("</nav>")
+        job_detail(mut b, shown[picked])
+        b.raw("</div>")
+    }
+    b.raw("</div>")
+    render(200, Page {
+        title: JOBS_TITLE,
+        description: JOBS_DESCRIPTION,
+        keywords: JOBS_KEYWORDS,
+        og_description: JOBS_OG_DESCRIPTION,
+        path: "/jobs",
+        viewer: viewer.clone(),
+        head: jobs_ld(jobs),
+    }, b.finish())
+}

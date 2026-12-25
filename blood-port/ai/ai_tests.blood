@@ -1,0 +1,90 @@
+/// AI overviews against a stubbed Gemini.
+namespace monstar.ai
+
+priv const GEMINI_PATH: str = "/v1beta/models/test-model:generateContent"
+
+priv fn seed() needs { sql.Db } fails { sql.Error } {
+    monstar.db.init()?
+    monstar.units.save(monstar.units.sample("u1", "fit2095", "Web & <Apps>"))?
+    monstar.units.save(monstar.units.sample("u2", "fit1008", "Algorithms"))?
+    sql.exec_script("INSERT INTO reviews(id, title, semester, year, overall, relevancy, faculty, content, description, unit_id, author_id, created_at, updated_at) VALUES('r1', 'Good', 'First semester', 2024, 4, 4, 3.5, 4, 'Fine   and\n\nfair', 'u1', 'author', 0, 0)")?
+}
+
+/// The stored unit; the seed has it.
+priv fn unit(code: str) -> monstar.units.Unit needs { sql.Db } fails { monstar.Fail, sql.Error } {
+    monstar.units.fetch_by_code(code)?
+}
+
+test "an overview is generated, stored, and then fresh" {
+    provide {
+        std.sys.Clock.Fixed,
+        sql.sqlite.Memory,
+        monstar.Config.Fixed([("GEMINI_API_KEY", "key"), ("GEMINI_MODEL", "test-model")]),
+        http.Client.Stub(http.ClientStubConfig.empty()),
+    } {
+        seed()?
+        http.ClientStubCtrl.on_post(GEMINI_PATH, 200, "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" Students report it is fair. \"}]},\"index\":0}],\"modelVersion\":\"x\"}")
+        assert generate_for_all(false, 0)? == Totals { processed: 1, updated: 1 }
+
+        let done = unit("fit2095")?
+        assert done.ai_overview is .Some(ai) && ai.summary == "Students report it is fair." && ai.model == "test-model" && ai.total_reviews_considered == 1
+
+        assert generate_for_unit(unit("fit2095")?, false)?.reason == .Some("fresh")
+        assert generate_for_unit(unit("fit1008")?, true)?.reason == .Some("no-reviews")
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("x-goog-api-key") == .Some("key")
+        assert !sent[0].url.contains("key")
+    }
+}
+
+test "a failed or empty answer is an error, and no key skips the call" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        seed()?
+        provide { monstar.Config.Fixed([]) } {
+            assert generate_for_unit(unit("fit2095")?, true)?.reason == .Some("no-client")
+        }
+        provide { monstar.Config.Fixed([("GEMINI_API_KEY", "key"), ("GEMINI_MODEL", "test-model")]) } {
+            http.ClientStubCtrl.on_post(GEMINI_PATH, 503, "{}")
+            assert generate_for_unit(unit("fit2095")?, true)?.reason == .Some("gemini-error")
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_post(GEMINI_PATH, 200, "{\"candidates\":[]}")
+            assert generate_for_unit(unit("fit2095")?, true)?.reason == .Some("empty-response")
+        }
+        assert unit("fit2095")?.ai_overview is .None
+    }
+}
+
+test "the prompt escapes, tidies and cuts review text" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        seed()?
+        let sample = Sample {
+            title: "A <b>", semester: "S1", year: 2024, grade: .None,
+            overall: 4.0, relevancy: 4.0, faculty: 3.5, content: 4.0, description: "Fine   and\n\nfair",
+        }
+        let text = build_prompt(unit("fit2095")?, [sample], 1)
+        assert text.contains("<name>Web &amp; &lt;Apps&gt;</name>")
+        assert text.contains("<title>A &lt;b&gt;</title>")
+        assert text.contains("<overall>4</overall>")
+        assert text.contains("<simplicity>3.5</simplicity>")
+        assert text.contains("<description>Fine and fair</description>")
+    }
+    let long = ""
+    for _i in 0..801 { long.push("a") }
+    assert sanitise_body(long).len() == 803
+    assert sanitise_body("short") == "short"
+}
+
+test "an overview goes stale with new reviews or after 120 days" {
+    let u = monstar.units.sample("u1", "fit2095", "Web")
+    assert should_generate(u, false, 0)
+    u.review_count = 2
+    u.ai_overview = .Some(monstar.units.AiOverview {
+        summary: "S", generated_at: "1970-01-01T00:00:00.000Z", model: "m", total_reviews_considered: 2, review_sample_size: 2,
+    })
+    assert !should_generate(u, false, 0)
+    assert should_generate(u, true, 0)
+    assert should_generate(u, false, 120 * 86_400_000)
+    u.review_count = 3
+    assert should_generate(u, false, 0)
+}

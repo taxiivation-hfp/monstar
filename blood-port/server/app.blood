@@ -1,0 +1,115 @@
+/// The HTTP app. Ported from server.ts: each domain owns a route table and a `handle`, and this
+/// layer joins them, giving domain `d` the route ids from `d * SPAN`.
+namespace monstar.server
+
+priv const SPAN: u32 = 100
+/// express.json's limit; upload routes set their own.
+priv const MAX_BODY: u64 = 102_400
+priv const GOOGLE_CALLBACK: u32 = 717
+
+priv fn cors() -> http.CorsConfig {
+    http.CorsConfig {
+        allow_origins: ["http://localhost:4200"],
+        allow_methods: "GET, HEAD, PUT, PATCH, POST, DELETE",
+        allow_headers: "Content-Type, X-CSRF-Token",
+        allow_credentials: true,
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct CsrfBody { csrf_token: str }
+
+/// `GET /api/v1/csrf-token`: a token for the secret in the `_csrf` cookie, which is set when missing.
+priv fn csrf_answer(req: http.Request) -> http.Response
+    needs { monstar.Config, std.sys.Random }
+    fails { monstar.Fail }
+{
+    let known = monstar.cookie(req, "_csrf") ?? ""
+    let secret = if known.len() > 0 { known } else { monstar.random_hex(18)? }
+    let answer = http.Response.json(200, CsrfBody { csrf_token: monstar.csrf_token(secret)? })
+    let secure = !monstar.is_development() && monstar.is_production_machine()
+    let options = http.CookieOptions { http_only: true, secure, same_site: .Strict, path: "/" }
+    let .Some(line) = http.Cookie.format("_csrf", secret, options) else { return answer }
+    answer.with_added_header("Set-Cookie", line)
+}
+
+priv fn dispatch(req: http.Request) -> http.Response
+    needs { sql.Db, monstar.cache.Cache, http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let id = req.route_id()
+    // Google posts its sign-in answer from its own site; that route checks a nonce cookie instead.
+    if id != GOOGLE_CALLBACK { monstar.csrf_guard(req)? }
+    let route = id % SPAN
+    match id / SPAN {
+        0 => if route == 0 { csrf_answer(req)? } else { api_docs() },
+        1 => monstar.units.handle(route, req)?,
+        2 => monstar.reviews.handle(route, req)?,
+        3 => monstar.users.handle(route, req)?,
+        4 => monstar.notifications.handle(route, req)?,
+        5 => monstar.jobs.handle(route, req)?,
+        6 => monstar.admin.handle(route, req)?,
+        7 => monstar.web.handle(route, req)?,
+        _ => http.Response.status(404),
+    }
+}
+
+/// Every domain's route table, at its place in `dispatch`.
+priv fn tables() -> Vec<Vec<http.Endpoint>> {
+    [
+        [http.get_route("/api/v1/csrf-token"), http.get_route("/docs")],
+        monstar.units.routes(),
+        monstar.reviews.routes(),
+        monstar.users.routes(),
+        monstar.notifications.routes(),
+        monstar.jobs.routes(),
+        monstar.admin.routes(),
+        monstar.web.routes(),
+    ]
+}
+
+/// The OpenAPI document of the API routes, in development only. Stands in for swagger.ts.
+priv fn api_docs() -> http.Response needs { monstar.Config } {
+    if !monstar.is_development() { return http.Response.status(404) }
+    let api: Vec<http.Endpoint> = []
+    for t in tables() {
+        for e in t {
+            if e.path.starts_with("/api/") { api.push(e.clone()) }
+        }
+    }
+    http.Response.json(200, std.json.Value.parse(http.openapi(api)) ?? .Null)
+}
+
+pub layer App: http.App
+    needs { sql.Db, monstar.cache.Cache, http.Client, monstar.Config, std.sys.Clock, std.sys.Random }
+{
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let all = tables()
+        for d in 0..all.len() {
+            for i in 0..all[d].len() {
+                let e = all[d][i].clone()
+                let limited = if e.max_body is .None { e.with_max_body(MAX_BODY) } else { e }
+                b.add_endpoint(limited, d.to_u32() * SPAN + i.to_u32())?
+            }
+        }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let dev = monstar.is_development()
+        if dev {
+            if req.cors_preflight(cors()) is .Some(pre) { return pre }
+        }
+        if http.unmatched_response(req) is .Some(res) {
+            let path = std.bytes.to_str(req.path()) ?? ""
+            if res.status != 404 || path.starts_with("/api/") { return res }
+            return monstar.web.not_found_page(req) ?? res
+        }
+        let answer: http.Response = try { dispatch(req)? } catch {
+            monstar.Fail { status, message } => monstar.fail_response(monstar.Fail { status, message }),
+            e => monstar.fail_response(monstar.Fail { status: 500, message: std.text.show(e) }),
+        }
+        if dev { req.apply_cors(mut answer, cors()) }
+        answer
+    }
+}

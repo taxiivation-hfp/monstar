@@ -1,0 +1,74 @@
+/// What pages with forms share: the CSRF pair, redirects and renewing an expired session.
+namespace monstar.web
+
+/// The CSRF secret of a page and a token for its forms. `fresh` when the browser has no secret yet.
+priv struct FormKey { secret: str, token: str, fresh: bool }
+
+priv fn form_key(req: http.Request) -> FormKey needs { std.sys.Random } fails { monstar.Fail } {
+    let known = monstar.cookie(req, "_csrf") ?? ""
+    let fresh = known.len() == 0
+    let secret = if fresh { monstar.random_hex(18)? } else { known }
+    let token = monstar.csrf_token(secret)?
+    FormKey { secret, token, fresh }
+}
+
+/// `res` with the `_csrf` cookie the forms of `key` need, unless the browser has it.
+priv fn with_form_key(move res: http.Response, key: FormKey) -> http.Response needs { monstar.Config } {
+    if !key.fresh { return res }
+    let secure = !monstar.is_development() && monstar.is_production_machine()
+    let options = http.CookieOptions { http_only: true, secure, same_site: .Strict, path: "/" }
+    let .Some(line) = http.Cookie.format("_csrf", key.secret, options) else { return res }
+    http.Response.with_added_header(move res, "Set-Cookie", line)
+}
+
+/// Sends the browser on to `path`, a path of this site, after a form.
+priv fn see_other(path: str) -> http.Response {
+    http.Response.empty(303).with_header("Location", path)
+}
+
+/// A new session for a request whose access token has expired but whose refresh token is good:
+/// the same request again, with new cookies. A 307 makes the browser repeat a form as it was.
+/// Replaces auth.interceptor.ts.
+priv fn renewed(req: http.Request) -> Option<http.Response>
+    needs { sql.Db, monstar.Config, std.sys.Clock, std.sys.Random }
+{
+    let old = monstar.cookie(req, "refresh_token") ?? ""
+    if old.len() == 0 || monstar.session_of(req) is .Some(_) { return .None }
+    let .Some(tokens) = (try monstar.users.rotate_session(old)).ok() else { return .None }
+    let target = std.bytes.to_str(req.path()) ?? "/"
+    let query = std.bytes.to_str(req.query()) ?? ""
+    if query.len() > 0 { target.push("?$query") }
+    .Some(monstar.users.with_session(http.Response.empty(307).with_header("Location", target), tokens))
+}
+
+/// Opens a POST form with its CSRF field.
+priv fn open_form(mut b: http.HtmlBuf, class: str, action: str, token: str) {
+    b.raw(r#"<form method="post""#)
+    let _ = b.attr("class", class)
+    let _ = b.attr_url("action", action)
+    b.raw(">")
+    csrf_field(mut b, token)
+}
+
+/// A button that unfolds to a second one, which posts to `action`: a confirmation without a script.
+priv fn confirm_button(mut b: http.HtmlBuf, action: str, token: str, shape: str, label: str) {
+    b.raw(r#"<details class="fold confirm"><summary"#)
+    let _ = b.attr("title", label)
+    let _ = b.attr("aria-label", label)
+    b.raw(">")
+    icon(mut b, shape)
+    b.raw("</summary>")
+    open_form(mut b, "fold-body", action, token)
+    b.raw(r#"<button class="btn danger">"#)
+    b.text("$label?")
+    b.raw("</button></form></details>")
+}
+
+priv const ICON_LIKE: str = r#"<path d="M14 9V5a3 3 0 0 0-3-3L7 11v11h11.3a2 2 0 0 0 2-1.7l1.4-9A2 2 0 0 0 19.7 9zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>"#
+priv const ICON_DISLIKE: str = r#"<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9a2 2 0 0 0 2 2.3zM17 2h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"/>"#
+priv const ICON_EDIT: str = r#"<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>"#
+priv const ICON_DELETE: str = r#"<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/>"#
+priv const ICON_LOGOUT: str = r#"<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>"#
+priv const ICON_CAMERA: str = r#"<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>"#
+priv const ICON_CLOSE: str = r#"<path d="M18 6L6 18M6 6l12 12"/>"#
+priv const ICON_SPARK: str = r#"<path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>"#

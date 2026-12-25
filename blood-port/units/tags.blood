@@ -1,0 +1,35 @@
+/// Unit tags. Ported from tag.service.ts.
+namespace monstar.units
+
+pub const MOST_REVIEWS_TAG: str = "most-reviews"
+
+@derive(sql.Row)
+priv struct TagRow { id: str, tags: str }
+
+priv fn tags_of(r: TagRow) -> Vec<str> { std.json.decode<Vec<str>>(r.tags) ?? [] }
+
+/// Moves the `most-reviews` tag to the unit with the most reviews, when it has at least
+/// `threshold` of them. Otherwise no unit keeps the tag.
+pub fn update_most_reviews_tag(threshold: i64) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let top = tx.scalar_opt<str>(sql"SELECT unit_id FROM reviews GROUP BY unit_id HAVING count(*) >= $threshold ORDER BY count(*) DESC, unit_id LIMIT 1")?
+
+        let pat = "%$MOST_REVIEWS_TAG%"
+        let tagged = tx.query_as<TagRow>(sql"SELECT id, tags FROM units WHERE tags LIKE $pat")?
+        for r in tagged {
+            let tags = tags_of(r)
+            tags.retain(|t: str| -> bool { t != MOST_REVIEWS_TAG })
+            let text = std.json.encode(tags)
+            let _ = tx.exec(sql"UPDATE units SET tags = $text WHERE id = ${r.id}")?
+        }
+
+        if top is .Some(id) {
+            if tx.query_opt<TagRow>(sql"SELECT id, tags FROM units WHERE id = $id")? is .Some(r) {
+                let tags = tags_of(r)
+                tags.push(MOST_REVIEWS_TAG.clone())
+                let text = std.json.encode(tags)
+                let _ = tx.exec(sql"UPDATE units SET tags = $text WHERE id = $id")?
+            }
+        }
+    })?
+}

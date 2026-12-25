@@ -1,0 +1,205 @@
+/// The review routes, in memory.
+namespace monstar.reviews
+
+priv const SECRET: str = "0123456789abcdef0123456789abcdef"
+
+priv layer ReviewsApp: http.App needs { sql.Db, monstar.Config, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let table = monstar.reviews.routes()
+        for i in 0..table.len() { b.add_endpoint(table[i], i.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        let id = req.route_id()
+        try { monstar.reviews.handle(id, req)? } catch {
+            monstar.Fail { status, message } => monstar.fail_response(monstar.Fail { status, message }),
+            e => http.Response.text(500, std.text.show(e)),
+        }
+    }
+}
+
+/// Two units, an author, a reader and an admin, and the author's review `r1` of fit2095.
+priv fn seed() needs { sql.Db } fails { sql.Error } {
+    monstar.db.init()?
+    monstar.units.save(monstar.units.sample("u1", "fit2095", "Web"))?
+    monstar.units.save(monstar.units.sample("u2", "fit1008", "Algorithms"))?
+    sql.exec_script("INSERT INTO users(id, email, username, admin) VALUES('author', 'a@x.au', 'ada', 0), ('reader', 'b@x.au', 'bob', 0), ('admin', 'c@x.au', 'cat', 1)")?
+    sql.exec_script("INSERT INTO reviews(id, title, semester, year, overall, relevancy, faculty, content, description, unit_id, author_id, created_at, updated_at) VALUES('r1', 'Good', 'First semester', 2024, 4, 4, 4, 4, 'Fine', 'u1', 'author', 0, 0)")?
+}
+
+/// The headers of a JSON request from user `id`.
+priv fn headers_of(id: str, admin: bool) -> str
+    needs { monstar.Config, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail }
+{
+    let token = monstar.sign_access_token(id, admin)?
+    let csrf = monstar.csrf_token("s1")?
+    "Cookie: _csrf=s1; access_token=$token\r\nX-CSRF-Token: $csrf\r\nContent-Type: application/json\r\n"
+}
+
+/// The headers of a JSON request from nobody.
+priv fn anonymous() -> str needs { std.sys.Random } fails { monstar.Fail } {
+    let csrf = monstar.csrf_token("s1")?
+    "Cookie: _csrf=s1\r\nX-CSRF-Token: $csrf\r\nContent-Type: application/json\r\n"
+}
+
+priv const NEW_REVIEW: str = "{\"title\":\"Solid\",\"semester\":\"First semester\",\"year\":2025,\"overallRating\":2,\"relevancyRating\":3,\"facultyRating\":4,\"contentRating\":5,\"description\":\"a\\n\\n\\n\\nb\",\"likes\":9999}"
+
+test "a user creates one review per unit, and the averages follow" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.Config.Fixed([("JWT_SECRET", SECRET)]) } {
+        seed()?
+        provide { ReviewsApp } {
+            let me = headers_of("reader", false)?
+            assert http.call(.Post, "/api/v2/reviews/fit2095/create", anonymous()?, NEW_REVIEW).status == 401
+
+            let made = http.call(.Post, "/api/v2/reviews/FIT2095/create", me, NEW_REVIEW)
+            assert made.status == 201
+            let r = std.json.decode<Review>(monstar.testing.body(made))?
+            assert r.author == "\"reader\""
+            assert r.likes == 0
+            assert r.grade is .None
+            assert r.description == "a\n\nb"
+
+            assert http.call(.Post, "/api/v2/reviews/fit2095/create", me, NEW_REVIEW).status == 409
+            assert http.call(.Post, "/api/v2/reviews/zzz9999/create", me, NEW_REVIEW).status == 404
+            assert http.call(.Post, "/api/v2/reviews/fit1008/create", me, "{\"author\":\"admin\"}").status == 403
+            assert http.call(.Post, "/api/v2/reviews/fit1008/create", me, "{\"title\":\"x\"}").status == 500
+        }
+        let .Some(u) = monstar.units.find_by_code("fit2095")? else {
+            assert false
+            return
+        }
+        assert u.avg_overall_rating == 3.0
+        assert u.avg_content_rating == 4.5
+        assert u.review_count == 2
+    }
+}
+
+test "only the author or an admin updates a review, and only its editable fields" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.Config.Fixed([("JWT_SECRET", SECRET)]) } {
+        seed()?
+        provide { ReviewsApp } {
+            let author = headers_of("author", false)?
+            let url = "/api/v2/reviews/update/r1"
+            assert http.call(.Put, url, headers_of("reader", false)?, "{\"title\":\"x\"}").status == 401
+            assert http.call(.Put, url, author, "{\"$$inc\":{\"likes\":9999}}").status == 422
+            assert http.call(.Put, url, author, "{\"author\":\"reader\"}").status == 422
+            assert http.call(.Put, url, author, "{\"overallRating\":99}").status == 500
+
+            let ok = http.call(.Put, url, author, "{\"title\":\"Edited\",\"overallRating\":5}")
+            assert ok.status == 200
+            assert monstar.testing.body(ok).contains("\"message\":\"Review successfully updated\"")
+            assert http.call(.Put, url, headers_of("admin", true)?, "{\"grade\":\"HD\"}").status == 200
+        }
+        let .Some(r) = find_row("r1")? else {
+            assert false
+            return
+        }
+        assert r.title == "Edited"
+        assert r.overall == 5.0
+        assert r.grade == .Some("HD")
+        assert r.likes == 0
+    }
+}
+
+test "deleting a review needs its author, and clears the averages" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.Config.Fixed([("JWT_SECRET", SECRET)]) } {
+        seed()?
+        provide { ReviewsApp } {
+            let url = "/api/v2/reviews/delete/r1"
+            assert http.call(.Delete, url).status == 403
+            assert http.call(.Delete, url, anonymous()?).status == 401
+            assert http.call(.Delete, url, headers_of("reader", false)?).status == 401
+            assert http.call(.Delete, url, headers_of("author", false)?).status == 200
+            assert http.call(.Delete, url, headers_of("author", false)?).status == 404
+        }
+        let .Some(u) = monstar.units.find_by_code("fit2095")? else {
+            assert false
+            return
+        }
+        assert u.avg_overall_rating == 0.0
+        assert u.review_count == 0
+    }
+}
+
+test "reactions toggle and exclude each other" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
+        seed()?
+        let liked = toggle_reaction("r1", "reader", true)?
+        assert liked.review.likes == 1
+        assert liked.reactions == Reactions { liked: true, disliked: false }
+        assert sql"SELECT count(*) FROM notifications WHERE user_id = 'author'".scalar<i64>()? == 1
+
+        let switched = toggle_reaction("r1", "reader", false)?
+        assert switched.review.likes == 0
+        assert switched.review.dislikes == 1
+        assert switched.reactions == Reactions { liked: false, disliked: true }
+        assert sql"SELECT count(*) FROM notifications".scalar<i64>()? == 0
+
+        let cleared = toggle_reaction("r1", "reader", false)?
+        assert cleared.review.dislikes == 0
+        assert cleared.reactions == Reactions { liked: false, disliked: false }
+
+        // Your own review can be liked, without a notification.
+        assert toggle_reaction("r1", "author", true)?.review.likes == 1
+        assert toggle_reaction("r1", "author", true)?.review.likes == 0
+        assert sql"SELECT count(*) FROM notifications".scalar<i64>()? == 0
+    }
+}
+
+test "a reaction comes from the session and must be like or dislike" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.Config.Fixed([("JWT_SECRET", SECRET)]) } {
+        seed()?
+        provide { ReviewsApp } {
+            let me = headers_of("reader", false)?
+            let url = "/api/v2/reviews/toggle-reaction/r1"
+            assert http.call(.Patch, url, me, "{\"reactionType\":\"love\"}").status == 400
+            assert http.call(.Patch, "/api/v2/reviews/toggle-reaction/nope", me, "{\"reactionType\":\"like\"}").status == 404
+            assert http.call(.Patch, url, me, "{\"userId\":\"author\",\"reactionType\":\"like\"}").status == 200
+        }
+        assert sql"SELECT count(*) FROM reactions WHERE user_id = 'reader' AND kind = 'like'".scalar<i64>()? == 1
+        assert sql"SELECT count(*) FROM reactions WHERE user_id = 'author'".scalar<i64>()? == 0
+    }
+}
+
+test "the lists populate what the original populates" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.Config.Fixed([("JWT_SECRET", SECRET)]) } {
+        seed()?
+        provide { ReviewsApp } {
+            let popular = monstar.testing.body(http.call(.Get, "/api/v2/reviews/popular?n=5"))
+            assert popular.contains("\"author\":{\"_id\":\"author\",\"username\":\"ada\"}")
+            assert popular.contains("\"unitCode\":\"fit2095\"")
+            assert !popular.contains("a@x.au")
+
+            let by_unit = monstar.testing.body(http.call(.Get, "/api/v2/reviews/FIT2095"))
+            assert by_unit.contains("\"author\":\"author\"")
+            assert http.call(.Get, "/api/v2/reviews/zzz9999").status == 404
+            assert monstar.testing.body(http.call(.Get, "/api/v2/reviews/user/reader")) == "[]"
+
+            assert http.call(.Get, "/api/v2/reviews").status == 401
+            assert http.call(.Get, "/api/v2/reviews", headers_of("reader", false)?).status == 403
+            let admin = headers_of("admin", true)?
+            assert monstar.testing.body(http.call(.Get, "/api/v2/reviews", admin)).contains("\"username\":\"ada\"")
+            assert monstar.testing.body(http.call(.Get, "/api/v2/reviews", admin, "{\"year\":1999}")) == "[]"
+        }
+        assert reviews_json("u1", true)?.contains("\"username\":\"ada\"")
+        assert reviews_json("u1", false)?.contains("\"author\":\"author\"")
+        assert reviews_json("u2", true)? == "[]"
+    }
+}
+
+test "the most liked list is capped" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        seed()?
+        for i in 0u64..60 {
+            let id = "x$i"
+            let _ = sql"INSERT INTO reviews(id, title, semester, year, overall, relevancy, faculty, content, description, likes, unit_id, author_id, created_at, updated_at) VALUES($id, 'T', 'S', 2025, 4, 4, 4, 4, 'D', $i, 'u2', $id, 0, 0)".exec()?
+        }
+        let many = fetch_most_liked(1000)?
+        assert many.len() == 50
+        assert many[0].likes == 59
+        assert many[0].author == "null"
+        assert fetch_most_liked(0)?.len() == 10
+    }
+}

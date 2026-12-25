@@ -1,0 +1,116 @@
+/// The admin edit of one unit. Ported from UnitService.modifyByUnitcode, with the readers for JSON
+/// bodies that the write routes share.
+namespace monstar.units
+
+/// The request body as JSON. A form becomes an object of strings, and a body of any other type
+/// reads as an empty object, as express leaves it.
+pub fn json_body(req: http.Request) -> std.json.Value fails { monstar.Fail } {
+    let kind = std.text.lower(req.header("Content-Type") ?? "")
+    let raw = req.body_bytes()
+    let form = std.json.object()
+    if raw.len() == 0 { return form.finish() }
+    if kind.starts_with("application/json") {
+        let v = std.json.Value.parse_bytes(raw) catch {
+            _ => fail monstar.bad_request("Request body is not valid JSON"),
+        }
+        if !v.is_object() && !v.is_array() { fail monstar.bad_request("Request body is not valid JSON") }
+        return v
+    }
+    if kind.starts_with("application/x-www-form-urlencoded") {
+        for p in http.Form.parse(std.bytes.to_str(raw) ?? "") {
+            // The CSRF token travels in the form but is not part of the document.
+            if p.0 != "_csrf" { form.push(p.0, .Str(p.1.clone())) }
+        }
+    }
+    form.finish()
+}
+
+/// Whether every member of `body` is one of `allowed`.
+pub fn has_only_keys(body: std.json.Value, allowed: Vec<str>) -> bool {
+    match body {
+        .Object { keys, .. } => {
+            for i in 0..keys.len() {
+                if !allowed.contains(keys.get(i)) { return false }
+            }
+            true
+        }
+        _ => body.len() == 0,
+    }
+}
+
+/// `v` as Mongoose casts it to a string: text, or a number or boolean written out.
+pub fn text_of(v: std.json.Value) -> Option<str> {
+    if v.is_str() { return v.as_str() }
+    if v.is_number() || v.is_bool() { return .Some(v.encode()) }
+    .None
+}
+
+/// `v` as Mongoose casts it to a number: a number, or text that spells a finite one.
+pub fn number_of(v: std.json.Value) -> Option<f64> {
+    if v.is_number() { return v.as_f64() }
+    let .Some(text) = v.as_str() else { return .None }
+    let n = std.num.parse_f64(text.trim()) catch { _ => return .None }
+    if std.f64.is_finite(n) { .Some(n) } else { .None }
+}
+
+/// Reads the 0 to 5 rating `key` into `out`, or adds what is wrong with it to `bad`. An absent key
+/// is wrong only when `required`.
+pub fn read_rating(body: std.json.Value, key: str, required: bool, mut out: f64, mut bad: Vec<str>) {
+    let .Some(v) = body.get_view(key) else {
+        if required { bad.push("$key: Path `$key` is required.") }
+        return
+    }
+    if v.is_null() {
+        bad.push("$key: Path `$key` is required.")
+        return
+    }
+    let .Some(n) = number_of(v) else {
+        bad.push("$key: Cast to Number failed at path \"$key\"")
+        return
+    }
+    if n < 0.0 {
+        bad.push("$key: Path `$key` (${v.encode()}) is less than minimum allowed value (0).")
+    } else if n > 5.0 {
+        bad.push("$key: Path `$key` (${v.encode()}) is more than maximum allowed value (5).")
+    } else {
+        out = n
+    }
+}
+
+/// Changes the fields `body` names on the unit with this code or id, and returns the changed unit.
+pub fn update_unit(identifier: str, body: std.json.Value) -> Unit
+    needs { sql.Db }
+    fails { monstar.Fail, sql.Error }
+{
+    let allowed: Vec<str> = ["name", "description", "avgOverallRating", "avgContentRating", "avgFacultyRating", "avgRelevancyRating"]
+    if !has_only_keys(body, allowed) { fail monstar.unprocessable("Disallowed fields present in update data") }
+
+    let found = find_by_code(identifier)?
+    if found is .None { found = find_by_id(identifier)? }
+    let .Some(u) = found else { fail monstar.not_found("Unit not found") }
+
+    let bad: Vec<str> = []
+    let name = u.name.clone()
+    let description = u.description.clone()
+    if body.get_view("name") is .Some(v) {
+        name = text_of(v) ?? ""
+        if name.len() == 0 { bad.push("name: Path `name` is required.") }
+    }
+    if body.get_view("description") is .Some(v) { description = text_of(v) ?? "" }
+    let overall = u.avg_overall_rating
+    let content = u.avg_content_rating
+    let faculty = u.avg_faculty_rating
+    let relevancy = u.avg_relevancy_rating
+    read_rating(body, "avgOverallRating", false, mut overall, mut bad)
+    read_rating(body, "avgContentRating", false, mut content, mut bad)
+    read_rating(body, "avgFacultyRating", false, mut faculty, mut bad)
+    read_rating(body, "avgRelevancyRating", false, mut relevancy, mut bad)
+    if bad.len() > 0 {
+        let detail = std.text.join(bad, ", ")
+        fail monstar.Fail { status: 500, message: "Validation failed: $detail" }
+    }
+
+    let _ = sql"UPDATE units SET name = $name, description = $description, avg_overall = $overall, avg_content = $content, avg_faculty = $faculty, avg_relevancy = $relevancy WHERE id = ${u.id}".exec()?
+    let .Some(changed) = find_by_id(u.id)? else { fail monstar.not_found("Unit not found") }
+    changed
+}

@@ -1,0 +1,247 @@
+/// Fills the SQLite database: from the test fixtures (Mongo extended JSON), or with fictional
+/// users and reviews for development. Ported from seedDevDatabase.ts and the test database setup.
+namespace monstar.scripts
+
+/// How many rows a seed wrote.
+@derive(std.Json, Eq, Show)
+pub struct SeedReport {
+    pub units: u64 = 0,
+    pub users: u64 = 0,
+    pub reviews: u64 = 0,
+}
+
+@derive(sql.Row)
+priv struct UnitRef { id: str, unit_code: str }
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? std.json.Value.Null }
+
+/// The text at `key`. The fixtures hold a few semesters and grades as numbers.
+priv fn text_field(v: std.json.Value, key: str) -> str {
+    let x = field(v, key)
+    if x.is_null() { return "" }
+    x.as_str() ?? x.encode()
+}
+
+/// The text at `key`, or `None` when it is missing or empty.
+priv fn optional_field(v: std.json.Value, key: str) -> Option<str> {
+    let text = text_field(v, key)
+    if text.len() == 0 { .None } else { .Some(text) }
+}
+
+/// The hex digits of an extended JSON object id at `key`.
+priv fn oid_field(v: std.json.Value, key: str) -> str { text_field(field(v, key), "$$oid") }
+
+/// An extended JSON date at `key`, in milliseconds since the epoch; 0 when it is missing.
+priv fn date_field(v: std.json.Value, key: str) -> i64 {
+    let .Some(t) = (try std.time.parse_rfc3339(text_field(field(v, key), "$$date"))).ok() else { return 0 }
+    t.ns / 1_000_000
+}
+
+priv fn number_field(v: std.json.Value, key: str) -> f64 { field(v, key).as_f64() ?? 0.0 }
+
+priv fn int_field(v: std.json.Value, key: str) -> i64 { field(v, key).as_i64() ?? 0 }
+
+priv fn flag_field(v: std.json.Value, key: str) -> bool { field(v, key).as_bool() ?? false }
+
+/// The fixture's AI overview; `None` when the unit has none.
+priv fn overview_of(v: std.json.Value) -> Option<monstar.units.AiOverview> {
+    let raw = field(v, "aiOverview")
+    if raw.is_null() { return .None }
+    .Some(monstar.units.AiOverview {
+        summary: text_field(raw, "summary"),
+        generated_at: monstar.iso_ms(date_field(raw, "generatedAt")),
+        model: text_field(raw, "model"),
+        total_reviews_considered: int_field(raw, "totalReviewsConsidered"),
+        review_sample_size: int_field(raw, "reviewSampleSize"),
+    })
+}
+
+/// A Mongo unit document as a unit.
+pub fn unit_of_document(v: std.json.Value) -> monstar.units.Unit {
+    let requisites = std.json.decode<monstar.units.Requisites>(field(v, "requisites").encode()) ?? monstar.units.Requisites {}
+    let offerings = std.json.decode<Vec<monstar.units.Offering>>(field(v, "offerings").encode()) ?? []
+    let tags = std.json.decode<Vec<str>>(field(v, "tags").encode()) ?? []
+    monstar.units.Unit {
+        id: oid_field(v, "_id"),
+        unit_code: text_field(v, "unitCode"),
+        name: text_field(v, "name"),
+        description: text_field(v, "description"),
+        reviews: "[]",
+        avg_overall_rating: number_field(v, "avgOverallRating"),
+        avg_relevancy_rating: number_field(v, "avgRelevancyRating"),
+        avg_faculty_rating: number_field(v, "avgFacultyRating"),
+        avg_content_rating: number_field(v, "avgContentRating"),
+        level: int_field(v, "level"),
+        credit_points: int_field(v, "creditPoints"),
+        school: text_field(v, "school"),
+        academic_org: text_field(v, "academicOrg"),
+        sca_band: text_field(v, "scaBand"),
+        requisites,
+        offerings,
+        handbook_year: field(v, "handbookYear").as_i64(),
+        discontinued: flag_field(v, "discontinued"),
+        tags,
+        ai_overview: overview_of(v),
+    }
+}
+
+priv fn insert_reactions(user_id: str, reviews: std.json.Value, kind: str) needs { sql.Db } fails { sql.Error } {
+    for i in 0..reviews.len() {
+        let .Some(item) = reviews.at_view(i) else { continue }
+        let review_id = text_field(item, "$$oid")
+        let _ = sql"INSERT OR IGNORE INTO reactions(user_id, review_id, kind) VALUES($user_id, $review_id, $kind)".exec()?
+    }
+}
+
+/// Stores a Mongo user document. Passwords and mail tokens are left out: only Google sign-in is
+/// ported.
+priv fn insert_user_document(v: std.json.Value) needs { sql.Db } fails { sql.Error } {
+    let id = oid_field(v, "_id")
+    let email = text_field(v, "email")
+    let username = optional_field(v, "username")
+    let google_id = optional_field(v, "googleID")
+    let img = optional_field(v, "profileImg")
+    let google = flag_field(v, "isGoogleUser")
+    let admin = flag_field(v, "admin")
+    let verified = flag_field(v, "verified")
+    let _ = sql"INSERT INTO users(id, email, username, is_google_user, google_id, profile_img, admin, verified) VALUES($id, $email, $username, $google, $google_id, $img, $admin, $verified)".exec()?
+    insert_reactions(id, field(v, "likedReviews"), "like")?
+    insert_reactions(id, field(v, "dislikedReviews"), "dislike")?
+}
+
+priv fn insert_review_document(v: std.json.Value) needs { sql.Db } fails { sql.Error } {
+    let id = oid_field(v, "_id")
+    let title = text_field(v, "title")
+    let semester = text_field(v, "semester")
+    let year = int_field(v, "year")
+    let grade = optional_field(v, "grade")
+    let overall = number_field(v, "overallRating")
+    let relevancy = number_field(v, "relevancyRating")
+    let faculty = number_field(v, "facultyRating")
+    let content = number_field(v, "contentRating")
+    let description = text_field(v, "description")
+    let likes = int_field(v, "likes")
+    let dislikes = int_field(v, "dislikes")
+    let unit_id = oid_field(v, "unit")
+    let author_id = oid_field(v, "author")
+    let created = date_field(v, "createdAt")
+    let updated = date_field(v, "updatedAt")
+    let _ = sql"INSERT INTO reviews(id, title, semester, year, grade, overall, relevancy, faculty, content, description, likes, dislikes, unit_id, author_id, created_at, updated_at) VALUES($id, $title, $semester, $year, $grade, $overall, $relevancy, $faculty, $content, $description, $likes, $dislikes, $unit_id, $author_id, $created, $updated)".exec()?
+}
+
+priv fn insert_documents(units: Vec<std.json.Value>, users: Vec<std.json.Value>, reviews: Vec<std.json.Value>)
+    needs { sql.Db }
+    fails { sql.Error }
+{
+    for v in units { monstar.units.save(unit_of_document(v))? }
+    for v in users { insert_user_document(v)? }
+    for v in reviews { insert_review_document(v)? }
+}
+
+priv fn read_documents(path: str) -> Vec<std.json.Value> needs { std.sys.Fs } fails { ScriptError } {
+    let text = std.sys.Fs.read_text(path) catch { _ => fail ScriptError { message: "Could not read $path" } }
+    std.json.decode<Vec<std.json.Value>>(text) catch {
+        _ => fail ScriptError { message: "$path is not a list of documents" }
+    }
+}
+
+/// Loads `units.json`, `users.json` and `reviews.json` from the fixtures folder `dir` into an
+/// empty database, in one transaction.
+pub fn seed_fixtures(dir: str) -> SeedReport needs { sql.Db, std.sys.Fs } fails { ScriptError, sql.Error } {
+    let units = read_documents("$dir/units.json")?
+    let users = read_documents("$dir/users.json")?
+    let reviews = read_documents("$dir/reviews.json")?
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        provide { sql.InTx(tx.id()) } { insert_documents(units, users, reviews)? }
+    })?
+    SeedReport { units: units.len(), users: users.len(), reviews: reviews.len() }
+}
+
+priv const CLEAR_ALL: str = """
+DELETE FROM reactions;
+DELETE FROM notifications;
+DELETE FROM reviews;
+DELETE FROM users;
+DELETE FROM org_logos;
+DELETE FROM prerequisites;
+DELETE FROM offerings;
+DELETE FROM units;
+"""
+
+/// A rating within one point of `overall`, so the averages look plausible.
+priv fn near(mut rng: std.rand.Rng, overall: i64) -> i64 {
+    let n = overall + rng.range_i64(-1, 2)
+    if n < 1 { 1 } else if n > 5 { 5 } else { n }
+}
+
+priv fn pick(mut rng: std.rand.Rng, from: Vec<str>) -> str { from[rng.range_u64(0, from.len())].clone() }
+
+/// Gives `unit_id` between two and eight reviews by different users; returns how many.
+priv fn seed_reviews(mut rng: std.rand.Rng, unit_id: str, authors: Vec<str>) -> u64
+    needs { sql.Db, std.sys.Clock, std.sys.Random }
+    fails { monstar.Fail, sql.Error }
+{
+    let semesters: Vec<str> = ["First semester", "Second semester"]
+    let grades: Vec<str> = ["HD", "HD", "D", "D", "C", "P", "N"]
+    let titles = review_titles()
+    let bodies = review_bodies()
+    let order = authors.clone()
+    rng.shuffle(mut order)
+    let count = rng.range_u64(2, 9)
+    for i in 0..count {
+        let author = order[i].clone()
+        let id = monstar.new_id()?
+        let now = monstar.now_ms()
+        let title = pick(mut rng, titles)
+        let body = pick(mut rng, bodies)
+        let semester = pick(mut rng, semesters)
+        let grade = pick(mut rng, grades)
+        let year = rng.range_i64(2022, 2026)
+        let overall = rng.range_i64(1, 6)
+        let relevancy = near(mut rng, overall)
+        let faculty = near(mut rng, overall)
+        let content = near(mut rng, overall)
+        let likes = rng.range_i64(0, 16)
+        let dislikes = rng.range_i64(0, 5)
+        let _ = sql"INSERT INTO reviews(id, title, semester, year, grade, overall, relevancy, faculty, content, description, likes, dislikes, unit_id, author_id, created_at, updated_at) VALUES($id, $title, $semester, $year, $grade, $overall, $relevancy, $faculty, $content, $body, $likes, $dislikes, $unit_id, $author, $now, $now)".exec()?
+    }
+    let _ = sql"UPDATE units SET avg_overall = (SELECT avg(overall) FROM reviews WHERE unit_id = $unit_id), avg_relevancy = (SELECT avg(relevancy) FROM reviews WHERE unit_id = $unit_id), avg_faculty = (SELECT avg(faculty) FROM reviews WHERE unit_id = $unit_id), avg_content = (SELECT avg(content) FROM reviews WHERE unit_id = $unit_id) WHERE id = $unit_id".exec()?
+    count
+}
+
+/// Fills a development database: the unit catalogue in the scrape file `catalogue`, twelve
+/// fictional users and a spread of reviews drawn from `seed`. A database that already has units is
+/// left alone and `None` is returned, unless `reset` is set, which empties it first.
+pub fn seed_dev_database(catalogue: str, reset: bool, seed: u64) -> Option<SeedReport>
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random }
+    fails { ScriptError, monstar.Fail, sql.Error }
+{
+    // Read before anything is cleared, so a bad path does not cost the old data
+    let scrape = read_scrape(catalogue)?
+    if reset {
+        sql.exec_script(CLEAR_ALL)?
+    } else if sql"SELECT count(*) FROM units".scalar<i64>()? > 0 {
+        return .None
+    }
+    let report = SeedReport { units: sync_units(scrape, true)?.added }
+
+    let authors: Vec<str> = []
+    for authcate in seed_authcates() {
+        let id = monstar.new_id()?
+        let email = "$authcate@student.monash.edu"
+        let google_id = "seed-$authcate"
+        let admin = authors.len() == 0
+        let _ = sql"INSERT INTO users(id, email, username, is_google_user, google_id, admin, verified) VALUES($id, $email, $authcate, 1, $google_id, $admin, 1)".exec()?
+        authors.push(move id)
+    }
+    report.users = authors.len()
+
+    let rng = std.rand.seeded(seed)
+    for code in reviewed_codes() {
+        let low = std.text.lower(code)
+        let unit = sql"SELECT id, unit_code FROM units WHERE unit_code = $low".query_opt<UnitRef>()?
+        if unit is .Some(u) { report.reviews += seed_reviews(mut rng, u.id, authors)? }
+    }
+    monstar.units.update_most_reviews_tag(1)?
+    .Some(report)
+}
