@@ -31,4 +31,4 @@ Tree-impl-Drop-drop-drop-value-items-ends known = λ _ limit within.
         let whole = ap size known.in-Branch.is in
         let smaller = item-smaller known.in-Branch.items index item found in
         (record {}, omega (whole, smaller, within))),
-      (always_ends, λ _. tt))
+      always_ends, λ _. tt)
