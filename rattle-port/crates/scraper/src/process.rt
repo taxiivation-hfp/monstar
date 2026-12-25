@@ -56,6 +56,19 @@ pub fn rules_by_unit(errors: Vec<EnrolmentError>) -> BTreeMap<String, Vec<Rule>>
     by_unit
 }
 
+/// `refineRequisites` for one unit. `refine` trims only ASCII spaces, and Go's `TrimSpace` all of Unicode's.
+pub fn read_rules(rules: &[Rule]) -> Requisites {
+    let mut all = refine(rules);
+    for group in all.prerequisites.iter_mut().chain(all.corequisites.iter_mut()) {
+        for code in group.units.iter_mut() {
+            if let Ok(text) = std::str::from_utf8(code) {
+                *code = text.trim().as_bytes().to_vec();
+            }
+        }
+    }
+    all
+}
+
 /// `ProcessRequisites`. The second file is only asked which prohibitions hold, so its other messages, which
 /// come from planning the units together, are dropped.
 pub fn process_requisites(
@@ -70,7 +83,7 @@ pub fn process_requisites(
     }
     let mut all = BTreeMap::new();
     for (unit, rules) in rules_by_unit(errors) {
-        all.insert(unit, refine(&rules));
+        all.insert(unit, read_rules(&rules));
     }
     Ok(all)
 }
