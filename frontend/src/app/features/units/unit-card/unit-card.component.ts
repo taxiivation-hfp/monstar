@@ -36,7 +36,7 @@ export class UnitCardComponent implements OnInit, AfterViewInit {
 
   // This unit's offerings, locations, and teaching periods
   @Input() unit: UnitCardData | undefined;
-  offerings: UnitCardData['offerings'] = [];
+  offerings: NonNullable<UnitCardData['offerings']> = [];
   locations: string[] = [];
   teachingPeriods: string[] = [];
   // The chip a unit without offerings shows in place of its teaching periods
@@ -107,7 +107,8 @@ export class UnitCardComponent implements OnInit, AfterViewInit {
       return;
     }
 
-    this.offerings = this.unit!.offerings;
+    // If the unit has offerings get them
+    this.offerings = this.unit.offerings;
 
     // & Get the teaching periods of the offerings (no duplicates)
     this.teachingPeriods = shortPeriodNames(this.offerings);

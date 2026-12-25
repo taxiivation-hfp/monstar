@@ -8,9 +8,6 @@ import UnitIndexService from './unitIndex.service';
 
 import { isValidSortOption } from './unit.sortOptions';
 
-// The unit list page asks for at most 72
-const MAX_UNITS_PER_REQUEST = 100;
-
 /**
  * Lets Vercel's CDN answer for `fresh` seconds, then for `stale` more while it
  * asks for a new copy. It never stores a response that sets a cookie, and csurf
@@ -23,6 +20,9 @@ const cacheOnCdn = (res: Response, fresh: number, stale: number) => {
     `public, max-age=0, s-maxage=${fresh}, stale-while-revalidate=${stale}`
   );
 };
+
+// The unit list page asks for at most 96
+const MAX_UNITS_PER_REQUEST = 100;
 
 class UnitController {
   /**
