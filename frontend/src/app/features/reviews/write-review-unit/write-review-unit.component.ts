@@ -6,12 +6,19 @@ import {
   HostListener,
   inject,
   Input,
+  OnChanges,
   Output,
+  SimpleChanges,
   ViewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SEMESTER_GROUPS } from '@features/units/enums';
-import { emptyReview, ICreateReview, IUpdateReview } from '../review.schema';
+import {
+  emptyReview,
+  ICreateReview,
+  IUpdateReview,
+  REVIEW_MAX_LENGTHS,
+} from '../review.schema';
 import { IUnit } from '@features/units/unit.schema';
 import { MessageService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
@@ -41,7 +48,7 @@ import { RatingComponent } from '../rating/rating.component';
   templateUrl: './write-review-unit.component.html',
   styleUrl: './write-review-unit.component.scss',
 })
-export class WriteReviewUnitComponent {
+export class WriteReviewUnitComponent implements OnChanges {
   // View children for the input fields and buttons
   @ViewChild('titleInput') titleInput?: ElementRef;
   @ViewChild('semesterInput') semesterInput?: Dropdown;
@@ -84,6 +91,8 @@ export class WriteReviewUnitComponent {
   // Stores the last key pressed, used for resetting the rating
   lastKeyPressed: string = '';
 
+  maxLengths = REVIEW_MAX_LENGTHS;
+
   // List of dangerous characters
   dangerousChars = ['{', '}', '/', '>', '<', '+', '\\', '*'];
 
@@ -94,8 +103,36 @@ export class WriteReviewUnitComponent {
   private messageService = inject(MessageService);
   private viewportService = inject(ViewportService);
 
+  // The review as it was passed in, before any typing
+  private original?: IUpdateReview;
+
   constructor() {
     this.initialiseYearOptions();
+  }
+
+  ngOnChanges(changes: SimpleChanges) {
+    if (changes['review'] && this.review) this.original = { ...this.review };
+  }
+
+  /**
+   * Whether the text on this step is over its limit, with a toast if it is.
+   * Text from before the limits may be longer, as long as it's unchanged.
+   */
+  private refuseLongText() {
+    const step = this.stateList[this.stateIndex];
+    if (!this.review || (step !== 'title' && step !== 'description'))
+      return false;
+
+    const text = this.review[step];
+    const excess = text.length - this.maxLengths[step];
+    if (excess <= 0 || text === this.original?.[step]) return false;
+
+    this.messageService.add({
+      key: 'error-toast',
+      severity: 'error',
+      summary: `${excess} over the limit`,
+    });
+    return true;
   }
 
   openDialog() {
@@ -131,6 +168,7 @@ export class WriteReviewUnitComponent {
   }
 
   nextState() {
+    if (this.refuseLongText()) return;
     if (this.stateIndex < this.stateList.length - 1 && !this.isAnimating) {
       this.isAnimating = true;
       const content = document.querySelector('.dialog-content > div');
@@ -151,6 +189,7 @@ export class WriteReviewUnitComponent {
   }
 
   prevState() {
+    if (this.refuseLongText()) return;
     if (this.stateIndex > 0 && !this.isAnimating) {
       this.isAnimating = true;
       const content = document.querySelector('.dialog-content > div');
