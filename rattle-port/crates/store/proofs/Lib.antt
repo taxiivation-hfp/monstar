@@ -11,4 +11,8 @@ from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc, map
 from std.Path use ap, sym, ◌∙◌
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc)
+pub map-append : {A B : Type 0} (f : A → B) (xs ys : List A) → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append f [] ys = refl
+map-append f (x ∷ xs) ys = ap (f x ∷◌) (map-append f xs ys)
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, map-append)

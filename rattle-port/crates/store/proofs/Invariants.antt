@@ -18,7 +18,7 @@ units-wanted = record {
 abbrev pub units-entry {𝓁} : units-entry-given {𝓁, _}
 units-entry = record {
   loop-offering = λ now.
-      map {B = List ℕ × List ℕ} (λ it. (it.period, it.location)) now.offerings ++ 
+      map {B = List ℕ × List ℕ} (λ it. (it.period, it.location)) now.offerings ++
         map {B = List ℕ × List ℕ} (λ it. (it.period, it.location)) now.offering-iterator
       ≡ map {B = List ℕ × List ℕ} (λ it. (it.period, it.location)) now.args.unit.now.offerings;
 }
