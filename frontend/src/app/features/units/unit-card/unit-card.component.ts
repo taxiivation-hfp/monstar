@@ -25,13 +25,7 @@ let unmeasured: UnitCardComponent[] = [];
 @Component({
   selector: 'app-unit-card',
   standalone: true,
-  imports: [
-    TruncatePipe,
-    TooltipModule,
-    CommonModule,
-    RouterLink,
-    TagModule,
-  ],
+  imports: [TruncatePipe, TooltipModule, CommonModule, RouterLink, TagModule],
   templateUrl: './unit-card.component.html',
   styleUrls: ['./unit-card.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
