@@ -31,7 +31,7 @@ jobs:
   bootstrap:
     name: Compiler, and checks of the port
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
       - name: Machine
@@ -58,6 +58,7 @@ jobs:
         run: rattle-port/tools/ci.sh laws
       - name: Build
         run: |
+          if [ -x $RATTLE/rattle/build/stage2/rattle ]; then echo "the compiler is there already"; exit; fi
           ( while sleep 5; do awk '/^MemTotal/ {t=$2} /^MemAvailable/ {a=$2} /^SwapTotal/ {s=$2} /^SwapFree/ {f=$2} END {print int((t-a+s-f)/1024)}' /proc/meminfo; done > measured/used-mb.txt ) &
           start=$SECONDS
           PATH=$CARGO_HOME/bin:$PATH timeout $LIMIT rattle-port/tools/bootstrap.sh all && status=0 || status=$?
@@ -66,11 +67,31 @@ jobs:
           sort -rn measured/*.txt | head -20 || true
           ls $RATTLE/rattle/build/stage1/bootstrap.work/src | sed 's/[0-9].*//; s/_.*//' | sort | uniq -c || true
           [ $status = 0 ] || [ $status = 124 ] # 124 is the time limit: the next run goes on
+      - uses: actions/cache@v6
+        with:
+          path: /home/runner/bazel
+          key: rattle-bazel-${{ github.run_id }}
+          restore-keys: rattle-bazel-
+      - name: Crates, by Rattle's compiler
+        id: crates
+        continue-on-error: true
+        env:
+          BAZEL_CACHE: /home/runner/bazel
+          CRATE_LIMIT: 60m
+        run: |
+          cd $RATTLE/rattle
+          if [ ! -x build/stage2/rattle ]; then echo "NOT RUN: there is no compiler yet" | tee -a "$GITHUB_STEP_SUMMARY"; exit; fi
+          cp build/stage2/rattle build/rattle; sha256sum build/rattle
+          cd "$GITHUB_WORKSPACE"
+          rattle-port/tools/check-code.sh code $(ls rattle-port/crates) && code=0 || code=1
+          rattle-port/tools/check-code.sh proofs ratings && proofs=0 || proofs=1
+          cat $WORK/results/{code,proofs}.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          [ $code$proofs = 00 ]
       - name: Save
         if: always()
         run: |
           sleep 5; cd $RATTLE/rattle
-          find build -type f ! -path 'build/cargo/*' > list; ls build/cargo/release/antt >> list || true
+          if [ -x build/stage2/rattle ]; then echo build/stage2/rattle > list; else find build -type f ! -path 'build/cargo/*' > list; fi; ls build/cargo/release/antt >> list || true
           tar --zstd -cf "$GITHUB_WORKSPACE/state/state.tar.zst" -T list
           ls -lh "$GITHUB_WORKSPACE/state"; ls -lh build/stage2/rattle || true; df -h /
       - if: always()
@@ -79,5 +100,8 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: measured, path: measured, retention-days: 14 }
-      - if: steps.laws.outcome == 'failure'
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: results, path: /home/runner/work-port, retention-days: 14 }
+      - if: steps.laws.outcome == 'failure' || steps.crates.outcome == 'failure'
         run: exit 1
