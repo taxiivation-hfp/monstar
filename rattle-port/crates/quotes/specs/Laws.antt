@@ -14,13 +14,13 @@ Each P (suc n) = P n × Each P n
 
 each : (P : ℕ → Type 0) (n x : ℕ) → Each P n → x < n → P x
 each P zero x all h = absurd (omega h)
-each P (suc n) x all h = go (eqb x n) refl
+each P (suc n) x all h = go (eqb x n) refl (each P n x all.1)
   where
-    go : (b : Bool) → eqb x n ≡ b → P x
-    go true e = subst P (sym ((eqb-eq-true_iff x n).0 e)) all.0
-    go false e =
+    go : (b : Bool) → eqb x n ≡ b → (x < n → P x) → P x
+    go true e _ = subst P (sym ((eqb-eq-true_iff x n).0 e)) all.0
+    go false e below =
         let apart = (eqb-eq-false_iff x n).0 e in
-        each P n x all.1 (omega (h, apart))
+        below (omega (h, apart))
 
 abbrev Back : List ℕ → List ℕ → ℕ → Type 0
 Back out rest x = run 0 out (escaped x ++ rest) ≡ run 0 (out ++ [ x ]) rest
