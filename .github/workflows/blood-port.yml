@@ -1,0 +1,72 @@
+name: Blood port
+
+on:
+  push:
+    branches: [port-to-blood]
+    paths: [blood-port/**, .github/workflows/blood-port.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-port
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: blood-port
+    env:
+      BLOOD_VERSION: 0.0.22
+      BLOOD_TOOLCHAIN: local
+      BLOOD_PKG_CACHE: ${{ github.workspace }}/.blood-pkgs
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        working-directory: ${{ runner.temp }}
+        run: |
+          base="https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION"
+          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          curl -fsSLO "$base/$archive"
+          curl -fsSL -o SHA256SUMS.txt "$base/SHA256SUMS.txt"
+          grep "  $archive\$" SHA256SUMS.txt | sha256sum -c -
+          mkdir blood && tar -xzf "$archive" -C blood
+          bin=$(dirname "$(find "$PWD/blood" -type f -name blood -path '*bin*' | head -1)")
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/blood" --version
+          clang --version | head -1
+
+      - uses: actions/cache@v4
+        with:
+          path: .blood-pkgs
+          key: blood-pkgs-${{ hashFiles('blood-port/package.blood') }}
+
+      - name: Lock
+        timeout-minutes: 6
+        run: blood pkg lock
+
+      - name: Check
+        timeout-minutes: 8
+        run: |
+          set -o pipefail
+          /usr/bin/time -v blood check --all-errors 2>&1 | tee check.log | head -c 200000
+
+      - name: Test in the VM
+        timeout-minutes: 8
+        run: |
+          set -o pipefail
+          blood test --engine vm 2>&1 | tee test.log | tail -c 200000
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs
+          path: |
+            blood-port/*.log
+            blood-port/package.lock
