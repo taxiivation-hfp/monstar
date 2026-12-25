@@ -1,0 +1,49 @@
+/// The whole app in memory: the guards that run before any domain's handler.
+namespace monstar.server
+
+priv fn status_of(path: str, headers: str) -> u16 needs { http.App } { http.call(.Post, path, headers).status }
+
+test "a write needs a CSRF token that matches its cookie" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        monstar.Config.Fixed([]), http.Client.Stub(.empty()),
+    } {
+        monstar.db.init()?
+        provide { App } {
+            let first = http.call(.Get, "/api/v1/csrf-token")
+            assert first.status == 200
+            assert (first.header("Set-Cookie") ?? "").starts_with("_csrf=")
+
+            let token = monstar.csrf_token("secret")?
+            assert status_of("/api/v2/jobs/refresh-cache", "") == 403
+            assert status_of("/api/v2/jobs/refresh-cache", "Cookie: _csrf=other\r\nX-CSRF-Token: $token") == 403
+            // Past the guard, the missing session is what stops it.
+            assert status_of("/api/v2/jobs/refresh-cache", "Cookie: _csrf=secret\r\nX-CSRF-Token: $token") == 401
+        }
+    }
+}
+
+test "API docs and CORS are for development only" {
+    provide {
+        std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory, monstar.cache.Cache.None,
+        http.Client.Stub(.empty()),
+    } {
+        monstar.db.init()?
+        let origin = "Origin: http://localhost:4200"
+        provide { monstar.Config.Fixed([("DEVELOPMENT", "true")]) } {
+            provide { App } {
+                let docs = http.call(.Get, "/docs", origin)
+                assert docs.status == 200
+                assert monstar.testing.body(docs).contains("/api/v2/units/filter")
+                assert (docs.header("Access-Control-Allow-Origin") ?? "") == "http://localhost:4200"
+            }
+        }
+        provide { monstar.Config.Fixed([]) } {
+            provide { App } {
+                let docs = http.call(.Get, "/docs", origin)
+                assert docs.status == 404
+                assert (docs.header("Access-Control-Allow-Origin") ?? "").len() == 0
+            }
+        }
+    }
+}

@@ -1,0 +1,10 @@
+/// The nested course map.
+namespace monstar.scraper
+
+test "a course keeps its nested parts and their units" {
+    let raw = std.json.Value.parse(r#"{"code":"C2001","title":"IT","curriculumStructure":{"container":[{"title":"Part A","credit_points":"24","relationship":[{"academic_item_code":"FIT1045","academic_item_name":"Algorithms"}],"container":[{"title":"Core","relationship":[],"container":[]}]}]}}"#)?
+    let text = std.json.encode(format_course(raw))
+    assert text.contains(r#""code":"C2001""#)
+    assert text.contains(r#""courses":{"FIT1045":"Algorithms"}"#)
+    assert text.contains(r#""structure":[{"title":"Core"}]"#)
+}

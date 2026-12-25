@@ -10,7 +10,7 @@ pub fn routes() -> Vec<http.Endpoint> {
         http.get_route("/api/v2/jobs"),
         http.get_route("/api/v2/jobs/open"),
         http.get_route("/api/v2/jobs/logos"),
-        http.put_route("/api/v2/jobs/logos"),
+        http.put_route("/api/v2/jobs/logos").with_max_body(monstar.users.MAX_UPLOAD_BYTES),
         http.delete_route("/api/v2/jobs/logos/{organisation}"),
         http.get_route("/api/v2/jobs/status/{status}"),
         http.get_route("/api/v2/jobs/role-type/{roleType}"),

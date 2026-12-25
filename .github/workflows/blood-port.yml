@@ -62,6 +62,16 @@ jobs:
         run: |
           set -o pipefail
           blood test 2>&1 | tee test.log | tail -c 200000
+          grep -qE 'executed=[1-9][0-9]* .*failed=0 skipped=0 refused=0' test.log
+
+      - name: A wrong test must fail
+        timeout-minutes: 6
+        run: |
+          sed -i 's/assert page.total == 2/assert page.total == 3/' units/units_tests.blood
+          if blood test > canary.log 2>&1; then echo "a broken test passed"; exit 1; fi
+          git checkout units/units_tests.blood
+          tail -3 canary.log
+          grep -q ' failed=1 ' canary.log
 
       - name: List units over HTTP
         if: ${{ !cancelled() }}
@@ -78,10 +88,41 @@ jobs:
           "$RUNNER_TEMP/monstar" >> serve.log 2>&1 & pid=$!
           trap 'kill $pid; tail -20 serve.log' EXIT
           sleep 2
-          curl -fsS -i "http://127.0.0.1:$PORT/api/v2/units/filter?limit=2" | tee http.log | head -c 3000
-          for path in / /list /jobs /auth /terms-and-conditions /privacy /changelog /styles.css /unit/fit2095 /map/fit2095 /nope /api/v2/reviews/popular /api/v2/units /api/v1/csrf-token /docs; do
-            curl -s -o /dev/null -w "%{http_code} %{size_download}B %{time_total}s $path\n" "http://127.0.0.1:$PORT$path" | tee -a http.log
-          done
+          base="http://127.0.0.1:$PORT"
+          curl -fsS -i "$base/api/v2/units/filter?limit=2" | tee http.log | head -c 1500; echo
+          curl -fsS "$base/api/v2/units/filter?search=accounting&sort=Highest%20Overall" | jq -e '.total > 0 and (.units | all(.name | test("accounting"; "i")))'
+          curl -fsS "$base/api/v2/units/filter?limit=2" | jq -e '.total == 11 and (.units | length) == 2'
+          # Every line is: expected status, path. A wrong status fails the job.
+          while read -r want path; do
+            got=$(curl -s -o /dev/null -w "%{http_code}" "$base$path" || true)
+            echo "$got (want $want) $path" | tee -a http.log
+            [ "$got" = "$want" ]
+          done <<'PATHS'
+          200 /
+          200 /list
+          200 /jobs
+          200 /auth
+          200 /terms-and-conditions
+          200 /privacy
+          200 /changelog
+          200 /styles.css
+          200 /robots.txt
+          200 /unit/fit2095
+          200 /map/fit2095
+          404 /unit/abc9999
+          404 /nope
+          200 /api/v2/reviews/popular
+          200 /api/v2/units/popular
+          200 /api/v2/units/fit2095?populateReviews=true
+          400 /api/v2/units/filter?sort=Nope
+          401 /api/v2/units
+          401 /api/v2/notifications/user/678e359d39d199c3f6b3b44f
+          200 /api/v1/csrf-token
+          404 /docs
+          PATHS
+          head -c 200000 /dev/zero > big.bin
+          got=$(curl -s -o /dev/null -w "%{http_code}" -X POST --data-binary @big.bin "$base/api/v2/jobs/refresh-cache" || true)
+          echo "$got (want 413) 200 kB body" | tee -a http.log; [ "$got" = 413 ]
           # Screenshots with every other host blocked.
           mkdir -p shots
           for page in home: list:list unit:unit/fit2095 map:map/fit2095 auth:auth changelog:changelog; do

@@ -3,6 +3,8 @@
 namespace monstar.server
 
 priv const SPAN: u32 = 100
+/// express.json's limit; upload routes set their own.
+priv const MAX_BODY: u64 = 102_400
 priv const GOOGLE_CALLBACK: u32 = 717
 
 priv fn cors() -> http.CorsConfig {
@@ -86,7 +88,9 @@ pub layer App: http.App
         let all = tables()
         for d in 0..all.len() {
             for i in 0..all[d].len() {
-                b.add_endpoint(all[d][i], d.to_u32() * SPAN + i.to_u32())?
+                let e = all[d][i].clone()
+                let limited = if e.max_body is .None { e.with_max_body(MAX_BODY) } else { e }
+                b.add_endpoint(limited, d.to_u32() * SPAN + i.to_u32())?
             }
         }
     }
