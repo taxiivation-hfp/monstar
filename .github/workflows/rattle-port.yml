@@ -1,0 +1,101 @@
+# Checks rattle-port/ on its own branch of the fork. It uses no secrets.
+name: Rattle port
+
+on:
+  push:
+    branches: [port-to-rattle]
+    paths: [rattle-port/**, .github/workflows/rattle-port.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rattle-port-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: rattle-port
+
+env:
+  RATTLE: /home/runner/rattle
+  WORK: /home/runner/work-port
+  RUSTUP_HOME: /home/runner/rust/rustup
+  CARGO_HOME: /home/runner/rust/cargo
+
+jobs:
+  rust:
+    name: As Rust, contracts stripped
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: rust
+        with:
+          path: /home/runner/rust
+          key: rust-${{ hashFiles('rattle-port/tools/rust.sh') }}
+      - if: steps.rust.outputs.cache-hit != 'true'
+        run: tools/rust.sh
+      - run: PATH=$CARGO_HOME/bin:$PATH tools/check-rust.sh $(ls crates)
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: results-rust, path: /home/runner/work-port/results, if-no-files-found: ignore }
+
+  antt:
+    name: Build AnTT
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: antt
+        with:
+          path: /home/runner/antt
+          key: antt-${{ hashFiles('rattle-port/tools/rattle.lock', 'rattle-port/tools/antt.sh') }}
+      - if: steps.antt.outputs.cache-hit != 'true'
+        run: |
+          tools/rust.sh
+          PATH=$CARGO_HOME/bin:$PATH tools/antt.sh
+          install -D $RATTLE/antt/target/release/antt /home/runner/antt/antt
+      - run: sha256sum /home/runner/antt/antt
+
+  laws:
+    name: Laws in specs, by AnTT
+    needs: antt
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ANTT: /home/runner/antt/antt
+      ANTT_CACHE_DIR: /home/runner/antt-modules
+    steps: &antt_steps
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: /home/runner/antt
+          key: antt-${{ hashFiles('rattle-port/tools/rattle.lock', 'rattle-port/tools/antt.sh') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache@v6
+        with:
+          path: /home/runner/antt-modules
+          key: antt-modules-${{ github.job }}-${{ github.run_id }}
+          restore-keys: antt-modules-${{ github.job }}-
+      - run: tools/antt.sh --source-only
+      - name: Check
+        env:
+          JOB: ${{ github.job }}
+        run: tools/ci.sh "$JOB"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "results-${{ github.job }}", path: /home/runner/work-port/results, if-no-files-found: ignore }
+
+  syntax:
+    name: Syntax, by Rattle's grammar
+    needs: antt
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANTT: /home/runner/antt/antt
+      ANTT_CACHE_DIR: /home/runner/antt-modules
+    steps: *antt_steps

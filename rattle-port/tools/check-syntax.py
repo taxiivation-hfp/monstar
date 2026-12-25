@@ -5,13 +5,13 @@ passes "parses". Names, types, borrows and contracts are not checked: a clause i
 """
 import json, os, pathlib, re, subprocess, sys
 
-root = "E:/MONSTAR/toolchains/rattle/rattle/reference"
-antt = os.environ["ANTT"].replace("/e/", "E:/")
+root = os.environ["RATTLE"] + "/rattle/reference"
+antt = os.environ["ANTT"]
 work = pathlib.Path(os.environ["WORK"]) / f"syntax-{os.getpid()}"
 (work / "src").mkdir(parents=True, exist_ok=True)
 
 project = json.load(open(root + "/antt-project.json", encoding="utf-8"))
-project["mounts"] = {k: os.path.normpath(f"{root}/{v}").replace("\\", "/") for k, v in project["mounts"].items()}
+project["mounts"] = {k: os.path.normpath(f"{root}/{v}") for k, v in project["mounts"].items()}
 project["mounts"]["RattleReference"] = root
 project["name"] = "PortSyntax"
 json.dump(project, open(work / "antt-project.json", "w"))
@@ -54,14 +54,15 @@ def items(source):
 
 
 files = sys.argv[1:]
-sources = [pathlib.Path(f).read_text(encoding="utf-8") for f in files]
 bad = 0
-for file, source, good in zip(files, sources, parses(sources)):
-    print("parses " if good else "FAILED ", file)
+for file in files:  # one run each, so that a huge file can't take the others down
+    source = pathlib.Path(file).read_text(encoding="utf-8")
+    good = parses([source])[0]
+    print("parses" if good else "failed", file, flush=True)
     if not good:
         bad = 1
         parts = items(source)
         for (line, part), fine in zip(parts, parses([p for _, p in parts])):
             if not fine:
-                print(f"    item at line {line}: {part.strip().splitlines()[0][:100]}")
+                print(f"    item at line {line}: {part.strip().splitlines()[0][:100]}", flush=True)
 sys.exit(bad)
