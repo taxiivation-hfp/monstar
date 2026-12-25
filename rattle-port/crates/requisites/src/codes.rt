@@ -1,0 +1,86 @@
+// Not checked by any tool yet.
+//! Lists of unit codes in byte order, for `sort.Strings` and Go's map used as a set.
+
+use crate::scan::{Code, copy};
+
+#[total]
+pub fn less(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.less a.now b.now }
+{
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    a.len() < b.len()
+}
+
+#[total]
+pub fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Adds a code to a sorted set.
+#[total]
+pub fn insert(codes: &mut Vec<Code>, code: &[u8])
+    ensures { codes.new ≡ specs.insert code.now codes.old }
+{
+    let mut i = 0;
+    while i < codes.len() && less(&codes[i], code) {
+        i += 1;
+    }
+    if i == codes.len() || less(code, &codes[i]) {
+        codes.insert(i, copy(code));
+    }
+}
+
+/// `sort.Strings` over the codes in `items`: a course code such as C2001 is left out, a repeat stays.
+#[total]
+pub fn sorted_units(items: &[Code]) -> Vec<Code>
+    ensures { result ≡ specs.arrange (specs.units_among items.now) [] }
+{
+    let mut sorted: Vec<Code> = Vec::new();
+    for item in items {
+        if crate::scan::has_code(item) {
+            let mut i = 0;
+            while i < sorted.len() && !less(item, &sorted[i]) {
+                i += 1;
+            }
+            sorted.insert(i, copy(item));
+        }
+    }
+    sorted
+}
+
+/// The union in `mergeRequisites`: no repeats, sorted, and without the unit itself.
+#[total]
+pub fn prohibitions(unit: &[u8], monplan: &[Code], handbook: &[Code]) -> Vec<Code>
+    ensures { result ≡ specs.prohibitions unit.now (monplan.now ++ handbook.now) }
+{
+    let mut all = Vec::new();
+    for code in monplan {
+        if !same(code, unit) {
+            insert(&mut all, code);
+        }
+    }
+    for code in handbook {
+        if !same(code, unit) {
+            insert(&mut all, code);
+        }
+    }
+    all
+}

@@ -1,0 +1,361 @@
+// Not checked by any tool yet.
+//! Unit requisites, from `process/process_units.go` (MonPlan's messages, and merging) and
+//! `format/format_units.go` (the handbook's containers).
+//!
+//! Reading and writing the JSON files isn't here. Text is ASCII bytes.
+
+#![targets("x86_64-linux")]
+
+pub mod codes;
+pub mod scan;
+
+use crate::codes::{prohibitions, sorted_units};
+use crate::scan::{Code, colon, copy, named_units, number, unit_list};
+
+/// `num_req` of the units have to be met.
+#[derive(Drop)]
+pub struct Group {
+    pub num_req: usize,
+    pub units: Vec<Code>,
+}
+
+/// `RefinedRequisite`
+#[derive(Drop)]
+pub struct Requisites {
+    pub permission: bool,
+    pub prohibitions: Vec<Code>,
+    pub corequisites: Vec<Group>,
+    pub prerequisites: Vec<Group>,
+    pub cp_required: usize,
+}
+
+/// `RawRequisite`, one of MonPlan's messages about a unit.
+#[derive(Drop)]
+pub struct Rule {
+    pub title: Vec<u8>,
+    pub description: Vec<u8>,
+}
+
+/// What `handbookRequisites` reads from a unit's page.
+#[derive(Drop)]
+pub struct Handbook {
+    pub prohibitions: Vec<Code>,
+    pub prerequisites: Vec<Group>,
+    pub corequisites: Vec<Group>,
+}
+
+/// A box of units in the handbook, which may hold more boxes.
+#[derive(Drop)]
+pub struct Container {
+    /// `parent_connector` is OR.
+    pub any: bool,
+    /// The `academic_item_code`s, which may also name courses.
+    pub items: Vec<Code>,
+    pub inner: Vec<Container>,
+}
+
+#[derive(Drop)]
+pub enum BoxKind {
+    Prohibitions,
+    Prerequisite,
+    Corequisite,
+    Other,
+}
+
+#[derive(Drop)]
+pub struct RuleBox {
+    pub kind: BoxKind,
+    pub containers: Vec<Container>,
+}
+
+/// Reads "N of: A, B or C". Go panics on a message without a colon, and here it gives `None`.
+#[total]
+pub fn group_from(text: &[u8]) -> Option<Group>
+    ensures needed { (g : types.Group) → result ≡ Some g → g.num_req ≡ specs.number (specs.before text.now) }
+    ensures listed { (g : types.Group) → result ≡ Some g → g.units ≡ specs.unit_list (specs.before (specs.after text.now)) }
+    ensures missing { result ≡ None → length (specs.before text.now) ≡ length text.now }
+{
+    let at = colon(text);
+    if at == text.len() {
+        return None;
+    }
+    let rest = &text[at + 1..];
+    let end = colon(rest);
+    Some(Group { num_req: number(&text[..at]), units: unit_list(&rest[..end]) })
+}
+
+/// `refineRequisites` for one unit. A title that it doesn't know changes nothing.
+// TODO: contract
+pub fn refine(rules: &[Rule]) -> Requisites {
+    let mut all = nothing();
+    for rule in rules {
+        let title: &[u8] = &rule.title;
+        match title {
+            b"Prohibited unit" => {
+                for code in named_units(&rule.description) {
+                    all.prohibitions.push(code);
+                }
+            }
+            b"Have not enrolled in a unit" | b"Have not completed enough units" => {
+                all.prerequisites.push(Group { num_req: 1, units: named_units(&rule.description) });
+            }
+            b"Have not passed enough units" => {
+                if let Some(group) = group_from(&rule.description) {
+                    all.prerequisites.push(group);
+                }
+            }
+            b"Missing corequisites" => {
+                if let Some(group) = group_from(&rule.description) {
+                    all.corequisites.push(group);
+                }
+            }
+            b"Not enough passed credit points" | b"Not enough enrolled credit points" => {
+                all.cp_required = number(&rule.description);
+            }
+            b"Permission is required for this unit" => {
+                all.permission = true;
+            }
+            _ => {}
+        }
+    }
+    all
+}
+
+#[total]
+pub fn nothing() -> Requisites
+    ensures no_units { (result.prohibitions ≡ []) × (result.prerequisites ≡ []) × (result.corequisites ≡ []) }
+    ensures no_rules { (result.permission ≡ false) × (result.cp_required ≡ 0) }
+{
+    Requisites {
+        permission: false,
+        prohibitions: Vec::new(),
+        corequisites: Vec::new(),
+        prerequisites: Vec::new(),
+        cp_required: 0,
+    }
+}
+
+fn gather(container: &Container, nested: bool, all: &mut Vec<Code>) {
+    for item in &container.items {
+        all.push(copy(item));
+    }
+    if nested {
+        for inner in &container.inner {
+            gather(inner, true, all);
+        }
+    }
+}
+
+/// `containerUnits`
+// TODO: contract. `specs.units_in` is the claim, but it needs a `Model` that maps `Container` to `specs.Container`,
+// which `tools/strip.py` can't turn into Rust.
+pub fn container_units(container: &Container, nested: bool) -> Vec<Code> {
+    let mut all = Vec::new();
+    gather(container, nested, &mut all);
+    sorted_units(&all)
+}
+
+/// No units make no group.
+#[total]
+fn add_group(groups: &mut Vec<Group>, num_req: usize, units: Vec<Code>)
+    ensures none { units ≡ [] → groups.new ≡ groups.old }
+    ensures one { (g : types.Group) → g.num_req ≡ num_req → g.units ≡ units → units ≢ [] → groups.new ≡ groups.old ++ [ g ] }
+{
+    if units.len() > 0 {
+        groups.push(Group { num_req, units });
+    }
+}
+
+fn flatten_into(container: &Container, groups: &mut Vec<Group>) {
+    if container.any {
+        add_group(groups, 1, container_units(container, true));
+        return;
+    }
+    let own = container_units(container, false);
+    add_group(groups, own.len(), own);
+    for inner in &container.inner {
+        flatten_into(inner, groups);
+    }
+}
+
+/// `requisiteGroups` in `format_units.go`. An OR over nested boxes is loosened to one of all the units in it.
+// TODO: contract, `specs.groups` through the same `Model`
+pub fn requisite_groups(container: &Container) -> Vec<Group> {
+    let mut groups = Vec::new();
+    flatten_into(container, &mut groups);
+    groups
+}
+
+/// `handbookRequisites`
+// TODO: contract
+pub fn handbook_requisites(boxes: &[RuleBox]) -> Handbook {
+    let mut prohibitions = Vec::new();
+    let mut prerequisites = Vec::new();
+    let mut corequisites = Vec::new();
+    for rule_box in boxes {
+        for container in &rule_box.containers {
+            match rule_box.kind {
+                BoxKind::Prohibitions => {
+                    for code in container_units(container, true) {
+                        prohibitions.push(code);
+                    }
+                }
+                BoxKind::Prerequisite => flatten_into(container, &mut prerequisites),
+                BoxKind::Corequisite => flatten_into(container, &mut corequisites),
+                BoxKind::Other => {}
+            }
+        }
+    }
+    Handbook { prohibitions, prerequisites, corequisites }
+}
+
+/// The handbook's blocks stand in only where MonPlan has nothing.
+#[total]
+fn or_else(monplan: Vec<Group>, handbook: Vec<Group>) -> Vec<Group>
+    ensures { result ≡ specs.or_else monplan handbook }
+{
+    if monplan.len() == 0 { handbook } else { monplan }
+}
+
+/// `mergeRequisites`, where MonPlan reports something.
+#[total]
+pub fn merge_reported(unit: &[u8], monplan: Requisites, handbook: Handbook) -> Requisites
+    ensures prohibited { result.prohibitions ≡ specs.prohibitions unit.now (monplan.prohibitions ++ handbook.prohibitions) }
+    ensures before { result.prerequisites ≡ specs.or_else monplan.prerequisites handbook.prerequisites }
+    ensures beside { result.corequisites ≡ specs.or_else monplan.corequisites handbook.corequisites }
+    ensures kept { (result.permission ≡ monplan.permission) × (result.cp_required ≡ monplan.cp_required) }
+{
+    Requisites {
+        permission: monplan.permission,
+        cp_required: monplan.cp_required,
+        prohibitions: prohibitions(unit, &monplan.prohibitions, &handbook.prohibitions),
+        prerequisites: or_else(monplan.prerequisites, handbook.prerequisites),
+        corequisites: or_else(monplan.corequisites, handbook.corequisites),
+    }
+}
+
+/// `mergeRequisites`. MonPlan reports nothing for a unit without requisites.
+#[total]
+pub fn merge(unit: &[u8], monplan: Option<Requisites>, handbook: Handbook) -> Requisites
+    ensures reported { (m : types.Requisites) → monplan ≡ Some m → result.prohibitions ≡ specs.prohibitions unit.now (m.prohibitions ++ handbook.prohibitions) }
+    ensures unreported { monplan ≡ None → (result.prohibitions ≡ specs.prohibitions unit.now handbook.prohibitions) × (result.prerequisites ≡ handbook.prerequisites) × (result.corequisites ≡ handbook.corequisites) }
+{
+    match monplan {
+        Some(reported) => merge_reported(unit, reported, handbook),
+        None => merge_reported(unit, nothing(), handbook),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn codes(text: &str) -> Vec<Code> {
+        named_units(text.as_bytes())
+    }
+
+    fn group(num_req: usize, units: &str) -> Group {
+        Group { num_req, units: codes(units) }
+    }
+
+    fn check(groups: &[Group], wanted: &[Group]) {
+        assert_eq!(groups.len(), wanted.len());
+        for i in 0..groups.len() {
+            assert_eq!(groups[i].num_req, wanted[i].num_req);
+            assert!(groups[i].units == wanted[i].units);
+        }
+    }
+
+    fn container(any: bool, items: &[&str], inner: Vec<Container>) -> Container {
+        let mut all = Vec::new();
+        for item in items {
+            all.push(copy(item.as_bytes()));
+        }
+        Container { any, items: all, inner }
+    }
+
+    fn handbook() -> Handbook {
+        Handbook {
+            prohibitions: codes("FIT1008 FIT2115 FIT1054"),
+            prerequisites: vec![group(1, "FIT1045 FIT1053")],
+            corequisites: vec![group(1, "MAT1830")],
+        }
+    }
+
+    #[test]
+    fn scans() {
+        assert!(named_units(b"xFIT1008FIT10541 fit1045 AFIT105") == codes("FIT1008 FIT1054"));
+        assert!(codes("ABCD1234") == vec![copy(b"BCD1234")]);
+        assert!(codes("FIT100").len() == 0);
+        assert_eq!(number(b"Pass 2 of"), 2);
+        assert_eq!(number(b"at least 1234 points"), 123);
+        assert_eq!(number(b"none"), 0);
+        assert!(trim(b" \t a b\n") == copy(b"a b"));
+        assert!(trim(b"  ").len() == 0);
+    }
+
+    #[test]
+    fn reads_messages() {
+        let rules = [
+            Rule { title: copy(b"Prohibited unit"), description: copy(b"Not with FIT2085 or FIT1008.") },
+            Rule { title: copy(b"Have not passed enough units"), description: copy(b"Pass 2 of: FIT1045, FIT1053 or FIT1008") },
+            Rule { title: copy(b"Missing corequisites"), description: copy(b"no colon") },
+            Rule { title: copy(b"Not enough passed credit points"), description: copy(b"Pass 24 points") },
+            Rule { title: copy(b"Permission is required for this unit"), description: Vec::new() },
+            Rule { title: copy(b"Duplicate unit"), description: copy(b"FIT1045") },
+        ];
+        let got = refine(&rules);
+        assert!(got.prohibitions == codes("FIT2085 FIT1008"));
+        check(&got.prerequisites, &[group(2, "FIT1045 FIT1053 FIT1008")]);
+        check(&got.corequisites, &[]);
+        assert_eq!(got.cp_required, 24);
+        assert!(got.permission);
+    }
+
+    #[test]
+    fn flattens_the_handbook() {
+        let nested = container(false, &["ENG1014", "ENG1005"], Vec::new());
+        let boxes = [
+            RuleBox {
+                kind: BoxKind::Prohibitions,
+                containers: vec![container(true, &["FIT1008", "C2001"], vec![container(false, &["FIT1054"], Vec::new())])],
+            },
+            RuleBox {
+                kind: BoxKind::Prerequisite,
+                containers: vec![container(
+                    false,
+                    &["MAT1830", "FIT1045"],
+                    vec![container(true, &["FIT2085", "FIT1008"], Vec::new()), container(true, &["ENG1013"], vec![nested])],
+                )],
+            },
+            RuleBox { kind: BoxKind::Corequisite, containers: vec![container(false, &["FIT2099"], Vec::new())] },
+        ];
+        let got = handbook_requisites(&boxes);
+        assert!(got.prohibitions == codes("FIT1008 FIT1054"));
+        check(
+            &got.prerequisites,
+            &[group(2, "FIT1045 MAT1830"), group(1, "FIT1008 FIT2085"), group(1, "ENG1005 ENG1013 ENG1014")],
+        );
+        check(&got.corequisites, &[group(1, "FIT2099")]);
+    }
+
+    #[test]
+    fn merges() {
+        let monplan = Requisites {
+            permission: true,
+            prohibitions: codes("FIT2085 FIT1008 FIT2085"),
+            prerequisites: vec![group(2, "FIT1047 FIT1058")],
+            corequisites: Vec::new(),
+            cp_required: 24,
+        };
+        let got = merge(b"FIT2115", Some(monplan), handbook());
+        assert!(got.prohibitions == codes("FIT1008 FIT1054 FIT2085"));
+        check(&got.prerequisites, &[group(2, "FIT1047 FIT1058")]);
+        check(&got.corequisites, &[group(1, "MAT1830")]);
+        assert!(got.permission && got.cp_required == 24);
+
+        let got = merge(b"FIT2115", None, handbook());
+        assert!(got.prohibitions == codes("FIT1008 FIT1054"));
+        check(&got.prerequisites, &[group(1, "FIT1045 FIT1053")]);
+    }
+}

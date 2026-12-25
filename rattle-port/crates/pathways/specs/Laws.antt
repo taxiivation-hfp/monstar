@@ -1,0 +1,68 @@
+-- Not checked by any tool yet.
+-- What the map's drawing can rely on.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.pathways.specs use Each, edges, flat, has_map, into, nodes, out_of, raise, some_of, upper
+from native.Bool use leb
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+into-length : (current : List ℕ) (codes : List (List ℕ)) → length (into current codes) ≡ length codes
+into-length current [] = refl
+into-length current (code ∷ rest) = ap suc (into-length current rest)
+
+out-length : (current : List ℕ) (codes : List (List ℕ)) → length (out_of current codes) ≡ length codes
+out-length current [] = refl
+out-length current (code ∷ rest) = ap suc (out-length current rest)
+
+-- There is one more node than edges.
+pub one-more-node : (current : List ℕ) (before after : List (List ℕ))
+    → length (nodes current before after) ≡ suc (length (edges current before after))
+one-more-node current before after =
+    ap suc
+      (length-append before after
+      ∙ sym (length-append (into current before) (out_of current after)
+          ∙ (ap (λ n. n + length (out_of current after)) (into-length current before)
+          ∙ ap (λ n. length before + n) (out-length current after))))
+
+abbrev pub Touches : List ℕ → List ℕ × List ℕ × List ℕ → Type 0
+Touches current edge = (edge.1 ≡ current) ⊎ (edge.2 ≡ current)
+
+each-append : (P : List ℕ × List ℕ × List ℕ → Type 0) (a b : List (List ℕ × List ℕ × List ℕ))
+    → Each P a → Each P b → Each P (a ++ b)
+each-append P [] b p q = q
+each-append P (x ∷ rest) b p q = (p.0, each-append P rest b p.1 q)
+
+into-touch : (current : List ℕ) (codes : List (List ℕ)) → Each (Touches current) (into current codes)
+into-touch current [] = tt
+into-touch current (code ∷ rest) = (inr refl, into-touch current rest)
+
+out-touch : (current : List ℕ) (codes : List (List ℕ)) → Each (Touches current) (out_of current codes)
+out-touch current [] = tt
+out-touch current (code ∷ rest) = (inl refl, out-touch current rest)
+
+-- Every edge starts or ends at the current unit, so the graph is a star.
+pub edges-touch : (current : List ℕ) (before after : List (List ℕ))
+    → Each (Touches current) (edges current before after)
+edges-touch current before after =
+    each-append (Touches current) (into current before) (out_of current after) (into-touch current before)
+      (out-touch current after)
+
+-- A unit has a map exactly when the map has an edge.
+pub map-has-edge : (current : List ℕ) (before after : List (List ℕ))
+    → has_map before after ≡ some_of (edges current before after)
+map-has-edge current [] [] = refl
+map-has-edge current [] (code ∷ rest) = refl
+map-has-edge current (code ∷ rest) after = refl
+
+raise-twice : (b : ℕ) → raise (raise b) ≡ raise b
+raise-twice b = grind
+
+-- A label in upper case stays as it is.
+pub upper-twice : (text : List ℕ) → upper (upper text) ≡ upper text
+upper-twice [] = refl
+upper-twice (x ∷ rest) = rw (raise-twice x, upper-twice rest) refl
+
+-- Not proved: node ids are distinct. They aren't, if two groups list the same unit.

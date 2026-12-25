@@ -1,0 +1,257 @@
+// Not checked by any tool yet.
+//! The graph behind a unit's map, from `get-unit.service.ts` (`assembleUnitMap`, `hasMapData`)
+//! and `unit-map.model.ts`. The layout, which dagre and d3 do, isn't here.
+//!
+//! Text is ASCII bytes.
+
+#![targets("x86_64-linux")]
+
+ghost { from std.List use map };
+ghost { from native.List use replicate };
+
+/// The part of `IUnit` that the map reads.
+#[derive(Drop)]
+pub struct Unit {
+    pub code: Vec<u8>,
+    pub name: Vec<u8>,
+    pub prerequisites: Vec<Group>,
+}
+
+#[derive(Drop)]
+pub struct Group {
+    pub num_req: usize,
+    pub units: Vec<Vec<u8>>,
+}
+
+/// `UnitMapNodeType`
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NodeKind {
+    Current,
+    Prerequisite,
+    Parent,
+}
+
+/// `UnitMapEdgeType`
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EdgeKind {
+    FromPrerequisite,
+    ToParent,
+}
+
+#[derive(Drop)]
+pub struct Node {
+    pub id: Vec<u8>,
+    pub label: Vec<u8>,
+    pub kind: NodeKind,
+    pub name: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub struct Edge {
+    pub id: Vec<u8>,
+    pub source: Vec<u8>,
+    pub target: Vec<u8>,
+    pub kind: EdgeKind,
+}
+
+/// `UnitMap`, without the unit, which the caller still has.
+#[derive(Drop)]
+pub struct UnitMap {
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+    pub prerequisite_labels: Vec<Vec<u8>>,
+    pub prerequisite_num_req: usize,
+    pub parent_labels: Vec<Vec<u8>>,
+}
+
+#[total]
+fn copy(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut all = Vec::new();
+    for &byte in text {
+        all.push(byte);
+    }
+    all
+}
+
+/// `toUpperCase`, for ASCII only.
+#[total]
+pub fn upper(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.upper text.now }
+{
+    let mut all = Vec::new();
+    for &byte in text {
+        all.push(if byte >= b'a' && byte <= b'z' { byte - 32 } else { byte });
+    }
+    all
+}
+
+/// The text of a sidebar entry, `' ' + node.label`.
+#[total]
+fn sidebar(code: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.sidebar code.now }
+{
+    let mut all = Vec::new();
+    all.push(b' ');
+    for &byte in &upper(code) {
+        all.push(byte);
+    }
+    all
+}
+
+/// An edge's id, `${source}-${target}`.
+#[total]
+fn edge_id(source: &[u8], target: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.edge_id source.now target.now }
+{
+    let mut all = copy(source);
+    all.push(b'-');
+    for &byte in target {
+        all.push(byte);
+    }
+    all
+}
+
+/// `flattenPrerequisiteCodes`
+#[total]
+pub fn prerequisite_codes(groups: &[Group]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.flat (map (λ (g : types.Group). g.units) groups.now) }
+{
+    let mut codes = Vec::new();
+    for group in groups {
+        for code in &group.units {
+            codes.push(copy(code));
+        }
+    }
+    codes
+}
+
+/// `hasMapData`. The original fetches the parents only if the unit has no prerequisites.
+#[total]
+pub fn has_map_data(unit: &Unit, parents: &[Unit]) -> bool
+    ensures {
+        result ≡ specs.has_map
+            (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+            (map (λ (p : types.Unit). p.code) parents.now)
+    }
+{
+    prerequisite_codes(&unit.prerequisites).len() > 0 || parents.len() > 0
+}
+
+#[total]
+fn node(code: &[u8], name: &[u8], kind: NodeKind) -> Node
+    ensures is { (result.id ≡ code.now) × (result.label ≡ specs.upper code.now) × (result.name ≡ name.now) }
+    ensures of_kind { result.kind ≡ kind }
+{
+    Node { id: copy(code), label: upper(code), kind, name: copy(name) }
+}
+
+#[total]
+fn edge(source: &[u8], target: &[u8], kind: EdgeKind) -> Edge
+    ensures is { (result.id ≡ specs.edge_id source.now target.now) × (result.source ≡ source.now) × (result.target ≡ target.now) }
+    ensures of_kind { result.kind ≡ kind }
+{
+    Edge { id: edge_id(source, target), source: copy(source), target: copy(target), kind }
+}
+
+/// The unit first, then its prerequisites, then the units that require it (`parents`).
+#[total]
+pub fn assemble(unit: &Unit, parents: &[Unit]) -> UnitMap
+    ensures ids {
+        map (λ (n : types.Node). n.id) result.nodes ≡ specs.nodes unit.now.code
+            (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+            (map (λ (p : types.Unit). p.code) parents.now)
+    }
+    ensures labels {
+        map (λ (n : types.Node). n.label) result.nodes ≡ map (λ (n : types.Node). specs.upper n.id) result.nodes
+    }
+    ensures names {
+        map (λ (n : types.Node). n.name) result.nodes ≡ specs.nodes unit.now.name
+            (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+            (map (λ (p : types.Unit). p.name) parents.now)
+    }
+    ensures kinds {
+        map (λ (n : types.Node). n.kind) result.nodes ≡ types.NodeKind.Current
+            ∷ (replicate (length (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))) types.NodeKind.Prerequisite
+                ++ replicate (length parents.now) types.NodeKind.Parent)
+    }
+    ensures edges {
+        map (λ (e : types.Edge). (e.id, e.source, e.target)) result.edges ≡ specs.edges unit.now.code
+            (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+            (map (λ (p : types.Unit). p.code) parents.now)
+    }
+    ensures needed {
+        result.prerequisite_num_req ≡ specs.first_or_zero (map (λ (g : types.Group). g.num_req) unit.now.prerequisites)
+    }
+    ensures before {
+        result.prerequisite_labels
+            ≡ map specs.sidebar (specs.flat (map (λ (g : types.Group). g.units) unit.now.prerequisites))
+    }
+    ensures after {
+        result.parent_labels ≡ map specs.sidebar (map (λ (p : types.Unit). p.code) parents.now)
+    }
+{
+    let current: &[u8] = &unit.code;
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let mut prerequisite_labels = Vec::new();
+    let mut parent_labels = Vec::new();
+    nodes.push(node(current, &unit.name, NodeKind::Current));
+
+    let codes = prerequisite_codes(&unit.prerequisites);
+    for code in &codes {
+        nodes.push(node(code, code, NodeKind::Prerequisite));
+        edges.push(edge(code, current, EdgeKind::FromPrerequisite));
+        prerequisite_labels.push(sidebar(code));
+    }
+    for parent in parents {
+        nodes.push(node(&parent.code, &parent.name, NodeKind::Parent));
+        edges.push(edge(current, &parent.code, EdgeKind::ToParent));
+        parent_labels.push(sidebar(&parent.code));
+    }
+
+    let prerequisite_num_req = if unit.prerequisites.len() > 0 { unit.prerequisites[0].num_req } else { 0 };
+    UnitMap { nodes, edges, prerequisite_labels, prerequisite_num_req, parent_labels }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(code: &str, name: &str, prerequisites: Vec<Group>) -> Unit {
+        Unit { code: copy(code.as_bytes()), name: copy(name.as_bytes()), prerequisites }
+    }
+
+    #[test]
+    fn assembles() {
+        let first = Group { num_req: 2, units: vec![copy(b"fit1045"), copy(b"fit1008")] };
+        let second = Group { num_req: 1, units: vec![copy(b"mat1830")] };
+        let current = unit("fit2004", "Algorithms", vec![first, second]);
+        let parents = [unit("fit3155", "Advanced algorithms", Vec::new())];
+        let map = assemble(&current, &parents);
+
+        assert_eq!(map.nodes.len(), 5);
+        assert_eq!(map.edges.len(), 4);
+        assert!(map.nodes[0].kind == NodeKind::Current && map.nodes[0].label == copy(b"FIT2004"));
+        assert!(map.nodes[0].name == copy(b"Algorithms"));
+        assert!(map.nodes[1].kind == NodeKind::Prerequisite && map.nodes[1].name == copy(b"fit1045"));
+        assert!(map.nodes[4].kind == NodeKind::Parent && map.nodes[4].name == copy(b"Advanced algorithms"));
+        assert!(map.edges[0].id == copy(b"fit1045-fit2004") && map.edges[0].target == copy(b"fit2004"));
+        assert!(map.edges[3].id == copy(b"fit2004-fit3155") && map.edges[3].source == copy(b"fit2004"));
+        assert!(map.edges[3].kind == EdgeKind::ToParent);
+        assert!(map.prerequisite_labels[2] == copy(b" MAT1830"));
+        assert!(map.parent_labels[0] == copy(b" FIT3155"));
+        assert_eq!(map.prerequisite_num_req, 2);
+    }
+
+    #[test]
+    fn needs_a_neighbour() {
+        let alone = unit("fit1045", "Algorithms", Vec::new());
+        assert!(!has_map_data(&alone, &[]));
+        assert!(has_map_data(&alone, &[unit("fit1008", "", Vec::new())]));
+        assert_eq!(assemble(&alone, &[]).prerequisite_num_req, 0);
+        let empty = unit("fit1045", "", vec![Group { num_req: 1, units: Vec::new() }]);
+        assert!(!has_map_data(&empty, &[]));
+    }
+}

@@ -1,0 +1,314 @@
+-- Not checked by any tool yet.
+-- What a reader of the requisites can rely on.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.requisites.specs use
+    Container, Containers, all_codes, all_meetable, all_of, any_of, arrange, box, cut, digits, gather, groups,
+    groups_in, has, insert, is_code, is_digit, join, leads, led, less, more, named_units, no_repeats, none, number,
+    one_group, onto, prohibitions, rising, same, scan, starts, units_among, units_in
+from native.Bool use eqb, leb, ltb
+from native.List use length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+both : (a b : Bool) → a ≡ true → b ≡ true → (a && b) ≡ true
+both a b p q = rw (p, q) refl
+
+left : (a b : Bool) → (a && b) ≡ true → a ≡ true
+left true b h = refl
+left false b h = h
+
+right : (a b : Bool) → (a && b) ≡ true → b ≡ true
+right true b h = h
+right false b h = grind
+
+-- Scanning
+
+pub scan-codes : (skip : ℕ) (text : List ℕ) → all_codes (scan skip text) ≡ true
+scan-codes zero [] = refl
+scan-codes (suc skip) [] = refl
+scan-codes (suc skip) (x ∷ rest) = scan-codes skip rest
+scan-codes zero (x ∷ rest) = go (starts (x ∷ rest)) refl (scan-codes 6 rest) (scan-codes 0 rest)
+  where
+    go : (b : Bool) → starts (x ∷ rest) ≡ b
+        → all_codes (scan 6 rest) ≡ true
+        → all_codes (scan 0 rest) ≡ true
+        → all_codes (cond b (take 7 (x ∷ rest) ∷ scan 6 rest) (scan 0 rest)) ≡ true
+    go true e near far = both (is_code (take 7 (x ∷ rest))) (all_codes (scan 6 rest)) e near
+    go false e near far = far
+
+-- Every scanned code matches the pattern.
+pub named-are-codes : (text : List ℕ) → all_codes (named_units text) ≡ true
+named-are-codes text = scan-codes 0 text
+
+digit-small : (x : ℕ) → is_digit x ≡ true → x - 48 < 10
+digit-small x h = grind
+
+last-digit : (value : ℕ) (text : List ℕ) → value < 100 → digits 1 value text < 1000
+last-digit value [] h = omega
+last-digit value (x ∷ rest) h = go (is_digit x) refl
+  where
+    go : (b : Bool) → is_digit x ≡ b → cond b (value * 10 + (x - 48)) value < 1000
+    go true e = omega (digit-small x e)
+    go false e = omega
+
+two-digits : (value : ℕ) (text : List ℕ) → value < 10 → digits 2 value text < 1000
+two-digits value [] h = omega
+two-digits value (x ∷ rest) h = go (is_digit x) refl
+  where
+    go : (b : Bool) → is_digit x ≡ b → cond b (digits 1 (value * 10 + (x - 48)) rest) value < 1000
+    go true e = last-digit (value * 10 + (x - 48)) rest (omega (digit-small x e))
+    go false e = omega
+
+-- A number has at most three digits.
+pub number-small : (text : List ℕ) → number text < 1000
+number-small [] = omega
+number-small (x ∷ rest) = go (is_digit x) refl (number-small rest)
+  where
+    go : (b : Bool) → is_digit x ≡ b → number rest < 1000
+        → cond b (digits 2 (x - 48) rest) (number rest) < 1000
+    go true e later = two-digits (x - 48) rest (digit-small x e)
+    go false e later = later
+
+-- Splitting a list of units
+
+join-onto : (x : ℕ) (parts : List (List ℕ)) → join (onto x parts) ≡ x ∷ join parts
+join-onto x [] = refl
+join-onto x (part ∷ parts) = refl
+
+onto-some : (x : ℕ) (parts : List (List ℕ)) → 1 ≤ length (onto x parts)
+onto-some x [] = omega
+onto-some x (part ∷ parts) = omega
+
+-- Even an empty text has a part, so a message always lists something.
+pub cut-some : (text : List ℕ) → 1 ≤ length (cut text)
+cut-some [] = omega
+cut-some (x ∷ []) = omega
+cut-some (x ∷ y ∷ rest) = go (eqb x 44 && eqb y 32)
+  where
+    go : (b : Bool) → 1 ≤ length (cond b ([] ∷ cut rest) (onto x (cut (y ∷ rest))))
+    go true = omega
+    go false = onto-some x (cut (y ∷ rest))
+
+led-join : (parts : List (List ℕ)) → 1 ≤ length parts → led parts ≡ 44 ∷ 32 ∷ join parts
+led-join [] h = absurd omega
+led-join (part ∷ parts) h = refl
+
+-- Splitting loses nothing.
+pub join-cut : (text : List ℕ) → join (cut text) ≡ text
+join-cut [] = refl
+join-cut (x ∷ []) = refl
+join-cut (x ∷ y ∷ rest) = go (eqb x 44 && eqb y 32) refl (join-cut rest) (join-cut (y ∷ rest))
+  where
+    go : (b : Bool) → (eqb x 44 && eqb y 32) ≡ b
+        → join (cut rest) ≡ rest
+        → join (cut (y ∷ rest)) ≡ y ∷ rest
+        → join (cond b ([] ∷ cut rest) (onto x (cut (y ∷ rest)))) ≡ x ∷ y ∷ rest
+    go true e near far =
+        let comma : x ≡ 44 = grind in
+        let space : y ≡ 32 = grind in
+        led-join (cut rest) (cut-some rest) ∙ ap (λ t. 44 ∷ 32 ∷ t) near ∙ rw (comma, space) refl
+    go false e near far = join-onto x (cut (y ∷ rest)) ∙ ap (λ t. x ∷ t) far
+
+-- The order on codes
+
+pub same-refl : (c : List ℕ) → same c c ≡ true
+same-refl [] = refl
+same-refl (x ∷ xs) = grind (same-refl xs)
+
+pub same-is : (c d : List ℕ) → same c d ≡ true → c ≡ d
+same-is [] [] h = refl
+same-is [] (y ∷ ys) h = absurd grind
+same-is (x ∷ xs) [] h = absurd grind
+same-is (x ∷ xs) (y ∷ ys) h =
+    let heads : x ≡ y = grind only (left (eqb x y) (same xs ys) h) in
+    let tails : xs ≡ ys = same-is xs ys (right (eqb x y) (same xs ys) h) in
+    rw (heads, tails) refl
+
+pub less-irrefl : (c : List ℕ) → less c c ≡ false
+less-irrefl [] = refl
+less-irrefl (x ∷ xs) = grind (less-irrefl xs)
+
+pub less-trans : (a b c : List ℕ) → less a b ≡ true → less b c ≡ true → less a c ≡ true
+less-trans a [] c p q = absurd grind
+less-trans a (y ∷ ys) [] p q = absurd grind
+less-trans [] (y ∷ ys) (z ∷ zs) p q = refl
+less-trans (x ∷ xs) (y ∷ ys) (z ∷ zs) p q = grind (less-trans xs ys zs)
+
+pub less-total : (c d : List ℕ) → less c d ≡ false → less d c ≡ false → c ≡ d
+less-total [] [] p q = refl
+less-total [] (y ∷ ys) p q = absurd grind
+less-total (x ∷ xs) [] p q = absurd grind
+less-total (x ∷ xs) (y ∷ ys) p q = grind (less-total xs ys)
+
+-- Merging prohibitions
+
+leads-insert : (e c : List ℕ) (ds : List (List ℕ)) → leads e ds ≡ true → less e c ≡ true → leads e (insert c ds) ≡ true
+leads-insert e c [] p q = q
+leads-insert e c (d ∷ ds) p q = go (less d c) (less c d)
+  where
+    go : (a b : Bool) → leads e (cond a (d ∷ insert c ds) (cond b (c ∷ d ∷ ds) (d ∷ ds))) ≡ true
+    go true b = p
+    go false true = q
+    go false false = p
+
+pub rising-insert : (c : List ℕ) (ds : List (List ℕ)) → rising ds ≡ true → rising (insert c ds) ≡ true
+rising-insert c [] h = refl
+rising-insert c (d ∷ ds) h =
+    go (less d c) (less c d) refl refl (rising-insert c ds (right (leads d ds) (rising ds) h))
+  where
+    go : (a b : Bool) → less d c ≡ a → less c d ≡ b
+        → rising (insert c ds) ≡ true
+        → rising (cond a (d ∷ insert c ds) (cond b (c ∷ d ∷ ds) (d ∷ ds))) ≡ true
+    go true b p q ih =
+        both (leads d (insert c ds)) (rising (insert c ds))
+          (leads-insert d c ds (left (leads d ds) (rising ds) h) p) ih
+    go false true p q ih = both (less c d) (rising (d ∷ ds)) q h
+    go false false p q ih = h
+
+gather-rising : (self : List ℕ) (codes into : List (List ℕ)) → rising into ≡ true → rising (gather self codes into) ≡ true
+gather-rising self [] into h = h
+gather-rising self (c ∷ cs) into h =
+    gather-rising self cs (cond (same c self) into (insert c into)) (go (same c self))
+  where
+    go : (b : Bool) → rising (cond b into (insert c into)) ≡ true
+    go true = h
+    go false = rising-insert c into h
+
+-- Merged prohibitions are sorted.
+pub prohibitions-rising : (self : List ℕ) (codes : List (List ℕ)) → rising (prohibitions self codes) ≡ true
+prohibitions-rising self codes = gather-rising self codes [] refl
+
+less-not-same : (c d : List ℕ) → less c d ≡ true → same c d ≡ false
+less-not-same c d h = go (same c d) refl
+  where
+    go : (b : Bool) → same c d ≡ b → b ≡ false
+    go false e = refl
+    go true e =
+        let clash : less c c ≡ true = ap (less c) (same-is c d e) ∙ h in
+        sym clash ∙ less-irrefl c
+
+leads-past : (c d : List ℕ) (ds : List (List ℕ)) → less c d ≡ true → leads d ds ≡ true → leads c ds ≡ true
+leads-past c d [] p q = refl
+leads-past c d (e ∷ ds) p q = less-trans c d e p q
+
+ahead : (c : List ℕ) (ds : List (List ℕ)) → leads c ds ≡ true → rising ds ≡ true → has c ds ≡ false
+ahead c [] p h = refl
+ahead c (d ∷ ds) p h =
+    let later : has c ds ≡ false =
+      ahead c ds (leads-past c d ds p (left (leads d ds) (rising ds) h)) (right (leads d ds) (rising ds) h) in
+    rw (less-not-same c d p, later) refl
+
+rising-once : (ds : List (List ℕ)) → rising ds ≡ true → no_repeats ds ≡ true
+rising-once [] h = refl
+rising-once (d ∷ ds) h =
+    let once : has d ds ≡ false = ahead d ds (left (leads d ds) (rising ds) h) (right (leads d ds) (rising ds) h) in
+    both (not (has d ds)) (no_repeats ds) (ap not once) (rising-once ds (right (leads d ds) (rising ds) h))
+
+-- Merged prohibitions name no unit twice.
+pub prohibitions-once : (self : List ℕ) (codes : List (List ℕ)) → no_repeats (prohibitions self codes) ≡ true
+prohibitions-once self codes = rising-once (prohibitions self codes) (prohibitions-rising self codes)
+
+swap-or : (a b c : Bool) → (a || (b || c)) ≡ (b || (a || c))
+swap-or true true c = refl
+swap-or true false c = refl
+swap-or false b c = refl
+
+twice-or : (a b : Bool) → (a || b) ≡ (a || (a || b))
+twice-or true b = refl
+twice-or false b = refl
+
+pub has-insert : (k c : List ℕ) (ds : List (List ℕ)) → has k (insert c ds) ≡ (same k c || has k ds)
+has-insert k c [] = refl
+has-insert k c (d ∷ ds) = go (less d c) (less c d) refl refl (has-insert k c ds)
+  where
+    go : (a b : Bool) → less d c ≡ a → less c d ≡ b
+        → has k (insert c ds) ≡ (same k c || has k ds)
+        → has k (cond a (d ∷ insert c ds) (cond b (c ∷ d ∷ ds) (d ∷ ds))) ≡ (same k c || (same k d || has k ds))
+    go true b p q ih = ap (λ t. same k d || t) ih ∙ swap-or (same k d) (same k c) (has k ds)
+    go false true p q ih = refl
+    go false false p q ih =
+        twice-or (same k d) (has k ds)
+        ∙ ap (λ t. same k t || (same k d || has k ds)) (less-total d c p q)
+
+same-sym : (c d : List ℕ) → same c d ≡ same d c
+same-sym [] [] = refl
+same-sym [] (y ∷ ys) = refl
+same-sym (x ∷ xs) [] = refl
+same-sym (x ∷ xs) (y ∷ ys) =
+    let heads : eqb x y ≡ eqb y x = grind only () in rw (heads, same-sym xs ys) refl
+
+gather-has : (self k : List ℕ) (codes into : List (List ℕ)) → same k self ≡ false
+    → has k (gather self codes into) ≡ (has k codes || has k into)
+gather-has self k [] into h = refl
+gather-has self k (c ∷ cs) into h =
+    gather-has self k cs (cond (same c self) into (insert c into)) h ∙ go (same c self) refl
+  where
+    go : (b : Bool) → same c self ≡ b
+        → (has k cs || has k (cond b into (insert c into))) ≡ ((same k c || has k cs) || has k into)
+    go true e =
+        let other : same k c ≡ false = ap (same k) (same-is c self e) ∙ h in rw other refl
+    go false e = ap (λ t. has k cs || t) (has-insert k c into) ∙ shuffle (has k cs) (same k c) (has k into)
+      where
+        shuffle : (p q r : Bool) → (p || (q || r)) ≡ ((q || p) || r)
+        shuffle true true r = refl
+        shuffle true false r = refl
+        shuffle false true r = refl
+        shuffle false false r = refl
+
+or-nothing : (b : Bool) → (b || false) ≡ b
+or-nothing true = refl
+or-nothing false = refl
+
+-- Merging keeps every other unit, and adds none.
+pub prohibitions-keep : (self k : List ℕ) (codes : List (List ℕ)) → same k self ≡ false
+    → has k (prohibitions self codes) ≡ has k codes
+prohibitions-keep self k codes h = gather-has self k codes [] h ∙ or-nothing (has k codes)
+
+gather-self : (self : List ℕ) (codes into : List (List ℕ)) → has self into ≡ false
+    → has self (gather self codes into) ≡ false
+gather-self self [] into h = h
+gather-self self (c ∷ cs) into h =
+    gather-self self cs (cond (same c self) into (insert c into)) (go (same c self) refl)
+  where
+    go : (b : Bool) → same c self ≡ b → has self (cond b into (insert c into)) ≡ false
+    go true e = h
+    go false e = has-insert self c into ∙ rw (same-sym self c ∙ e, h) refl
+
+-- A unit never prohibits itself.
+pub prohibitions-self : (self : List ℕ) (codes : List (List ℕ)) → has self (prohibitions self codes) ≡ false
+prohibitions-self self codes = gather-self self codes [] refl
+
+-- The handbook's groups
+
+leb-self : (n : ℕ) → leb n n ≡ true
+leb-self n = grind
+
+any-meetable : (units : List (List ℕ)) → all_meetable (one_group 1 units) ≡ true
+any-meetable [] = refl
+any-meetable (u ∷ us) = grind
+
+all-meetable : (units : List (List ℕ)) → all_meetable (one_group (length units) units) ≡ true
+all-meetable [] = refl
+all-meetable (u ∷ us) = grind
+
+meetable-append : (a b : List (ℕ × List (List ℕ))) → all_meetable a ≡ true → all_meetable b ≡ true
+    → all_meetable (a ++ b) ≡ true
+meetable-append [] b p q = q
+meetable-append (g ∷ gs) b p q =
+    let here = leb 1 g.0 && leb g.0 (length g.1) in
+    both here (all_meetable (gs ++ b)) (left here (all_meetable gs) p)
+      (meetable-append gs b (right here (all_meetable gs) p) q)
+
+-- However the boxes nest, every group can be met: it needs from one to all of its units.
+mutual
+  pub groups-meetable : (c : Container) → all_meetable (groups c) ≡ true
+  groups-meetable (box true items inner) = any-meetable (arrange (units_among items ++ units_in inner) [])
+  groups-meetable (box false items inner) =
+      meetable-append (all_of (units_among items)) (groups_in inner)
+        (all-meetable (arrange (units_among items) [])) (groups-in-meetable inner)
+
+  pub groups-in-meetable : (cs : Containers) → all_meetable (groups_in cs) ≡ true
+  groups-in-meetable none = refl
+  groups-in-meetable (more c cs) =
+      meetable-append (groups c) (groups_in cs) (groups-meetable c) (groups-in-meetable cs)

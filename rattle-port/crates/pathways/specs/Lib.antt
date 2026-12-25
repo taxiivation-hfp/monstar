@@ -1,0 +1,55 @@
+-- Not checked by any tool yet.
+-- What `pathways` promises. Text is a list of bytes. An edge is its id, its source and its target.
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from native.Bool use leb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub mod Laws
+
+abbrev pub raise : ℕ → ℕ
+raise b = cond (leb 97 b && leb b 122) (b - 32) b
+
+abbrev pub upper : List ℕ → List ℕ
+upper [] = []
+upper (x ∷ rest) = raise x ∷ upper rest
+
+abbrev pub sidebar : List ℕ → List ℕ
+sidebar code = 32 ∷ upper code
+
+abbrev pub edge_id : List ℕ → List ℕ → List ℕ
+edge_id source target = source ++ (45 ∷ target)
+
+abbrev pub flat : List (List (List ℕ)) → List (List ℕ)
+flat [] = []
+flat (group ∷ rest) = group ++ flat rest
+
+abbrev pub first_or_zero : List ℕ → ℕ
+first_or_zero [] = 0
+first_or_zero (x ∷ _) = x
+
+-- One entry a node, from what each kind of unit gives
+abbrev pub nodes : List ℕ → List (List ℕ) → List (List ℕ) → List (List ℕ)
+nodes current before after = current ∷ (before ++ after)
+
+abbrev pub into : List ℕ → List (List ℕ) → List (List ℕ × List ℕ × List ℕ)
+into _ [] = []
+into current (code ∷ rest) = (edge_id code current, code, current) ∷ into current rest
+
+abbrev pub out_of : List ℕ → List (List ℕ) → List (List ℕ × List ℕ × List ℕ)
+out_of _ [] = []
+out_of current (code ∷ rest) = (edge_id current code, current, code) ∷ out_of current rest
+
+abbrev pub edges : List ℕ → List (List ℕ) → List (List ℕ) → List (List ℕ × List ℕ × List ℕ)
+edges current before after = into current before ++ out_of current after
+
+abbrev pub some_of {ℓ} : {A : Type ℓ} → List A → Bool
+some_of [] = false
+some_of (_ ∷ _) = true
+
+abbrev pub has_map : List (List ℕ) → List (List ℕ) → Bool
+has_map before after = some_of before || some_of after
+
+abbrev pub Each {ℓ} : {A : Type ℓ} → (A → Type 0) → List A → Type 0
+Each P [] = Unit
+Each P (x ∷ rest) = P x × Each P rest

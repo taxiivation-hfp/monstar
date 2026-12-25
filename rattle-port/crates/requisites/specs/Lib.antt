@@ -1,0 +1,211 @@
+-- Not checked by any tool yet.
+-- What `requisites` promises. Text is a list of bytes, and a unit code is one such list.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from native.Bool use eqb, leb, ltb
+from native.List use length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub mod Laws
+
+abbrev pub is_upper : ℕ → Bool
+is_upper b = leb 65 b && leb b 90
+
+abbrev pub is_digit : ℕ → Bool
+is_digit b = leb 48 b && leb b 57
+
+abbrev pub is_space : ℕ → Bool
+is_space b = eqb b 32 || (leb 9 b && leb b 13)
+
+-- [A-Z]{3}[0-9]{4}, the whole text and its front
+abbrev pub is_code : List ℕ → Bool
+is_code (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ []) =
+    is_upper a && (is_upper b && (is_upper c && (is_digit d && (is_digit e && (is_digit f && is_digit g)))))
+is_code _ = false
+
+abbrev pub starts : List ℕ → Bool
+starts text = is_code (take 7 text)
+
+abbrev pub has_code : List ℕ → Bool
+has_code [] = false
+has_code (x ∷ rest) = starts (x ∷ rest) || has_code rest
+
+-- The codes in a text, after its first `skip` bytes. A match skips the six bytes behind its first.
+abbrev pub scan : ℕ → List ℕ → List (List ℕ)
+scan _ [] = []
+scan (suc skip) (x ∷ rest) = scan skip rest
+scan zero (x ∷ rest) = cond (starts (x ∷ rest)) (take 7 (x ∷ rest) ∷ scan 6 rest) (scan 0 rest)
+
+abbrev pub named_units : List ℕ → List (List ℕ)
+named_units text = scan 0 text
+
+abbrev pub all_codes : List (List ℕ) → Bool
+all_codes [] = true
+all_codes (c ∷ cs) = is_code c && all_codes cs
+
+-- [0-9]{1,3}: reads up to `left` more digits
+abbrev pub digits : ℕ → ℕ → List ℕ → ℕ
+digits zero value _ = value
+digits (suc left) value [] = value
+digits (suc left) value (x ∷ rest) = cond (is_digit x) (digits left (value * 10 + (x - 48)) rest) value
+
+abbrev pub number : List ℕ → ℕ
+number [] = 0
+number (x ∷ rest) = cond (is_digit x) (digits 2 (x - 48) rest) (number rest)
+
+-- The parts of a text around its first colon
+abbrev pub before : List ℕ → List ℕ
+before [] = []
+before (x ∷ rest) = cond (eqb x 58) [] (x ∷ before rest)
+
+abbrev pub after : List ℕ → List ℕ
+after [] = []
+after (x ∷ rest) = cond (eqb x 58) rest (after rest)
+
+-- " or" becomes ","
+abbrev pub replace_or : List ℕ → List ℕ
+replace_or [] = []
+replace_or (x ∷ []) = [ x ]
+replace_or (x ∷ y ∷ []) = [ x, y ]
+replace_or (x ∷ y ∷ z ∷ rest) =
+    cond (eqb x 32 && (eqb y 111 && eqb z 114)) (44 ∷ replace_or rest) (x ∷ replace_or (y ∷ z ∷ rest))
+
+abbrev pub onto : ℕ → List (List ℕ) → List (List ℕ)
+onto x [] = [ [ x ] ]
+onto x (part ∷ parts) = (x ∷ part) ∷ parts
+
+-- The parts between each ", "
+abbrev pub cut : List ℕ → List (List ℕ)
+cut [] = [ [] ]
+cut (x ∷ []) = [ [ x ] ]
+cut (x ∷ y ∷ rest) = cond (eqb x 44 && eqb y 32) ([] ∷ cut rest) (onto x (cut (y ∷ rest)))
+
+-- What `cut` undoes, with a separator before each part
+abbrev pub led : List (List ℕ) → List ℕ
+led [] = []
+led (part ∷ parts) = 44 ∷ 32 ∷ (part ++ led parts)
+
+abbrev pub join : List (List ℕ) → List ℕ
+join [] = []
+join (part ∷ parts) = part ++ led parts
+
+abbrev pub trim_front : List ℕ → List ℕ
+trim_front [] = []
+trim_front (x ∷ rest) = cond (is_space x) (trim_front rest) (x ∷ rest)
+
+abbrev pub unless_blank : ℕ → List ℕ → List ℕ
+unless_blank x [] = cond (is_space x) [] [ x ]
+unless_blank x (y ∷ rest) = x ∷ y ∷ rest
+
+abbrev pub trim_back : List ℕ → List ℕ
+trim_back [] = []
+trim_back (x ∷ rest) = unless_blank x (trim_back rest)
+
+abbrev pub trim : List ℕ → List ℕ
+trim text = trim_back (trim_front text)
+
+abbrev pub trim_all : List (List ℕ) → List (List ℕ)
+trim_all [] = []
+trim_all (part ∷ parts) = trim part ∷ trim_all parts
+
+abbrev pub unit_list : List ℕ → List (List ℕ)
+unit_list text = trim_all (cut (replace_or text))
+
+-- Codes in byte order
+abbrev pub less : List ℕ → List ℕ → Bool
+less _ [] = false
+less [] (_ ∷ _) = true
+less (x ∷ xs) (y ∷ ys) = ltb x y || (eqb x y && less xs ys)
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+abbrev pub has : List ℕ → List (List ℕ) → Bool
+has _ [] = false
+has c (d ∷ ds) = same c d || has c ds
+
+abbrev pub insert : List ℕ → List (List ℕ) → List (List ℕ)
+insert c [] = [ c ]
+insert c (d ∷ ds) = cond (less d c) (d ∷ insert c ds) (cond (less c d) (c ∷ d ∷ ds) (d ∷ ds))
+
+abbrev pub gather : List ℕ → List (List ℕ) → List (List ℕ) → List (List ℕ)
+gather _ [] into = into
+gather self (c ∷ cs) into = gather self cs (cond (same c self) into (insert c into))
+
+-- The codes without the unit itself, as a sorted set
+abbrev pub prohibitions : List ℕ → List (List ℕ) → List (List ℕ)
+prohibitions self codes = gather self codes []
+
+-- Each code is less than the next.
+abbrev pub leads : List ℕ → List (List ℕ) → Bool
+leads _ [] = true
+leads c (d ∷ _) = less c d
+
+abbrev pub rising : List (List ℕ) → Bool
+rising [] = true
+rising (c ∷ cs) = leads c cs && rising cs
+
+abbrev pub no_repeats : List (List ℕ) → Bool
+no_repeats [] = true
+no_repeats (c ∷ cs) = not (has c cs) && no_repeats cs
+
+abbrev pub or_else {ℓ} : {A : Type ℓ} → List A → List A → List A
+or_else [] second = second
+or_else (x ∷ xs) _ = x ∷ xs
+
+-- Sorting that keeps repeats
+abbrev pub place : List ℕ → List (List ℕ) → List (List ℕ)
+place c [] = [ c ]
+place c (d ∷ ds) = cond (less c d) (c ∷ d ∷ ds) (d ∷ place c ds)
+
+abbrev pub arrange : List (List ℕ) → List (List ℕ) → List (List ℕ)
+arrange [] into = into
+arrange (c ∷ cs) into = arrange cs (place c into)
+
+abbrev pub units_among : List (List ℕ) → List (List ℕ)
+units_among [] = []
+units_among (c ∷ cs) = cond (has_code c) (c ∷ units_among cs) (units_among cs)
+
+-- The handbook's nested boxes. No clause in src/ names what follows: it only models `requisite_groups`.
+mutual
+  pub data Container : Type 0 where
+    box : (any : Bool) → (items : List (List ℕ)) → (inner : Containers) → Container
+
+  pub data Containers : Type 0 where
+    none : Containers
+    more : Container → Containers → Containers
+
+abbrev mutual
+  pub units_of : Container → List (List ℕ)
+  units_of (box _ items inner) = units_among items ++ units_in inner
+
+  pub units_in : Containers → List (List ℕ)
+  units_in none = []
+  units_in (more c cs) = units_of c ++ units_in cs
+
+abbrev pub one_group : ℕ → List (List ℕ) → List (ℕ × List (List ℕ))
+one_group _ [] = []
+one_group needed (u ∷ us) = [ (needed, u ∷ us) ]
+
+abbrev pub any_of : List (List ℕ) → List (ℕ × List (List ℕ))
+any_of units = one_group 1 (arrange units [])
+
+abbrev pub all_of : List (List ℕ) → List (ℕ × List (List ℕ))
+all_of units = one_group (length (arrange units [])) (arrange units [])
+
+abbrev mutual
+  pub groups : Container → List (ℕ × List (List ℕ))
+  groups (box true items inner) = any_of (units_among items ++ units_in inner)
+  groups (box false items inner) = all_of (units_among items) ++ groups_in inner
+
+  pub groups_in : Containers → List (ℕ × List (List ℕ))
+  groups_in none = []
+  groups_in (more c cs) = groups c ++ groups_in cs
+
+-- Every group asks for at least one unit, and for no more than it lists.
+abbrev pub all_meetable : List (ℕ × List (List ℕ)) → Bool
+all_meetable [] = true
+all_meetable (g ∷ gs) = (leb 1 g.0 && leb g.0 (length g.1)) && all_meetable gs
