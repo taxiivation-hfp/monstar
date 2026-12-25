@@ -38,7 +38,6 @@ import { SeoService } from '@shared/seo.service';
 
 @Component({
   selector: 'app-home',
-  standalone: true,
   imports: [
     CarouselModule,
     UnitCardComponent,

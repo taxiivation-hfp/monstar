@@ -39,7 +39,6 @@ let openedUnit: string | undefined;
 
 @Component({
   selector: 'app-unit-list',
-  standalone: true,
   imports: [
     UnitCardComponent,
     ButtonModule,

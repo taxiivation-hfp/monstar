@@ -26,7 +26,6 @@ interface RailLink {
 
 @Component({
   selector: 'app-navbar',
-  standalone: true,
   imports: [
     RouterLink,
     RippleModule,

@@ -9,7 +9,6 @@ import { SkeletonModule } from 'primeng/skeleton';
 
 @Component({
   selector: 'app-ai-overview',
-  standalone: true,
   imports: [CardModule, SkeletonModule],
   templateUrl: './ai-overview.component.html',
   styleUrl: './ai-overview.component.scss',

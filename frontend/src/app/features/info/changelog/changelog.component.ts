@@ -5,7 +5,6 @@ import { ChangelogData, ChangelogEntry, ChangelogYear } from './changelog';
 
 @Component({
   selector: 'app-changelog',
-  standalone: true,
   imports: [SkeletonModule],
   templateUrl: './changelog.component.html',
   styleUrl: './changelog.component.scss',

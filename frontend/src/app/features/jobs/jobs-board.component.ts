@@ -34,7 +34,6 @@ import { buildOrgLogoMap } from './string-similarity';
 
 @Component({
   selector: 'app-jobs-board',
-  standalone: true,
   imports: [
     CommonModule,
     FormsModule,

@@ -25,7 +25,6 @@ interface State {
 
 @Component({
   selector: 'app-auth',
-  standalone: true,
   imports: [
     AuthGoogleButtonComponent,
     DividerModule,

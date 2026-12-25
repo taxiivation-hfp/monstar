@@ -8,7 +8,6 @@ import { NotificationCardComponent } from '../notification-card/notification-car
 
 @Component({
   selector: 'app-notifications-popup',
-  standalone: true,
   imports: [NotificationCardComponent],
   templateUrl: './notifications-popup.component.html',
   styleUrl: './notifications-popup.component.scss',

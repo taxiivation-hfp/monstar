@@ -16,7 +16,6 @@ import { ButtonModule } from 'primeng/button';
 
 @Component({
   selector: 'app-auth-google-button',
-  standalone: true,
   imports: [ButtonModule],
   templateUrl: './auth-google-button.component.html',
   styleUrl: './auth-google-button.component.scss',

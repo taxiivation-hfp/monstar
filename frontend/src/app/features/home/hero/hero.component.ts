@@ -12,7 +12,6 @@ import { ShinyMonstarTitleComponent } from '../shiny-monstar-title/shiny-monstar
 
 @Component({
   selector: 'app-hero',
-  standalone: true,
   imports: [ButtonModule, ShinyMonstarTitleComponent],
   animations: [
     // * Animation for subheader text fade in/out

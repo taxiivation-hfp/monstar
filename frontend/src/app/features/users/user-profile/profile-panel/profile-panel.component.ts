@@ -18,7 +18,6 @@ import { State } from '../user-profile.state';
 
 @Component({
   selector: 'app-profile-panel',
-  standalone: true,
   imports: [LogoutButtonComponent, DeleteAccountButtonComponent],
   templateUrl: './profile-panel.component.html',
   styleUrl: './profile-panel.component.scss',

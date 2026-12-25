@@ -3,7 +3,6 @@ import { Component, EventEmitter, Input, OnInit, Output } from '@angular/core';
 
 @Component({
   selector: 'app-rating',
-  standalone: true,
   imports: [CommonModule],
   templateUrl: './rating.component.html',
   styleUrl: './rating.component.scss',

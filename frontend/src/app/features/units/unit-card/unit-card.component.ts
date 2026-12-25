@@ -20,7 +20,6 @@ import { TruncatePipe } from './truncate.pipe';
 
 @Component({
   selector: 'app-unit-card',
-  standalone: true,
   imports: [
     CardModule,
     UpperCasePipe,

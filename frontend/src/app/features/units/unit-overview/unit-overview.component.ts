@@ -58,7 +58,6 @@ import { unitJsonLd } from './unit-json-ld';
 
 @Component({
   selector: 'app-unit-overview',
-  standalone: true,
   imports: [
     ReviewCardComponent,
     UnitReviewHeaderComponent,

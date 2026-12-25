@@ -5,7 +5,6 @@ import { CardModule } from 'primeng/card';
 
 @Component({
   selector: 'app-not-found',
-  standalone: true,
   imports: [CardModule, ButtonModule, RouterLink],
   templateUrl: './not-found.component.html',
   styleUrl: './not-found.component.scss',

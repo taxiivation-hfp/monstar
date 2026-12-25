@@ -40,7 +40,6 @@ import { WriteReviewUnitComponent } from '../write-review-unit/write-review-unit
 
 @Component({
   selector: 'app-review-card',
-  standalone: true,
   imports: [
     CommonModule,
     ConfirmPopupModule,

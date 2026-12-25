@@ -26,7 +26,6 @@ import { State } from './user-profile.state';
 
 @Component({
   selector: 'app-user-profile',
-  standalone: true,
   imports: [
     AsyncPipe,
     ProfilePanelComponent,

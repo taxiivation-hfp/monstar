@@ -24,7 +24,6 @@ export const maskProfileUrl = (event: BeforeSendEvent): BeforeSendEvent => ({
 
 @Component({
   selector: 'app-root',
-  standalone: true,
   imports: [
     RouterOutlet,
     NavbarComponent,
@@ -33,7 +32,7 @@ export const maskProfileUrl = (event: BeforeSendEvent): BeforeSendEvent => ({
   ],
   providers: [MessageService],
   templateUrl: './app.component.html',
-  styleUrls: ['./app.component.scss'], // Fixed the typo from 'styleUrl' to 'styleUrls'
+  styleUrls: ['./app.component.scss'],
 })
 export class AppComponent implements OnInit {
   title = 'frontend';

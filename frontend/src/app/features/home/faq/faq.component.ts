@@ -5,7 +5,6 @@ import { ButtonModule } from 'primeng/button';
 
 @Component({
   selector: 'app-faq',
-  standalone: true,
   imports: [AccordionModule, ButtonModule],
   templateUrl: './faq.component.html',
   styleUrl: './faq.component.scss',

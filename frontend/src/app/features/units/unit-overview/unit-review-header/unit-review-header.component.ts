@@ -33,7 +33,6 @@ import { WriteReviewUnitComponent } from '@features/reviews/write-review-unit/wr
 
 @Component({
   selector: 'app-unit-review-header',
-  standalone: true,
   imports: [
     CommonModule,
     ButtonModule,

@@ -26,7 +26,6 @@ import { RatingComponent } from '../rating/rating.component';
 
 @Component({
   selector: 'app-write-review-unit',
-  standalone: true,
   imports: [
     CommonModule,
     FormsModule,

@@ -25,7 +25,6 @@ import { GetUnitService } from '../get-unit.service';
 
 @Component({
   selector: 'app-unit-map',
-  standalone: true,
   imports: [
     NgxGraphModule,
     ButtonModule,
