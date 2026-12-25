@@ -38,6 +38,9 @@ export class GradeStore {
   /** False when the browser refused to save, such as with storage blocked. */
   readonly saved = signal(true);
 
+  /** True when part of the saved record could not be read. */
+  readonly damaged = signal(false);
+
   private readonly before = signal<GradeRecord | null>(null);
   readonly canUndo = computed(() => this.before() !== null);
 
@@ -119,6 +122,7 @@ export class GradeStore {
 
   clear() {
     this.replace(EMPTY_RECORD);
+    this.damaged.set(false);
   }
 
   /** Deletes the record of a deleted account, which nobody could open again. */
@@ -164,6 +168,7 @@ export class GradeStore {
   }
 
   private load() {
+    this.damaged.set(false);
     const own = this.userId() && this.read(keyOf(this.userId()));
     this.before.set(null);
     this.owned.set(!!own);
@@ -187,6 +192,11 @@ export class GradeStore {
     } catch {
       if (!json) return null;
       this.write(unreadable(key), json);
+      this.damaged.set(true);
+    }
+    try {
+      return parseRecord(json, true);
+    } catch {
       return EMPTY_RECORD;
     }
   }
