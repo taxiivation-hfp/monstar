@@ -78,6 +78,16 @@ class NotificationRepository {
   static async deleteByIds(notificationIds: Id[]) {
     return await Notification.deleteMany({ _id: { $in: notificationIds } });
   }
+
+  /**
+   * Delete those of the given notifications that belong to the user
+   */
+  static async deleteManyByUser(notificationIds: Id[], userId: Id) {
+    return await Notification.deleteMany({
+      _id: { $in: notificationIds },
+      user: userId,
+    });
+  }
 }
 
 export default NotificationRepository;
