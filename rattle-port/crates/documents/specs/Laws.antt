@@ -270,11 +270,11 @@ mutual
   led-back nil true keys held items rest f u room named ok fit size =
       end-full true held items f u rest
         ∙ (λ i. run 0 (5, (put (branch true
-              ((sym (append-nil held) ∙ ap (held ++◌) (sym (no-keys keys named))) i) (trees (append-nil items (~ i)))) f, u)) rest)
+              ((sym (append-nil held) ∙ ap (held ++◌) (sym (no-keys keys named))) i) (trees (sym (append-nil items) i))) f, u)) rest)
   led-back nil false keys held items rest f u room named ok fit size =
       end-full false held items f u rest
         ∙ (λ i. run 0 (5, (put (branch false
-              ((sym (append-nil held) ∙ ap (held ++◌) (sym (no-keys keys named))) i) (trees (append-nil items (~ i)))) f, u)) rest)
+              ((sym (append-nil held) ∙ ap (held ++◌) (sym (no-keys keys named))) i) (trees (sym (append-nil items) i))) f, u)) rest)
   led-back (more t ts) false (k ∷ keys) held items rest f u room named ok fit size =
       let e = (eqb-eq-true_iff (length (k ∷ keys)) 0).0 named in absurd (omega e)
   led-back (more t ts) false [] held items rest f u room named ok fit size =
