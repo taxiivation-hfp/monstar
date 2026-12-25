@@ -36,8 +36,8 @@ jobs:
           curl -fsSLO "$base/$archive"
           curl -fsSL -o SHA256SUMS.txt "$base/SHA256SUMS.txt"
           grep "  $archive\$" SHA256SUMS.txt | sha256sum -c -
-          mkdir blood && tar -xzf "$archive" -C blood
-          bin=$(dirname "$(find "$PWD/blood" -type f -name blood -path '*bin*' | head -1)")
+          mkdir toolchain && tar -xzf "$archive" -C toolchain
+          bin=$(dirname "$(find "$PWD/toolchain" -type f -name blood -perm -u+x | head -1)")
           echo "$bin" >> "$GITHUB_PATH"
           "$bin/blood" --version
           clang --version | head -1
