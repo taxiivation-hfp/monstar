@@ -8,6 +8,10 @@
   // Increasing the size of the whole review card when the user hovers over it.
   &:hover {
     transform: scale(1.02);
+
+    .top-right-button {
+      opacity: 1 !important;
+    }
   }
 
   // On touch devices, always show the delete button since hover never fires
@@ -45,6 +49,8 @@
       right: 1rem;
       cursor: pointer;
       z-index: 10;
+      opacity: 0;
+      transition: opacity 300ms ease-in-out;
 
       i {
         font-size: 1.5rem;

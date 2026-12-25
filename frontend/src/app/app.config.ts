@@ -4,7 +4,6 @@ import {
   ApplicationConfig,
   provideZoneChangeDetection,
 } from '@angular/core';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import {
   PreloadAllModules,
   provideRouter,
@@ -45,7 +44,6 @@ export const appConfig: ApplicationConfig = {
       withPreloading(PreloadAllModules)
     ),
     provideHttpClient(withInterceptors([csrfInterceptor, authInterceptor])),
-    provideAnimations(),
     providePrimeNG({
       ripple: true,
       theme: {

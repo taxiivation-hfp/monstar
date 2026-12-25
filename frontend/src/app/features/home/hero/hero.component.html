@@ -5,7 +5,10 @@
 
     <!-- Description -->
     <div class="subheader-container">
-      <p class="prevent-select" [@fadeInOut]="subheaderState">
+      <p
+        class="subheader prevent-select"
+        [class.out]="subheaderState === 'out'"
+      >
         {{ subheaders[subheaderCurrentIndex] }}
       </p>
     </div>

@@ -1,10 +1,3 @@
-import {
-  animate,
-  state,
-  style,
-  transition,
-  trigger,
-} from '@angular/animations';
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
@@ -13,15 +6,6 @@ import { ShinyMonstarTitleComponent } from '../shiny-monstar-title/shiny-monstar
 @Component({
   selector: 'app-hero',
   imports: [ButtonModule, ShinyMonstarTitleComponent],
-  animations: [
-    // * Animation for subheader text fade in/out
-    trigger('fadeInOut', [
-      state('in', style({ opacity: 1 })),
-      state('out', style({ opacity: 0 })),
-      transition('in => out', animate('500ms ease-out')),
-      transition('out => in', animate('500ms ease-in')),
-    ]),
-  ],
   templateUrl: './hero.component.html',
   styleUrl: './hero.component.scss',
 })

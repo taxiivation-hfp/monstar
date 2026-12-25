@@ -56,6 +56,15 @@
     }
   }
 
+  .subheader {
+    transition: opacity 500ms ease-in;
+
+    &.out {
+      opacity: 0;
+      transition-timing-function: ease-out;
+    }
+  }
+
   .hero-content {
     max-width: 800px;
     position: relative;

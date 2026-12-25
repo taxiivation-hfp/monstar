@@ -44,8 +44,6 @@
     [class.mt-5]="variant !== 'profile'"
     [class.compact]="variant === 'compact'"
     [class.profile]="variant === 'profile'"
-    (mouseenter)="deleteButtonState = 'visible'"
-    (mouseleave)="deleteButtonState = 'hidden'"
   >
     <div class="review-card position-relative">
       <!-- Button for deletion/modification (shown in top right of review card) -->
@@ -55,7 +53,6 @@
           type="button"
           class="top-right-button border-0 bg-transparent p-0"
           aria-label="Review options"
-          [@fadeInOut]="deleteButtonState"
           (click)="menu.toggle($event)"
         >
           <i class="pi pi-ellipsis-v"></i>

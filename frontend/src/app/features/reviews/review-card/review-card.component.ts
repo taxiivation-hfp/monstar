@@ -1,10 +1,3 @@
-import {
-  animate,
-  state,
-  style,
-  transition,
-  trigger,
-} from '@angular/animations';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import {
@@ -55,24 +48,6 @@ import { WriteReviewUnitComponent } from '../write-review-unit/write-review-unit
   providers: [ConfirmationService],
   templateUrl: './review-card.component.html',
   styleUrl: './review-card.component.scss',
-  animations: [
-    // Fade in out animation for delete button
-    trigger('fadeInOut', [
-      state(
-        'hidden',
-        style({
-          opacity: 0,
-        })
-      ),
-      state(
-        'visible',
-        style({
-          opacity: 1,
-        })
-      ),
-      transition('hidden <=> visible', animate('300ms ease-in-out')),
-    ]),
-  ],
 })
 export class ReviewCardComponent implements OnInit {
   Math = Math;
@@ -116,9 +91,6 @@ export class ReviewCardComponent implements OnInit {
   disliked: boolean = false;
   hoveringDislike: boolean = false;
   dislikes: number = 0;
-
-  // Delete button visibility state
-  deleteButtonState: 'visible' | 'hidden' = 'hidden';
 
   defaultProfileImg =
     'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSWwfGUCDwrZZK12xVpCOqngxSpn0BDpq6ewQ&s';
