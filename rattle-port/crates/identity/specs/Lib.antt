@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 -- What `identity` promises. Text is a list of bytes: 46 is `.` and 64 is `@`.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌
 from native.Bool use eqb, leb, ltb

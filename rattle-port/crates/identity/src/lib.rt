@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! Rules on emails, usernames, tokens and accounts, from `user.service.ts`, `token.service.ts` and
 //! `user.model.ts`. Signing, hashing and random tokens aren't here, as Rattle has no cryptography.
 //!

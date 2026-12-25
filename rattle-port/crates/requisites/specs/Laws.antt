@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 -- What a reader of the requisites can rely on.
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.requisites.specs use

@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! `notification.repository.ts`
 
 use crate::Db;

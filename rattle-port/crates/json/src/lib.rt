@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 #![dialect(Rust)]
 //! JSON, which the original gets from JavaScript: `JSON.parse` and `JSON.stringify`.
 //!

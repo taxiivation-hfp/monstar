@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! The graph behind a unit's map, from `get-unit.service.ts` (`assembleUnitMap`, `hasMapData`)
 //! and `unit-map.model.ts`. The layout, which dagre and d3 do, isn't here.
 //!

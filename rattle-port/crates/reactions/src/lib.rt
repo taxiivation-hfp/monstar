@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! The rules of `review.service.ts` that need no database: `toggleReaction`, the limit of
 //! `fetchMostLiked`, who may edit a review, and which fields `updateReview` takes.
 

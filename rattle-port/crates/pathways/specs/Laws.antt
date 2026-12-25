@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 -- What the map's drawing can rely on.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from Rattle.pathways.specs use Each, edges, flat, has_map, into, nodes, out_of, raise, some_of, upper

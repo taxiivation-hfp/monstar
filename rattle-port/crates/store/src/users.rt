@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! `user.repository.ts`, and the `save` hook of `user.model.ts`. The hook that cleans up after a
 //! deleted user is in `services::users`, since it also deletes a picture.
 //!

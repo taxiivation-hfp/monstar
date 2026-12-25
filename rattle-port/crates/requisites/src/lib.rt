@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! Unit requisites, from `process/process_units.go` (MonPlan's messages, and merging) and
 //! `format/format_units.go` (the handbook's containers).
 //!

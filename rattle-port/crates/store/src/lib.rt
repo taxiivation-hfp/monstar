@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 #![dialect(Rust)]
 //! The database, from `mongodb.ts`, the hooks of `*.model.ts` and `*.repository.ts`: vectors in
 //! memory in place of MongoDB, with one module for each collection.

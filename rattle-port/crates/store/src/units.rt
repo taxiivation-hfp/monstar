@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! `unit.repository.ts`, `unit.filterHelpers.ts` and `unit.sortOptions.ts`.
 //!
 //! The filter and the order are those of `crates/catalogue`, which has them with a contract.

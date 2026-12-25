@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 #![dialect(Rust)]
 //! Cuts the handbook's pages down to what is used, from the `format` package.
 //!

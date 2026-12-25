@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 -- What `pathways` promises. Text is a list of bytes. An edge is its id, its source and its target.
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
 from native.Bool use leb

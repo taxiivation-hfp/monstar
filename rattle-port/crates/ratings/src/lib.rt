@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! Rating arithmetic, from `review.service.ts` (`_recalculateUnitAverages`), `review.model.ts`
 //! and `rating.component.ts`.
 //!

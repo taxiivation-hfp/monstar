@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! Lists of unit codes in byte order, for `sort.Strings` and Go's map used as a set.
 
 use crate::scan::{Code, copy};

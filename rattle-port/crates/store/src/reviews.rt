@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! `review.repository.ts`, and the `save` hook of `review.model.ts`.
 
 use crate::Db;

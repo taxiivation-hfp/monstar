@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 -- What `reactions` promises, over tuples of flags and counts and over lists of bytes.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from Prim.Native.String use String

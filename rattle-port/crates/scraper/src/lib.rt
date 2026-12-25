@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 #![dialect(Rust)]
 //! The Monash handbook scraper, from `backend/scrapers/unit`. This file is its `main.go`.
 //!

@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.identity.specs use
     access_expiry, default_username, exactly, is_blank, is_digit, is_letter, is_live, is_space,

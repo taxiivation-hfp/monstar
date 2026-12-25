@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! The Mongo models (`*.model.ts`) as structs. Ids are numbers from a counter, and times are milliseconds since 1970.
 
 pub type Id = u64;

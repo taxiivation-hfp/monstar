@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 #![dialect(Rust)]
 //! Combines MonPlan's answers with the formatted handbook, from `process/process_units.go`.
 //!

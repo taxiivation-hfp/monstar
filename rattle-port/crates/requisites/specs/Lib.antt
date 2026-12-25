@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 -- What `requisites` promises. Text is a list of bytes, and a unit code is one such list.
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
 from native.Bool use eqb, leb, ltb

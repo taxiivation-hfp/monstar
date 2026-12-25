@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 -- What a reader of the reviews page relies on.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from Prim.Native.String use String

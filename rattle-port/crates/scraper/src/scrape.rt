@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 #![dialect(Rust)]
 //! The workers that fetch pages and MonPlan's answers: the second half of `scrape/handbook.go`, and
 //! `scrape/requisites.go`.

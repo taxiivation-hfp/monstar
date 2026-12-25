@@ -1,4 +1,3 @@
-// Not checked by any tool yet.
 //! The regexes and string calls of `process_units.go`, as scanners over bytes.
 
 pub type Code = Vec<u8>;

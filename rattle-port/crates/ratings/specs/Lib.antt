@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 -- What `ratings` promises, over natural numbers and lists.
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
 from native.Bool use eqb, leb

@@ -1,4 +1,3 @@
--- Not checked by any tool yet.
 -- The claims behind the clauses that say more than "it computes the spec".
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.ratings.specs use all_valid, average, click, is_valid, star, sum
