@@ -62,11 +62,7 @@ pub fn thousands(number: usize) -> String {
 
 /// `3 reviews`, `1 review` or `No reviews`
 pub fn review_count(count: usize) -> String {
-    match count {
-        0 => "No reviews".to_string(),
-        1 => "1 review".to_string(),
-        _ => format!("{} reviews", count),
-    }
+    catalogue::reviews_text(count as u64)
 }
 
 /// Five stars for an average. Any fraction shows a half star, as in the original.
@@ -88,14 +84,14 @@ pub fn stars(rating: f64) -> String {
 /// Five circles for a rating in half stars (`rating-circles.component.html`).
 pub fn circles(half_stars: u8) -> String {
     let mut shown = String::new();
-    for circle in 1..=5u8 {
-        shown.push(if half_stars >= circle * 2 {
-            '\u{25cf}'
-        } else if half_stars + 1 == circle * 2 {
-            '\u{25d0}'
-        } else {
-            '\u{25cb}'
+    let mut circle = 0u8;
+    while circle < 5 {
+        shown.push(match ratings::star(half_stars, circle) {
+            2 => '\u{25cf}',
+            1 => '\u{25d0}',
+            _ => '\u{25cb}',
         });
+        circle += 1;
     }
     let value = short_decimal(half_stars as f64 / 2.0);
     format!("<span class=\"circles\" role=\"img\" aria-label=\"{} out of 5\">{}</span>", value, shown)

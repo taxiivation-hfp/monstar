@@ -16,13 +16,8 @@ pub fn tag_name(tag: UnitTag) -> &'static str {
 
 /// What a unit without offerings shows in place of its teaching periods.
 pub fn no_offerings_label(unit: &Unit) -> String {
-    if unit.discontinued {
-        return "Discontinued".to_string();
-    }
-    match unit.handbook_year {
-        Some(year) => format!("No Offerings in {}", year),
-        None => "No Offerings".to_string(),
-    }
+    // A year of 0 is an unknown one.
+    catalogue::no_offerings_label(unit.discontinued, unit.handbook_year.unwrap_or(0) as u64)
 }
 
 /// Each location once, shortest first, then by name.
