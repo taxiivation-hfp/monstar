@@ -259,15 +259,15 @@ pub fn requisite_groups(container: &Container) -> Vec<Group>
 #[total]
 pub fn handbook_requisites(boxes: &[RuleBox]) -> Handbook
     ensures prohibited {
-        result.prohibitions ≡ specs.banned (map (λ (b : types.RuleBox ℕ (List specs.Container)). (b.kind, b.containers)) boxes.now)
+        result.prohibitions ≡ specs.banned (map (λ (b : types.RuleBox ℕ specs.Container). (b.kind, b.containers)) boxes.now)
     }
     ensures before {
         map (λ (g : types.Group). (g.num_req, g.units)) result.prerequisites
-        ≡ specs.asked 1 (map (λ (b : types.RuleBox ℕ (List specs.Container)). (b.kind, b.containers)) boxes.now)
+        ≡ specs.asked 1 (map (λ (b : types.RuleBox ℕ specs.Container). (b.kind, b.containers)) boxes.now)
     }
     ensures beside {
         map (λ (g : types.Group). (g.num_req, g.units)) result.corequisites
-        ≡ specs.asked 2 (map (λ (b : types.RuleBox ℕ (List specs.Container)). (b.kind, b.containers)) boxes.now)
+        ≡ specs.asked 2 (map (λ (b : types.RuleBox ℕ specs.Container). (b.kind, b.containers)) boxes.now)
     }
 {
     let mut prohibitions = Vec::new();
