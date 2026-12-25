@@ -5,6 +5,8 @@ const A = 'backend/src/domains/academics/';
 const I = 'backend/src/domains/identity/';
 const U = 'frontend/src/app/features/users/user.service.ts';
 const M = {
+  'user-keeps-like': [A + 'reviews/review.service.ts', /(\/\/ if previously liked, remove like\s+operations\.push\(ReviewRepository\.decrementLikes\(reviewId\)\);\s+)operations\.push\(UserRepository\.removeLikedReview\(userId, reviewId\)\);/, '$1'],
+  'user-dislike-not-stored': [A + 'reviews/review.service.ts', 'operations.push(UserRepository.addDislikedReview(userId, reviewId));', ''],
   'like-not-removed': [A + 'reviews/review.service.ts', /(\/\/ if previously liked, remove like\s+)operations\.push\(ReviewRepository\.decrementLikes\(reviewId\)\);/, '$1'],
   'popular-empty': [A + 'units/unit.repository.ts', '{ $sort: { reviewCount: -1 } },', '{ $match: { reviewCount: -1 } },'],
   'popular-least-first': [A + 'units/unit.repository.ts', '{ $sort: { reviewCount: -1 } },', '{ $sort: { reviewCount: 1 } },'],

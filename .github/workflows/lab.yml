@@ -12,7 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { m: clear-session-keeps-user, ref: c1773fc, f: auth.interceptor.spec.ts }
+          - { m: like-not-removed, ref: origin/fix/tests-backend, f: academics/reviews/review.service.test.ts, t: 'like and then dislike' }
+          - { m: user-keeps-like, ref: origin/fix/tests-backend, f: academics/reviews/review.service.test.ts, t: 'like and then dislike' }
+          - { m: user-dislike-not-stored, ref: origin/fix/tests-backend, f: academics/reviews/review.service.test.ts, t: 'like and then dislike' }
+          - { m: validate-swallows-error, ref: origin/fix/tests-frontend, f: user.service.spec.ts }
     env:
       SPEC: ${{ matrix.t && format('backend/src/domains/{0}', matrix.f) || format('frontend/src/app/features/users/{0}', matrix.f) }}
       PKG: ${{ matrix.t && 'backend' || 'frontend' }}
