@@ -1,0 +1,67 @@
+name: Weak tests lab
+on:
+  push:
+    branches: [fix/tests-lab]
+permissions:
+  contents: read
+jobs:
+  merged:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [frontend, backend]
+    defaults: { run: { working-directory: '${{ matrix.package }}' } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: '${{ matrix.package }}/package-lock.json' }
+      - run: npm ci --no-audit
+      - run: npm test ${{ matrix.package == 'frontend' && '-- --watch=false --browsers=ChromeHeadless' || '' }}
+  mutation:
+    runs-on: ubuntu-latest
+    name: ${{ matrix.m }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { m: like-not-removed, ref: fix/tests-backend, f: academics/reviews/review.service.test.ts, t: 'like and then dislike' }
+          - { m: popular-empty, ref: fix/tests-backend, f: academics/units/units.v2.api.test.ts, t: 'returns up to 10' }
+          - { m: popular-least-first, ref: fix/tests-backend, f: academics/units/units.v2.api.test.ts, t: 'returns up to 10' }
+          - { m: update-wrong-value, ref: fix/tests-backend, f: academics/units/unit.service.test.ts, t: 'should return a updated unit' }
+          - { m: update-extra-field, ref: fix/tests-backend, f: academics/units/unit.service.test.ts, t: 'should return a updated unit' }
+          - { m: update-not-stored, ref: fix/tests-backend, f: academics/units/unit.service.test.ts, t: 'should return a updated unit' }
+          - { m: notifications-of-everyone, ref: fix/tests-backend, f: identity/notifications/notifications.routes.test.ts, t: 'returns the notifications array' }
+          - { m: notifications-empty, ref: fix/tests-backend, f: identity/notifications/notifications.routes.test.ts, t: 'returns the notifications array' }
+          - { m: required-by-never-matches, ref: fix/unit-card-payload, f: academics/units/units.v2.api.test.ts, t: 'required-by' }
+          - { m: logout-keeps-cookie, ref: fix/session-refresh, f: identity/users/users.routes.test.ts, t: 'logout' }
+          - { m: logout-keeps-token, ref: fix/session-refresh, f: identity/users/users.routes.test.ts, t: 'logout' }
+          - { m: validate-swallows-error, ref: fix/tests-frontend, f: user.service.spec.ts }
+          - { m: clear-session-keeps-user, ref: fix/session-refresh, f: auth.interceptor.spec.ts }
+    env:
+      SPEC: ${{ matrix.t && format('backend/src/domains/{0}', matrix.f) || format('frontend/src/app/features/users/{0}', matrix.f) }}
+      PKG: ${{ matrix.t && 'backend' || 'frontend' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: |
+          git worktree add -q --detach ../w origin/${{ matrix.ref }}
+          cd ../w/$PKG && npm ci --no-audit
+      - name: Compare old and new test on the broken code
+        run: |
+          cd ../w
+          run() {
+            if [ $PKG = backend ]; then (cd backend && npx vitest run "${SPEC#backend/}" -t "${{ matrix.t }}")
+            else (cd frontend && npx ng test --watch=false --browsers=ChromeHeadless --include="**/${{ matrix.f }}"); fi
+          }
+          set +e
+          echo "=== CONTROL new test, code intact"; run; control=$?
+          node $GITHUB_WORKSPACE/lab/mutate.mjs ${{ matrix.m }} . || exit 1
+          git diff
+          echo "=== NEW test, code broken"; run; new=$?
+          git show origin/main:$SPEC > $SPEC
+          echo "=== OLD test, code broken"; run; old=$?
+          echo "RESULT ${{ matrix.m }}: control=$control old=$old new=$new"
+          [ $control = 0 ] && [ $old = 0 ] && [ $new != 0 ]
