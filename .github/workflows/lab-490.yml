@@ -1,0 +1,32 @@
+name: Lab 490
+on:
+  push:
+    branches: [fix/490-lab]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: main, ref: ebade7e739e8bb9e119514bc2b9d72a586e417c9 }
+          - { label: fix, ref: a4b1e333c29918d96cffcfd01db2f807c225373c }
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: lab }
+      - uses: actions/checkout@v7
+        with: { path: app, ref: '${{ matrix.ref }}' }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/frontend/package-lock.json }
+      - run: npm ci && npm run build
+        working-directory: app/frontend
+      - run: npm init -y && npm i playwright-core && npx playwright-core install --with-deps chromium-headless-shell
+        working-directory: lab/.lab
+      - run: node run.mjs ../../app/frontend/dist/frontend/browser ${{ matrix.label }}
+        working-directory: lab/.lab
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: '${{ matrix.label }}', path: lab/.lab/*.png, include-hidden-files: true }
