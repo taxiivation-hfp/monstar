@@ -135,6 +135,8 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
           })
         );
     }),
+    // A late 404 must not replace the page the visitor has moved on to
+    takeUntilDestroyed(this.destroyRef),
     shareReplay(1)
   );
 
@@ -252,7 +254,7 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
           this.messageService.add({
             severity: 'error',
             summary: 'Review not posted',
-            detail: 'Something went wrong. Your text is still in the form',
+            detail: 'Something went wrong. Please try again',
           }),
       });
   }
@@ -276,7 +278,7 @@ export class UnitOverviewComponent implements OnInit, AfterViewInit, OnDestroy {
           this.messageService.add({
             severity: 'error',
             summary: 'Review not saved',
-            detail: 'Something went wrong. Your text is still in the form',
+            detail: 'Something went wrong. Please try again',
           }),
       });
   }
