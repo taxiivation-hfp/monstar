@@ -24,10 +24,11 @@ env:
   WORK: /home/runner/work-port
   RUSTUP_HOME: /home/runner/rust/rustup
   CARGO_HOME: /home/runner/rust/cargo
+  ORIGINAL: 86cfb2b348e965ff5e96db2b721eac292416d594 # the commit of wiredmonash/monstar that the port is compared with
   RESUME: "51805213449" # the run whose state-bootstrap has the compiler
   BAZEL_FROM: "51805213449" # the run whose bazel-cache has what Bazel built and proved
   ONLY: servers # `servers` only compares the servers, in minutes and without a proof. Empty does everything.
-  TRY: catalogue reactions identity cache store services web # what a run that only compares the servers tries to prove
+  TRY: catalogue pathways ratings scraper server reactions identity cache store services web # what a run that only compares the servers tries to prove
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
@@ -37,6 +38,11 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v7
+      - name: The original is what main has
+        run: |
+          git fetch -q --depth 1 origin "$ORIGINAL"
+          git diff --exit-code --stat "$ORIGINAL" -- backend frontend
+          echo "Compared with commit $ORIGINAL" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Machine
         run: |
           sudo swapoff -a; sudo rm -f /swapfile /mnt/swapfile
