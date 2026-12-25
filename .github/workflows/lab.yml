@@ -108,7 +108,11 @@ jobs:
         if: "!cancelled() && steps.build.outcome == 'success'"
         working-directory: after/frontend
         run: |
-          set +e; npm run lint > "$OUT/lint.log" 2>&1; l=$?; npx prettier --check . > "$OUT/format.log" 2>&1; f=$?
+          # Errors that #608 already has with the old rules are not the upgrade's: only new ones fail
+          set +e; for s in before after; do (cd ../../$s/frontend; npx eslint . --format json > "$OUT/lint-$s.json"; node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1]))) for (const m of f.messages) if (m.severity === 2) console.log(f.filePath.split("/frontend/").pop(), m.ruleId, m.line)' "$OUT/lint-$s.json" | sort > "$OUT/lint-$s.txt"); [ -s "$OUT/lint-$s.json" ] || exit 1; done
+          echo "lint errors before:"; cat "$OUT/lint-before.txt"; echo "lint errors after:"; cat "$OUT/lint-after.txt"
+          new=$(comm -13 "$OUT/lint-before.txt" "$OUT/lint-after.txt"); [ -z "$new" ]; l=$?; echo "new: ${new:-none}"
+          npx prettier --check . > "$OUT/format.log" 2>&1; f=$?
           npm test -- --watch=false --browsers=ChromeHeadless > "$OUT/test.log" 2>&1; t=$?; tail -15 "$OUT/test.log"; echo "lint $l format $f test $t"; exit $((l + f + t))
       - name: shots
         if: "!cancelled() && steps.build.outcome == 'success'"

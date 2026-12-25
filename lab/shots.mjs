@@ -8,10 +8,12 @@ const [dist, out, W, only] = process.argv.slice(2); const w = +W; const h = { 39
 mkdirSync(out, { recursive: true });
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 const csp = JSON.parse(readFileSync(new URL('./vercel.json', import.meta.url))).routes[0].headers['Content-Security-Policy'];
-let mode = '';
+let mode = ''; const unknown = new Set();
 const srv = http.createServer((q, r) => {
   const url = new URL(q.url, 'http://x'); const u = decodeURIComponent(url.pathname);
-  if (u.startsWith('/api/')) { const a = api(u, mode, url.searchParams); if (!a) return; r.writeHead(a[0], { 'content-type': 'application/json' }); return r.end(JSON.stringify(a[1])); }
+  if (u.startsWith('/api/')) { const a = api(u, mode, url.searchParams); if (!a) return; if (a[0] === 404 && !Object.keys(a[1]).length && !mode.includes('empty')) unknown.add(u); r.writeHead(a[0], { 'content-type': 'application/json' }); return r.end(JSON.stringify(a[1])); }
+  // Vercel serves this one, not the build
+  if (u === '/_vercel/insights/script.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); return r.end(''); }
   if (u === '/stub/a.svg') { r.writeHead(200, { 'content-type': 'image/svg+xml', 'access-control-allow-origin': '*' }); return r.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#7069d1"/><circle cx="5" cy="4" r="2" fill="#fff"/></svg>'); }
   let f = join(dist, u); if (!extname(f) || !existsSync(f)) f = join(dist, 'index.html');
   r.writeHead(200, { 'content-type': types[extname(f)] ?? 'application/octet-stream', 'content-security-policy': csp }); r.end(readFileSync(f));
@@ -91,8 +93,8 @@ const scenes = [
   // Only with feat/planner merged in
   ['planner', '/planner', ''], ['planner-loading', '/planner', 'slow'],
   ['planner-focus', '/planner', '', async (p) => { await L(p, SEARCH).focus(); await p.waitForTimeout(500); }],
-  ['planner-search-open', '/planner', '', async (p) => { await L(p, SEARCH).pressSequentially('FIT', { delay: 60 }); await L(p, ':is(.p-autocomplete-item,.p-autocomplete-option)').nth(2).hover({ timeout: 4000 }); await p.waitForTimeout(700); }, 1],
-  ['planner-picked', '/planner', '', async (p) => { for (const c of ['FIT1001', 'FIT2001', 'FIT1002']) { await L(p, SEARCH).pressSequentially(c, { delay: 60 }); await p.waitForTimeout(600); await p.keyboard.press('Enter'); await p.waitForTimeout(500); } if (await L(p, SEARCH).inputValue()) throw new Error('the box kept its text'); await p.locator('body').click({ position: { x: 1, y: 1 } }); if (!(await L(p, 'app-planned-unit').count())) throw new Error('no unit was added'); }],
+  ['planner-search-open', '/planner', '', async (p) => { await L(p, SEARCH).pressSequentially('FIT', { delay: 60 }); await L(p, ':is(.p-autocomplete-item,.p-autocomplete-option)').nth(2).waitFor({ timeout: 4000 }); await p.waitForTimeout(700); }, 1],
+  ['planner-picked', '/planner', '', async (p) => { for (const c of ['FIT1001', 'FIT2001', 'FIT1002']) { await L(p, SEARCH).pressSequentially(c, { delay: 60 }); await p.waitForTimeout(600); await p.keyboard.press('Enter'); await p.waitForTimeout(500); } if (await L(p, SEARCH).inputValue()) throw new Error('the box kept its text'); await p.locator('body').click({ position: { x: 1, y: 1 } }); if (!(await L(p, '[app-planned-unit]').count())) throw new Error('no unit was added'); }],
   ['planner-campus-open', '/planner', '', async (p) => { await click(p, S.multi, 0); await click(p, S.opt, 0); }, 1],
 ];
 for (const [name, path, m, act, fold] of scenes) {
@@ -112,5 +114,6 @@ for (const [name, path, m, act, fold] of scenes) {
   await p?.context().close();
   if (e.failed || e.errors.length) console.log(w, name, e.failed ?? '', e.errors.join(' ; '));
 }
+if (unknown.size) console.log(w, 'API paths without a stub:', [...unknown].join(' '));
 writeFileSync(join(out, 'log.json'), JSON.stringify(log));
 await browser.close(); srv.close(); process.exit(0);

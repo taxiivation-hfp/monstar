@@ -11,6 +11,11 @@ export const review = (i, author, u) => ({ _id: 'r' + i, title: ['', 'Great firs
 const jobs = Array.from({ length: 9 }, (_, i) => ({ notionId: 'j' + i, 'Last Verified': '2026-12-01', Status: i % 3 === 2 ? 'CLOSED' : 'OPEN', 'Source Link': 'https://example.com/s', Scope: 'Domestic', 'Application Link': 'https://example.com/a', Eligibility: 'Penultimate year students', 'Role Type': i % 2 ? ['Internship'] : ['Part time', 'Casual'], 'Interview Window': 'January', 'Opportunity title': 'Synthetic role ' + i, 'Time Commitment': ['1 day', 'Weekends'], 'Close Date': '2027-01-1' + i, Organisation: 'Organisation ' + i }));
 const main = unit(1, { unitCode: 'fit1008', requisites: { permission: false, prohibitions: [], corequisites: [], prerequisites: [{ NumReq: 1, units: ['fit1045', 'fit1053'] }], cpRequired: 0 }, aiOverview: { summary: text.repeat(4), generatedAt: '2026-11-02T00:00:00Z', model: 'gemini-2.5-pro', totalReviewsConsidered: 3 } });
 const note = (i) => ({ _id: 'n' + i, data: { message: `quokka liked your review on FIT100${i}`, user: { profileImg: '/stub/a.svg', username: 'quokka' } }, navigateTo: '/unit/fit1008', isRead: false, timestamp: '2026-12-20T00:00:00Z' });
+// The whole list in columns, as #566 sends it
+const listed = Array.from({ length: 60 }, (_, i) => unit(i));
+const pool = (pick) => [...new Set(offers.flat().map(pick))]; const periods = pool((o) => o.period), locations = pool((o) => o.location);
+const index = { codes: listed.map((u) => u.unitCode), names: listed.map((u) => u.name), levels: listed.map(() => 1), school: listed.map(() => 0), offering: listed.map((_, i) => i % 6), years: listed.map(() => 2026), discontinued: [], schools: ['IT'], periods, locations, offerings: offers.map((o) => (o.length ? o.flatMap((x) => [periods.indexOf(x.period), locations.indexOf(x.location)]) : null)) };
+const live = Object.fromEntries(listed.filter((u) => u.reviews.length).map((u) => [u.unitCode, [u.reviews.length, u.avgOverallRating, u.tags]]));
 const planner = { year: 2026, units: names.flatMap((name, i) => [1, 2, 3].map((l) => ({ code: `FIT${l}00${i + 1}`, name, creditPoints: 6, offerings: { 'First semester': ['Clayton', 'Malaysia'], ...(i % 2 ? { 'Second semester': ['Caulfield', 'Clayton'] } : {}) }, ...(l > 1 ? { prerequisites: [{ need: 1, units: [`FIT${l - 1}00${i + 1}`] }] } : {}) }))) };
 // mode: '' | in (signed in) | empty | slow (never answers) | fail
 export const api = (path, mode, q) => {
@@ -25,6 +30,8 @@ export const api = (path, mode, q) => {
   if (p.startsWith('/notifications/user')) return [200, has('empty') ? [] : [note(1), note(2)]];
   if (p === '/jobs/logos') return [200, []];
   if (p === '/jobs') return [200, has('empty') ? [] : jobs];
+  if (p === '/units/index') return [200, index];
+  if (p === '/units/live') return [200, live];
   if (p === '/units/planner') return [200, planner];
   if (p === '/units/popular') return [200, Array.from({ length: 6 }, (_, i) => unit(i))];
   if (p === '/units/filter') return has('empty') ? [404, {}] : [200, { units: Array.from({ length: +(q.get('limit') ?? 24) }, (_, i) => unit(i)), total: 5370 }];
