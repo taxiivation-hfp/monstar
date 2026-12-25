@@ -38,7 +38,12 @@ function canPurge() {
  * after an hour each.
  */
 export async function clearUnitLists() {
-  await CacheProvider.invalidate(POPULAR_UNITS_KEY);
+  try {
+    await CacheProvider.invalidate(POPULAR_UNITS_KEY);
+  } catch (error) {
+    // The CDN's copies still have to go
+    console.error('Redis purge error', error);
+  }
   try {
     // "Invalidate" would still show the old list once, to the reviewer
     await dangerouslyDeleteByTag(CDN_TAG);

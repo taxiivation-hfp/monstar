@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import request from 'supertest';
 
+import CacheProvider from '@infrastructure/cache/cache';
 import {
   accessTokenCookie,
   getCsrf,
@@ -149,6 +150,26 @@ describe('unit lists on the CDN', () => {
       '/api/v2/reviews/fit2095/create',
       review
     );
+
+    expect(res.status).toBe(201);
+    expect(cdn.purge).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves the review and purges the CDN even if Redis fails', async () => {
+    const { userId } = await seedUserWithReview();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const redis = vi
+      .spyOn(CacheProvider, 'invalidate')
+      .mockRejectedValue(new Error('Redis is down'));
+
+    const res = await send(
+      userId,
+      'post',
+      '/api/v2/reviews/fit2095/create',
+      review
+    );
+    expect(redis).toHaveBeenCalled();
+    redis.mockRestore();
 
     expect(res.status).toBe(201);
     expect(cdn.purge).toHaveBeenCalledTimes(1);
