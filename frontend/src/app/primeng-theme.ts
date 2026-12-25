@@ -61,6 +61,7 @@ export const theme = definePreset(aura, {
         last: { activeBottomBorderRadius: '{content.border.radius}' },
       },
     },
+    autocomplete: { list: { padding: '0' } },
     badge: { root: { borderRadius: '10px' } },
     button: {
       root: {

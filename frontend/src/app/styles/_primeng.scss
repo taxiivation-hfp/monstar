@@ -33,6 +33,7 @@
       .p-popover,
       .p-confirmpopup,
       .p-menu-overlay,
+      .p-autocomplete-overlay,
       .p-select-overlay,
       .p-multiselect-overlay
     ) {
@@ -49,6 +50,7 @@
   }
 
   .p-menu-overlay,
+  .p-autocomplete-overlay,
   .p-select-overlay,
   .p-multiselect-overlay {
     margin-top: 2px;

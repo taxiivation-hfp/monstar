@@ -1,4 +1,5 @@
 import accordion from '@primeuix/themes/aura/accordion';
+import autocomplete from '@primeuix/themes/aura/autocomplete';
 import avatar from '@primeuix/themes/aura/avatar';
 import badge from '@primeuix/themes/aura/badge';
 import base from '@primeuix/themes/aura/base';
@@ -40,6 +41,7 @@ export const aura = {
   css: css as unknown as string,
   components: {
     accordion,
+    autocomplete,
     avatar,
     badge,
     button,
