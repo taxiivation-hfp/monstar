@@ -317,20 +317,21 @@ h6 {
     padding-right: 15px;
   }
 
-  // Restore row layout for categories on laptop viewports
+  // Row layout for categories on laptop viewports. The like and dislike buttons
+  // take a second line when the card is too narrow for one.
   .main-content-container .categories {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
   }
   .main-content-container .categories > .category {
-    flex: 1 1 33.33%;
+    flex: 1 1 auto;
     max-width: 33.33%;
     text-align: left;
   }
   .main-content-container .categories .actions {
-    flex: 0 0 auto;
+    flex: 1 0 auto;
   }
 }
 // ? Makes sure that the two stars overflow into the next line
