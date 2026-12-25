@@ -13,11 +13,10 @@ from playwright.sync_api import sync_playwright
 
 MIN_SECONDS, MAX_SECONDS = 10, 30
 MAX_MB = 10  # GitHub's video limit for repos on a free plan
-SCALE = 2  # Twice the page's pixels, so text stays sharp
 
 # Follows the element on every frame, so the box stays on it while things move
 SHOW_BOX = """(el, label) => {
-  el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
   const box = document.createElement('div');
   const tag = document.createElement('div');
   box.className = tag.className = 'demo-mark';
@@ -62,14 +61,12 @@ def record(url, out, width=1280, height=720):
     with sync_playwright() as p:
         browser = p.chromium.launch()
         # A new browser has no cookies, so nobody is signed in
-        page = browser.new_page(
-            viewport={"width": width, "height": height}, device_scale_factor=SCALE
-        )
+        size = {"width": width, "height": height}
+        page = browser.new_page(viewport=size)
         page.goto(url)
         page.wait_for_load_state("networkidle")
-        page.screencast.start(
-            path=raw, size={"width": width * SCALE, "height": height * SCALE}
-        )
+        # Without a size, Playwright shrinks the video to fit 800 x 800
+        page.screencast.start(path=raw, size=size)
         started = time.monotonic()
 
         def mark(selector, label, seconds=4):

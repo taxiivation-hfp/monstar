@@ -20,9 +20,6 @@ jobs:
           set -euxo pipefail
           sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null
           grep localhost /etc/hosts
-          (sleep 100; ss -ltn | grep -E ':(420|808)'; tail -n 12 app/.preview/frontend.log) &
-          if bash lab/.github/lab/preview-up-main.sh app; then echo "MAIN SCRIPT PASSED"; fi
-          bash lab/.agents/skills/preview-worktree/preview-down.sh app
           bash lab/.agents/skills/preview-worktree/preview-up.sh app
           bash lab/.agents/skills/preview-worktree/ensure-playwright.sh
           ~/.venvs/playwright/bin/pip list | grep -i playwright
@@ -35,8 +32,9 @@ jobs:
           set -uxo pipefail
           export PYTHONPATH=lab/.agents/skills/demo-video; py=~/.venvs/playwright/bin/python; d=app/.preview/demo
           fail=0
-          for s in 1 2; do S=$s $py lab/.github/lab/steps-desktop.py || fail=1; done
-          for v in demo desk1 desk2; do ffprobe -v error -show_entries stream=codec_name,pix_fmt,width,height,avg_frame_rate,nb_frames -of csv $d/$v.mp4 || fail=1
+          $py lab/.github/lab/steps-desktop.py desk || fail=1
+          export PYTHONPATH=lab/.github/lab/sharp; $py lab/.github/lab/steps-desktop.py sharp || fail=1; sed 's/demo.mp4/phonesharp.mp4/' lab/.github/lab/steps-621.py > s.py; $py s.py || fail=1; export PYTHONPATH=lab/.agents/skills/demo-video
+          for v in demo desk sharp phonesharp; do ffprobe -v error -show_entries stream=codec_name,pix_fmt,width,height,avg_frame_rate,nb_frames -of csv $d/$v.mp4 || fail=1
             ffmpeg -i $d/$v.mp4 -vf mpdecimate -fps_mode vfr -f null - 2>&1 | grep -o 'frame= *[0-9]*' | tail -1
             ffmpeg -v error -y -i $d/$v.mp4 -vf "fps=1,scale=iw/3:-2,tile=6x5" -frames:v 1 $d/$v-sheet.png; done
           for b in many short; do if $py lab/.github/lab/steps-bad.py $b; then echo "UNEXPECTED PASS $b"; fail=1; fi; done
