@@ -44,8 +44,11 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
   });
   page.on('pageerror', (error) => problems.push(`uncaught: ${error.message}`));
 
-  const shot = (name) =>
-    page.screenshot({ path: path.join(shots, `${size}-${name}.png`) });
+  const shot = (name, options) =>
+    page.screenshot({
+      path: path.join(shots, `${size}-${name}.png`),
+      ...options,
+    });
   // The navbar is on every page. A missing provider in it leaves it empty
   const go = async (to) => {
     await page.goto(url + to, { waitUntil: 'load' });
@@ -154,6 +157,61 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     return found;
   });
 
+  const card3171 = page.locator('[data-unit=fit3171] .reviews');
+  let reviewsBefore = 0;
+
+  await check('instant search', async () => {
+    await go('list');
+    await total();
+    await page.waitForFunction(() => localStorage.getItem('unitIndexCached'));
+    // Reads the page in the frame after each key, long before the 400 ms that
+    // the backend's search waits for
+    const { seen, asked } = await page.evaluate(async () => {
+      const box = document.querySelector('#searchInput');
+      const calls = () =>
+        performance.getEntriesByName('demo GET /units/filter').length;
+      const before = calls();
+      const seen = [];
+      for (const word of ['f', 'fi', 'fit', 'fit3', 'fit31', 'fit3171']) {
+        box.value = word;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+        const heading = document.querySelector('.results h2').textContent;
+        seen.push(heading.trim().replace(/\s+/g, ' '));
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+      return { seen, asked: calls() - before };
+    });
+    expect(new Set(seen).size === seen.length, `a count per key, not ${seen}`);
+    expect(seen.at(-1) === '1 unit', `1 unit, not ${seen.at(-1)}`);
+    expect(asked === 0, `no request to the server, not ${asked}`);
+    reviewsBefore = parseInt(await card3171.innerText(), 10);
+
+    await page.locator('#searchInput').fill('fit20');
+    await page.waitForTimeout(600);
+    await shot('instant');
+    await page.locator('#searchInput').fill('algoritms');
+    await page.waitForTimeout(600);
+    const close = await total();
+    expect(/close match/i.test(close), `close matches, not ${close}`);
+    await shot('instant-typo');
+    return `${seen.join(', ')}; algoritms: ${close}`;
+  });
+
+  await check('instant search without the server', async () => {
+    await page.evaluate(() =>
+      sessionStorage.setItem('demo-fail', 'GET /units/(filter|index|live)')
+    );
+    try {
+      await go('list?search=fit3171');
+      const found = await total();
+      expect(/^1\s+unit$/i.test(found.trim()), `1 unit, not ${found}`);
+      return found;
+    } finally {
+      await page.evaluate(() => sessionStorage.removeItem('demo-fail'));
+    }
+  });
+
   await check('unit page, signed out', async () => {
     await go('unit/fit3171');
     await page.locator('app-review-card .review-card').first().waitFor();
@@ -231,15 +289,47 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     hasText: 'Checked by a robot',
   });
 
-  await check('write a review', async () => {
+  const openForm = async () => {
     await go('unit/fit3171');
     await page.locator('app-review-card .review-card').first().waitFor();
     await page.locator('.actions button', { hasText: 'Review' }).click();
-    const next = async () => {
-      if (size === 'desktop') await page.locator('.right-nav button').click();
-      else await page.locator('.next-button button').click();
-      await page.waitForTimeout(700);
+  };
+  const next = async () => {
+    if (size === 'desktop') await page.locator('.right-nav button').click();
+    else await page.locator('.next-button button').click();
+    await page.waitForTimeout(700);
+  };
+
+  await check('review length counter', async () => {
+    await openForm();
+    const count = page.locator('#reviewTextCount');
+    const text = 'Weekly classes build on each other, so keep up. ';
+    const fill = async (selector, max, near) => {
+      const box = page.locator(selector);
+      await box.fill('Short');
+      expect((await count.innerText()).trim() === '', 'no count yet');
+      const long = text.repeat(Math.ceil(max / text.length));
+      await box.fill(long.slice(0, near));
+      await page.waitForTimeout(300);
+      const shown = (await count.innerText()).trim();
+      expect(shown === `${near} / ${max}`, `${near} / ${max}, not ${shown}`);
+      await shot(`length-${max}-near`);
+      await box.fill(long.slice(0, max));
+      await box.press('End');
+      await box.pressSequentially('abc');
+      await page.waitForTimeout(300);
+      const length = (await box.inputValue()).length;
+      expect(length === max, `${max} characters at most, not ${length}`);
+      await page.locator('#reviewTextCount.full').waitFor();
+      await shot(`length-${max}-limit`);
     };
+    await fill('#reviewTitle', 100, 95);
+    await next();
+    await fill('#reviewDescription', 5000, 4900);
+  });
+
+  await check('write a review', async () => {
+    await openForm();
     await page.locator('#reviewTitle').fill('Checked by a robot');
     await page.waitForTimeout(400);
     await shot('write');
@@ -270,6 +360,16 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await shot('written');
     await page.reload();
     await mine.first().waitFor();
+  });
+
+  await check('unit list counts the new review', async () => {
+    await go('list?search=fit3171');
+    await card3171
+      .filter({ hasText: `${reviewsBefore + 1} reviews` })
+      .waitFor();
+    await go('unit/fit3171');
+    await page.locator('app-review-card .review-card').first().waitFor();
+    return `${reviewsBefore} before`;
   });
 
   await check('like a review', async () => {
@@ -390,7 +490,100 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     return text;
   });
 
+  const wam = page.locator('.wam dd');
+  await check('grade calculator', async () => {
+    await go('grades');
+    await page.locator('app-grades .empty').waitFor();
+    await shot('grades-empty');
+    const add = async (code) => {
+      await page.getByLabel('Add a unit by code or name').fill(code);
+      await page.getByRole('option', { name: code }).first().click();
+      await page.getByLabel(`Final mark, ${code}`).waitFor();
+    };
+    const mark = async (code, value) => {
+      await add(code);
+      const box = page.getByLabel(`Final mark, ${code}`);
+      await box.fill(value);
+      await box.blur();
+    };
+    // Level 1 counts half: (80 x 3 + 70 x 6) / 9
+    await mark('FIT1045', '80');
+    await mark('FIT2099', '70');
+    const now = (await wam.innerText()).trim();
+    expect(now === '73.333', `a WAM of 73.333, not ${now}`);
+    // And with 90 in a third: (240 + 420 + 540) / 15
+    await add('FIT2014');
+    await page.getByLabel('What if, FIT2014').fill('90');
+    const then = (await page.locator('.wam .then').innerText()).trim();
+    expect(then === '80.000', `80.000 with the what-if, not ${then}`);
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.waitForTimeout(500);
+    await shot('grades');
+    await shot('grades-full', { fullPage: true });
+
+    await page.reload();
+    await wam.filter({ hasText: '73.333' }).waitFor();
+    await go('user/demo_student');
+    await page
+      .locator('app-grades-summary')
+      .filter({ hasText: '73.333' })
+      .waitFor();
+    await shot('grades-profile');
+  });
+
+  // The page reads a shared plan once, when it opens
+  const openPlan = async (placements) => {
+    await page.goto('about:blank');
+    await go(`planner#v=1&y=2027-3&l=24&c=Clayton&${placements}`);
+    await page.locator('.board[aria-busy=false]').waitFor();
+    await page.locator('.board .card').first().waitFor();
+    await page.waitForTimeout(500);
+  };
+  const summary = page.locator('app-planner .summary');
+
+  await check('planner: a plan that fits', async () => {
+    await openPlan('2027S1=FIT1045.1047.MAT1830');
+    const text = await summary.innerText();
+    expect(/Fits the rules\s+we have/.test(text), `that it fits, not ${text}`);
+    await shot('planner-fits');
+    const note = page.locator('app-planner .note');
+    expect(/Not checked:/.test(await note.innerText()), 'what is not checked');
+    await note.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await shot('planner-note');
+  });
+
+  await check('planner: a plan to check, and one that breaks', async () => {
+    // FIT3155 needs FIT2004, which has left the handbook data
+    await openPlan('2027S1=FIT1045&2028S1=FIT3155');
+    const check = await summary.innerText();
+    expect(/1 to\s+check/.test(check), `1 to check, not ${check}`);
+    expect(!/Fits/.test(check), 'no word that it fits');
+    await shot('planner-check');
+    await shot('planner-check-full', { fullPage: true });
+    // FIT2014 before the units it needs
+    await openPlan('2027S1=FIT2014&2028S1=MAT1830');
+    const broken = await summary.innerText();
+    expect(/problem/.test(broken), `a problem, not ${broken}`);
+    await shot('planner-problem');
+    return `${check} | ${broken}`.replace(/\s+/g, ' ');
+  });
+
+  await check('planner: plans the example by itself', async () => {
+    await page.getByLabel('New plan').click();
+    await page.getByRole('button', { name: 'Try an example' }).click();
+    const found = page.locator('app-planner .found');
+    await found.waitFor({ timeout: 30000 });
+    await page.waitForTimeout(500);
+    await shot('planner-example');
+    await shot('planner-example-full', { fullPage: true });
+    const texts = [await found.innerText(), await summary.innerText()];
+    return texts.join(' | ').replace(/\s+/g, ' ');
+  });
+
   for (const [to, selector] of [
+    ['grades', 'app-grades'],
+    ['planner', 'app-planner .board'],
     ['user/demo_student', '.profile-panel'],
     ['jobs', 'app-jobs-board'],
     ['about', 'app-about'],
@@ -415,6 +608,11 @@ for (const { name: size, width, height, ...device } of VIEWPORTS) {
     await page.locator('app-logout-button').click();
     await page.waitForURL(url);
     expect((await page.locator('.bell').count()) === 0, 'no bell');
+  });
+
+  await check('grades stay with their account', async () => {
+    await go('grades');
+    await page.locator('app-grades .empty').waitFor();
   });
 
   await check('sign out on all devices', async () => {
