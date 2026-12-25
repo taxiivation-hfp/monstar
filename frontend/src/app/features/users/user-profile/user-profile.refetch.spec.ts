@@ -38,6 +38,7 @@ describe('UserProfileComponent review loading', () => {
           useValue: {
             currentUser$,
             sessionChecked: signal(true),
+            sessionAnswered$: of(true),
             getByUsername: () => of(user),
           },
         },

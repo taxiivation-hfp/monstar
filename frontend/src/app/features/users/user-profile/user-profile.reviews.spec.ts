@@ -30,7 +30,11 @@ describe('UserProfileComponent review actions that fail', () => {
         },
         {
           provide: UserService,
-          useValue: { currentUser$: of(null), sessionChecked: signal(true) },
+          useValue: {
+            currentUser$: of(null),
+            sessionChecked: signal(true),
+            sessionAnswered$: of(true),
+          },
         },
         {
           provide: ReviewService,
