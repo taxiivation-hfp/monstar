@@ -37,12 +37,13 @@ save "refactor(frontend): rename primeng 17 parts to their primeng 18 names"
 git am -3 "$here/1-aura-preset.patch"
 check 18
 major 18 19 19.2.25 19.2.27 "$(npm view @angular/cdk@19 version --json | tr -d '[]" \n' | awk -F, '{print $NF}')" 19.8.1 5.8.3 0.15.1 19.1.4 dependencies.@primeng/themes=19.1.4 dependencies.@swimlane/ngx-graph=13.0.0
+git am -3 "$here/2-popup-focus.patch" "$here/3-script-spec.patch"
 check 19
 npm pkg delete dependencies.@primeng/themes
 sed -i "s#@primeng/themes#@primeuix/themes#" src/app/primeng-theme.ts
 major 19 20 20.3.36 20.3.43 "$(npm view @angular/cdk@20 version --json | tr -d '[]" \n' | awk -F, '{print $NF}')" 20.7.0 5.9.3 0.15.1 20.4.0 dependencies.@primeuix/themes=~1.2.5
 npx ng update @angular/cli --name use-application-builder --allow-dirty; install; save "build(frontend): use the @angular/build builders"
-git am -3 "$here/2-bell-target.patch"
+git am -3 "$here/4-bell-target.patch"
 check 20
 d='npm pkg set devDependencies.@angular/build=21.2.34'; grep -q '"@angular/build"' package.json && $d
 grep -q build-angular package.json && KEEP=1

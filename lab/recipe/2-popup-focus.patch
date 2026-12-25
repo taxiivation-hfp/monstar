@@ -1,0 +1,46 @@
+From 378c5633d76c44757ea28c917e8d7601e62788ae Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 18:56:24 +1100
+Subject: [PATCH] fix(reviews): focus cancel in the delete popup on primeng 20
+ and later
+
+---
+ .../reviews/review-card/review-card.component.spec.ts       | 6 +++++-
+ .../features/reviews/review-card/review-card.component.ts   | 4 ++++
+ 2 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/frontend/src/app/features/reviews/review-card/review-card.component.spec.ts b/frontend/src/app/features/reviews/review-card/review-card.component.spec.ts
+index e150d7cd..ee14f09f 100644
+--- a/frontend/src/app/features/reviews/review-card/review-card.component.spec.ts
++++ b/frontend/src/app/features/reviews/review-card/review-card.component.spec.ts
+@@ -47,7 +47,11 @@ describe('ReviewCardComponent', () => {
+   const trigger = () =>
+     fixture.nativeElement.querySelector('.top-right-button') as HTMLElement;
+ 
+-  const popup = () => document.querySelector('.p-confirmpopup');
++  // PrimeNG 21 leaves a closed popup in the page until it has faded out
++  const popup = () =>
++    document.querySelector(
++      '.p-confirmpopup:not(.p-anchored-overlay-leave-active)'
++    );
+ 
+   const popupButton = (label: string) =>
+     Array.from(popup()?.querySelectorAll('button') ?? []).find(
+diff --git a/frontend/src/app/features/reviews/review-card/review-card.component.ts b/frontend/src/app/features/reviews/review-card/review-card.component.ts
+index a5d65e64..ec6078ad 100644
+--- a/frontend/src/app/features/reviews/review-card/review-card.component.ts
++++ b/frontend/src/app/features/reviews/review-card/review-card.component.ts
+@@ -231,6 +231,10 @@ export class ReviewCardComponent implements OnInit {
+       },
+       reject: () => target.focus(),
+     });
++    // PrimeNG 20 stopped focusing Cancel, as our template replaces its buttons
++    setTimeout(() =>
++      document.querySelector<HTMLElement>('.p-confirm-popup-reject')?.focus()
++    );
+   }
+ 
+   deleteReview() {
+-- 
+2.51.0.windows.1
+

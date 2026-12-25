@@ -24,29 +24,38 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: recipe, path: "${{ runner.temp }}/out" }
-  # Screenshots of current main, to compare the branch with
-  main:
+  # Current main and the branch in one job: build times, sizes, audit, tests and every screen
+  compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with: { path: lab }
-      - run: git clone -q --filter=blob:none https://github.com/wiredmonash/monstar app && git -C app checkout -q $MAIN
+      - uses: actions/checkout@v7
+        with: { path: after, ref: angular-wip-9 }
+      - run: git clone -q --filter=blob:none https://github.com/wiredmonash/monstar before && git -C before checkout -q $MAIN && cp before/vercel.json lab/lab/vercel.json
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
-      - working-directory: app/frontend
+      - name: build
         run: |
           export OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"; echo "OUT=$OUT" >> "$GITHUB_ENV"
-          npm ci --no-audit --no-fund; (npm audit --json || true) > "$OUT/audit.json"; (npm audit --omit=dev --json || true) > "$OUT/audit-prod.json"
-          npx ng build --stats-json > "$OUT/build.log"; d=$(dirname "$(find dist -name index.html | head -1)"); node ../../lab/lab/size.mjs "$d" | tee "$OUT/size.json"
-          cp "$(find dist -name stats.json | head -1)" "$OUT/stats-before.json"; cp -r "$d" "$OUT/dist"; du -sm node_modules | tee "$OUT/modules.txt"
-          cp ../vercel.json ../../lab/lab/vercel.json
-      - working-directory: lab/lab
+          for s in before after; do (cd $s/frontend; npm ci --no-audit --no-fund; (npm audit --json || true) > "$OUT/audit-$s.json"; (npm audit --omit=dev --json || true) > "$OUT/audit-prod-$s.json"; du -sm node_modules > "$OUT/modules-$s.txt"); done
+          for i in 1 2 3; do for s in before after; do (cd $s/frontend; rm -rf .angular dist; /usr/bin/time -f "$s %e s" -a -o "$OUT/time.txt" npx ng build --stats-json > "$OUT/build-$s.log" 2>&1 || { cat "$OUT/build-$s.log"; exit 1; }); done; done
+          for s in before after; do d=$(dirname "$(find $s/frontend/dist -name index.html | head -1)"); node lab/lab/size.mjs "$d" > "$OUT/size-$s.json"; cp -r "$d" "$OUT/dist-$s"; cp "$(find $s/frontend/dist -name stats.json | head -1)" "$OUT/stats-$s.json"; done
+          cat "$OUT/time.txt" "$OUT"/size-*.json
+      - name: lint and test
+        if: "!cancelled()"
+        working-directory: after/frontend
+        run: |
+          set +e; npm run lint > "$OUT/lint.log" 2>&1; l=$?; npx prettier --check . > "$OUT/format.log" 2>&1; f=$?
+          npm test -- --watch=false --browsers=ChromeHeadless > "$OUT/test.log" 2>&1; t=$?; tail -15 "$OUT/test.log"; echo "lint $l format $f test $t" | tee "$OUT/checks.txt"; exit $((l + f + t))
+      - name: shots
+        if: "!cancelled()"
+        working-directory: lab/lab
         run: |
           npm i --no-save --no-audit --no-fund playwright-core@1.56.0 pngjs@7.0.0
-          # Twice, so a screen that is not stable shows itself
-          for t in before again; do for w in 390 768 1440; do mkdir -p "$OUT/shots-$w"; node shots.mjs "$OUT/dist" "$OUT/shots-$w/$t" $w > "$OUT/shots-$w/$t.txt" 2>&1 & done; wait; done
-          bad=0; for w in 390 768 1440; do o="$OUT/shots-$w"; node compare.mjs "$o/before" "$o/again" "$o/diff" $w | tee "$o/report.txt"; [ ${PIPESTATUS[0]} = 0 ] || bad=1; ls "$o/before" | wc -l; done; exit $bad
+          for s in before after; do for w in 390 768 1440; do mkdir -p "$OUT/shots-$w"; node shots.mjs "$OUT/dist-$s" "$OUT/shots-$w/$s" $w > "$OUT/shots-$w/$s.txt" 2>&1 & done; wait; done
+          bad=0; for w in 390 768 1440; do o="$OUT/shots-$w"; node compare.mjs "$o/before" "$o/after" "$o/diff" $w | tee "$o/report.txt"; [ ${PIPESTATUS[0]} = 0 ] || bad=1; done; exit $bad
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: main, path: "${{ runner.temp }}/out" }
+        with: { name: compare, path: "${{ runner.temp }}/out" }

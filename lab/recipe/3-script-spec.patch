@@ -1,0 +1,27 @@
+From 2529af9ab16da23d74360a55e7590ea0d66dd5a7 Mon Sep 17 00:00:00 2001
+From: taxiivation-hfp <taxiivation@gmail.com>
+Date: Fri, 25 Dec 2026 18:56:26 +1100
+Subject: [PATCH] refactor(users): let the blocked script spec ignore primeng
+ styles
+
+---
+ .../auth-google-button/auth-google-button.component.spec.ts    | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/frontend/src/app/features/users/auth/auth-google-button/auth-google-button.component.spec.ts b/frontend/src/app/features/users/auth/auth-google-button/auth-google-button.component.spec.ts
+index 22492d10..ac47593f 100644
+--- a/frontend/src/app/features/users/auth/auth-google-button/auth-google-button.component.spec.ts
++++ b/frontend/src/app/features/users/auth/auth-google-button/auth-google-button.component.spec.ts
+@@ -19,7 +19,8 @@ describe('AuthGoogleButtonComponent', () => {
+     // Catch the script instead of asking Google for it
+     spyOn(document.head, 'appendChild').and.callFake(
+       <T extends Node>(node: T) => {
+-        script = node as unknown as HTMLScriptElement;
++        // PrimeNG adds its styles here too
++        if (node instanceof HTMLScriptElement) script = node;
+         return node;
+       }
+     );
+-- 
+2.51.0.windows.1
+
