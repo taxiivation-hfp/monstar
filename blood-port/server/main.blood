@@ -57,7 +57,8 @@ priv fn tool(args: Vec<str>) -> Option<str>
 }
 
 pub fn main() -> u8 {
-    provide { http.Client.Host, monstar.Config.Env } {
+    // The pooled `http.Client.Live` forks workers, which this app's layers can't cross into.
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()), monstar.Config.Env } {
         let path = monstar.Config.setting("MONSTAR_DB") ?? "monstar.db"
         let port: u16 = (std.num.parse_u64(monstar.Config.setting("PORT") ?? "8080") ?? 8080).to_u16()
         let cache_url = monstar.Config.setting("MONSTAR_SERVERLESS_CACHE_KV_REST_API_URL") ?? ""

@@ -57,11 +57,11 @@ jobs:
           set -o pipefail
           /usr/bin/time -v blood check --all-errors 2>&1 | tee check.log | head -c 200000
 
-      - name: Test in the VM
-        timeout-minutes: 8
+      - name: Test
+        timeout-minutes: 10
         run: |
           set -o pipefail
-          blood test --engine vm 2>&1 | tee test.log | tail -c 200000
+          blood test 2>&1 | tee test.log | tail -c 200000
 
       - name: List units over HTTP
         if: ${{ !cancelled() }}
