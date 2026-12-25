@@ -1,4 +1,3 @@
-// Not checked by Rattle. As Rust, it compiles and its tests pass.
 //! Cache keys and policy, from `cache.ts` and `job.service.ts`. Upstash Redis isn't here: `decide`
 //! says what `getOrSet` does with an entry, and a caller with a map does it.
 //!
@@ -214,10 +213,9 @@ pub fn invalidates(key_or_pattern: &[u8], key: &[u8]) -> bool
 /// When an entry that is stored now expires. Any unit of time will do.
 #[total]
 pub fn deadline(now: u64, ttl: u64) -> u64
-    requires { now + ttl < 2 ^ 64 }
-    ensures { result ≡ now + ttl }
+    ensures { now + ttl < 2 ^ 64 → result ≡ now + ttl }
 {
-    now + ttl
+    if ttl <= u64::MAX - now { now + ttl } else { u64::MAX }
 }
 
 #[total]
