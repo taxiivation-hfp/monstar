@@ -36,7 +36,7 @@ pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, drop_of
 pub short_name-loop-at-preserved {𝓁} : short_name-loop-at-preserved-goal {𝓁}
 short_name-loop-at-preserved known =
     short-next table known.args.name.now known.loop-at.at known.at.result
-      (row-at NAMES-value known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
+      (row-at (NAMES-value {𝓁}) known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
       (sym (text-is-same known.element-value.value.0.now known.args.name.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is)
       known.at.is
     ∙ known.loop-at.invariant
@@ -44,14 +44,14 @@ short_name-loop-at-preserved known =
 pub short_name-returns-then-eq {𝓁} : short_name-returns-then-eq-goal {𝓁}
 short_name-returns-then-eq known =
     sym (short-hit table known.args.name.now known.loop-at.at
-      (row-at NAMES-value known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
+      (row-at (NAMES-value {𝓁}) known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
       (sym (text-is-same known.element-value.value.0.now known.args.name.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is))
     ∙ known.loop-at.invariant
 
 pub full_name-loop-at-preserved {𝓁} : full_name-loop-at-preserved-goal {𝓁}
 full_name-loop-at-preserved known =
     full-next table known.args.name.now known.loop-at.at known.at.result
-      (row-at NAMES-value known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
+      (row-at (NAMES-value {𝓁}) known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
       (sym (text-is-same known.element-value.value.1.now known.args.name.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is)
       known.at.is
     ∙ known.loop-at.invariant
@@ -59,7 +59,7 @@ full_name-loop-at-preserved known =
 pub full_name-returns-then-eq {𝓁} : full_name-returns-then-eq-goal {𝓁}
 full_name-returns-then-eq known =
     sym (full-hit table known.args.name.now known.loop-at.at
-      (row-at NAMES-value known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
+      (row-at (NAMES-value {𝓁}) known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
       (sym (text-is-same known.element-value.value.1.now known.args.name.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is))
     ∙ known.loop-at.invariant
 
@@ -67,7 +67,7 @@ pub rank-loop-at-preserved {𝓁} : rank-loop-at-preserved-goal {𝓁}
 rank-loop-at-preserved known = (
     omega only (known.at.is, known.loop-at-test.is, known.len.ensures.value),
     rank-next table known.args.short.now known.loop-at.at known.at.result
-      (row-at NAMES-value known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
+      (row-at (NAMES-value {𝓁}) known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
       (sym (text-is-same known.element-value.value.1.now known.args.short.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is)
       known.at.is
     ∙ known.loop-at.invariant.1)
@@ -75,7 +75,7 @@ rank-loop-at-preserved known = (
 pub rank-returns-then-eq {𝓁} : rank-returns-then-eq-goal {𝓁}
 rank-returns-then-eq known =
     rank-hit table known.args.short.now known.loop-at.at
-      (row-at NAMES-value known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
+      (row-at (NAMES-value {𝓁}) known.loop-at.at known.element-value.is λ row. (row.0.now, row.1.now))
       (sym (text-is-same known.element-value.value.1.now known.args.short.now) ∙ sym known.eq.ensures.value ∙ known.if-eq.is)
     ∙ known.loop-at.invariant.1
 
