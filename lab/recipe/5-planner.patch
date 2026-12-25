@@ -59,16 +59,17 @@ diff --git a/frontend/src/app/features/planner/planner.component.html b/frontend
 index 6cac8173..67a9dfa0 100644
 --- a/frontend/src/app/features/planner/planner.component.html
 +++ b/frontend/src/app/features/planner/planner.component.html
-@@ -149,6 +149,8 @@
+@@ -149,6 +149,9 @@
          placeholder="Any campus"
          ariaLabel="Campuses"
          appendTo="body"
++        [autofocusFilter]="true"
 +        [autoOptionFocus]="true"
 +        [focusOnHover]="false"
          [maxSelectedLabels]="2"
          selectedItemsLabel="{0} campuses"
        ></p-multiSelect>
-@@ -176,6 +178,7 @@
+@@ -176,6 +179,7 @@
          placeholder="Add units"
          ariaLabel="Add units by code or name, or paste a list"
          [autoOptionFocus]="true"
