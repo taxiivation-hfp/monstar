@@ -28,8 +28,8 @@ env:
   RESUME: "51827418169" # the run whose state-bootstrap has the compiler
   BAZEL_FROM: "51827418169" # the run whose bazel-cache has what Bazel built and proved
   ONLY: proofs # `specs` only checks the specs of TRY, `proofs` only tries the proofs of TRY, and `servers` also compares the servers. Empty does everything.
-  TRY: json store # the crates of such a run
-  RUN: documents json # the crates whose tests such a run runs
+  TRY: store # the crates of such a run
+  RUN: store # the crates whose tests such a run runs
   LIMIT: 270m # the assembly and stage 2 start over if they are cut
 
 jobs:
