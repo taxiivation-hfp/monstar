@@ -203,9 +203,14 @@ export class ReviewCardComponent implements OnInit {
       },
       reject: () => target.focus(),
     });
-    // PrimeNG 20 stopped focusing Cancel, as our template replaces its buttons
+    // PrimeNG 20 stopped focusing Cancel, as our template replaces its buttons.
+    // A popup that is still fading out has a Cancel too.
     setTimeout(() =>
-      document.querySelector<HTMLElement>('.p-confirm-popup-reject')?.focus()
+      document
+        .querySelector<HTMLElement>(
+          '.p-confirmpopup:not(.p-anchored-overlay-leave-active) .p-confirm-popup-reject'
+        )
+        ?.focus()
     );
   }
 
