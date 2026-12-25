@@ -172,13 +172,11 @@
 
         <!-- Dropdown Menu -->
         <p-popover #sortMenu appendTo="body">
-          <p-listbox
+          <app-sort-list
             [options]="sortOptions"
-            [(ngModel)]="selectedSort"
-            optionLabel="name"
-            (onChange)="onSort($event.value)"
-          >
-          </p-listbox>
+            [selected]="selectedSort"
+            (picked)="onSort($event)"
+          />
         </p-popover>
 
         <!-- Unit Map Button -->

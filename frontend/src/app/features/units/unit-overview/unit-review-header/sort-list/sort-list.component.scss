@@ -1,0 +1,35 @@
+ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #3f3f46;
+  border-radius: 6px;
+  list-style: none;
+
+  &:focus {
+    outline: 1px solid var(--primary-color);
+    outline-offset: -1px;
+  }
+}
+
+li {
+  padding: 0.5rem 0.75rem;
+  border-radius: 4px;
+  cursor: pointer;
+
+  &:hover,
+  &.active {
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  &[aria-selected='true'] {
+    background: rgba(250, 250, 250, 0.16);
+
+    &.active {
+      background: rgba(250, 250, 250, 0.24);
+    }
+  }
+}

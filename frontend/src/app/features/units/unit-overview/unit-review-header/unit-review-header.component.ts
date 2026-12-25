@@ -19,7 +19,6 @@ import { IUser } from '@features/users/user.schema';
 import { MessageService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
 import { KnobModule } from 'primeng/knob';
-import { ListboxModule } from 'primeng/listbox';
 import { Popover, PopoverModule } from 'primeng/popover';
 import { RippleModule } from 'primeng/ripple';
 import { SkeletonModule } from 'primeng/skeleton';
@@ -30,6 +29,7 @@ import { DecimalPipe } from '@angular/common';
 import { GetUnitService } from '../../get-unit.service';
 import { ViewportService } from '@shared/viewport.service';
 import { WriteReviewUnitComponent } from '@features/reviews/write-review-unit/write-review-unit.component';
+import { SortListComponent } from './sort-list/sort-list.component';
 
 @Component({
   selector: 'app-unit-review-header',
@@ -44,8 +44,8 @@ import { WriteReviewUnitComponent } from '@features/reviews/write-review-unit/wr
     KnobModule,
     RippleModule,
     PopoverModule,
-    ListboxModule,
     SkeletonModule,
+    SortListComponent,
   ],
   providers: [MessageService],
   templateUrl: './unit-review-header.component.html',
@@ -73,7 +73,7 @@ export class UnitReviewHeaderComponent implements OnDestroy, OnChanges {
 
   isUnitMapButtonEnabled: boolean = true;
 
-  selectedSort: string = 'highest-rating';
+  selectedSort = 'most-likes';
   sortOptions = [
     { name: 'Recent', value: 'recent' },
     { name: 'Oldest', value: 'oldest' },
@@ -217,8 +217,9 @@ export class UnitReviewHeaderComponent implements OnDestroy, OnChanges {
     this.sortMenu.toggle(event);
   }
 
-  onSort(event: any) {
-    this.sortBy.emit(event.value);
+  onSort(value: string) {
+    this.selectedSort = value;
+    this.sortBy.emit(value);
 
     // Closes the dropdown menu after selection
     this.sortMenu.hide();
