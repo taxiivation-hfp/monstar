@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.similarity.crate.given use all_are_short-given, bigrams-given, choose_all-given, find_last-given, nearest-given, normalise-given, shared-given, take_one-given
+from Rattle.similarity.crate.given use wide-given, all_are_short-given, bigrams-given, choose_all-given, find_last-given, nearest-given, normalise-given, shared-given, take_one-given
 from Rattle.similarity.specs use
     all_short, bigrams as bigrams_of, choose_all as all_chosen, common, dice, find_last as last_of, fraction, has,
     lower_all, nearest as nearest_of, normalise as normalised, normalise_all, remove, trim_end, trim_start
@@ -72,4 +72,9 @@ choose_all = record {
   loop-organisation = λ now.
       (now.names ≡ normalise_all now.logos.now) × (all_short now.organisation-iterator ≡ true)
       × (now.chosen ++ all_chosen now.organisation-iterator now.logos.now ≡ all_chosen now.organisations.now now.logos.now);
+}
+
+abbrev pub wide {𝓁} : wide-given {𝓁, _}
+wide = record {
+  loop-byte = λ now. now.units ++ now.byte-iterator ≡ now.ascii.now;
 }

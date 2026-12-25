@@ -1,5 +1,4 @@
--- Not checked by any tool yet.
--- What `similarity` promises, over lists of bytes. A score is a fraction, as a pair of numbers.
+-- What `similarity` promises, over lists of UTF-16 units. A score is a fraction, as a pair of numbers.
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
 from native.Bool use eqb, leb, ltb
 from native.List use length
@@ -11,7 +10,9 @@ pub mod Laws
 pub mod Steps
 
 abbrev pub is_space : ℕ → Bool
-is_space b = eqb b 32 || (leb 9 b && leb b 13)
+is_space b =
+    eqb b 32 || (leb 9 b && leb b 13) || eqb b 160 || eqb b 5760 || (leb 8192 b && leb b 8202) || eqb b 8232 || eqb b 8233
+    || eqb b 8239 || eqb b 8287 || eqb b 12288 || eqb b 65279
 
 abbrev pub lower : ℕ → ℕ
 lower b = cond (leb 65 b && leb b 90) (b + 32) b
@@ -44,7 +45,7 @@ same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
 
 abbrev pub pairs : ℕ → List ℕ → List ℕ
 pairs x [] = []
-pairs x (y ∷ ys) = (x * 256 + y) ∷ pairs y ys
+pairs x (y ∷ ys) = (x * 65536 + y) ∷ pairs y ys
 
 abbrev pub bigrams : List ℕ → List ℕ
 bigrams [] = []

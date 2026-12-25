@@ -175,15 +175,20 @@ fn select(jobs: &[Job], shown: &[usize], query: &JobsQuery) -> Option<usize> {
     shown.first().copied()
 }
 
+/// In lower case, as UTF-16 units.
+fn units(name: &str) -> Vec<u16> {
+    name.to_lowercase().encode_utf16().collect()
+}
+
 /// Each job's logo, by exact or similar name.
 fn job_logos(jobs: &[Job], logos: &[OrgLogo]) -> Vec<Option<String>> {
     let mut organisations = Vec::new();
     for job in jobs {
-        organisations.push(job.organisation.as_bytes().to_vec());
+        organisations.push(units(&job.organisation));
     }
     let mut names = Vec::new();
     for logo in logos {
-        names.push(logo.organisation.as_bytes().to_vec());
+        names.push(units(&logo.organisation));
     }
     let mut all = Vec::new();
     // `choose_all` takes no name of a gigabyte, and nothing before this rules one out.

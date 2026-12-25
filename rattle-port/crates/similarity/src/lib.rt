@@ -1,21 +1,30 @@
-// Not checked by any tool yet.
 //! Fuzzy matching of job organisations to logos, from `string-similarity.ts`.
 //!
-//! Text is bytes here and UTF-16 units there. Both agree on ASCII. Beyond it, one letter is two or
-//! more bytes, so it weighs more in a score, and its case and Unicode spaces are left alone.
+//! Text is UTF-16 units, as in JavaScript. Only ASCII letters change case here, so a caller puts the
+//! rest in lower case first.
 
 #![targets("x86_64-linux")]
 
-/// The spaces of ASCII that JavaScript's `trim` drops. `is_ascii_whitespace` lacks the vertical tab.
+/// Everything that JavaScript's `trim` drops. Each is one UTF-16 unit.
 #[total]
-pub fn is_space(byte: u8) -> bool
-    ensures { result ≡ specs.is_space byte }
+pub fn is_space(unit: u16) -> bool
+    ensures { result ≡ specs.is_space unit }
 {
-    byte == 32 || (9 <= byte && byte <= 13)
+    unit == 32
+        || (9 <= unit && unit <= 13)
+        || unit == 160
+        || unit == 5760
+        || (8192 <= unit && unit <= 8202)
+        || unit == 8232
+        || unit == 8233
+        || unit == 8239
+        || unit == 8287
+        || unit == 12288
+        || unit == 65279
 }
 
 #[total]
-pub fn lower(byte: u8) -> u8
+pub fn lower(byte: u16) -> u16
     ensures { result ≡ specs.lower byte }
 {
     if 65 <= byte && byte <= 90 { byte + 32 } else { byte }
@@ -23,7 +32,7 @@ pub fn lower(byte: u8) -> u8
 
 /// `toLowerCase().trim()`
 #[total]
-pub fn normalise(text: &[u8]) -> Vec<u8>
+pub fn normalise(text: &[u16]) -> Vec<u16>
     ensures { result ≡ specs.normalise text.now }
 {
     let mut start = 0;
@@ -43,13 +52,13 @@ pub fn normalise(text: &[u8]) -> Vec<u8>
 
 /// Each pair of neighbours, as one number.
 #[total]
-pub fn bigrams(text: &[u8]) -> Vec<u32>
+pub fn bigrams(text: &[u16]) -> Vec<u32>
     ensures { result ≡ specs.bigrams text.now }
 {
     let mut pairs = Vec::new();
     let mut i = 1;
     while i < text.len() {
-        pairs.push(text[i - 1] as u32 * 256 + text[i] as u32);
+        pairs.push(text[i - 1] as u32 * 65536 + text[i] as u32);
         i += 1;
     }
     pairs
@@ -101,7 +110,7 @@ pub struct Score {
 
 /// The Dice coefficient of two names that are already normalised.
 #[total]
-pub fn dice(a: &[u8], b: &[u8]) -> Score
+pub fn dice(a: &[u16], b: &[u16]) -> Score
     requires short { (length a.now < 2 ^ 30) × (length b.now < 2 ^ 30) }
     ensures value { specs.fraction result.part result.whole ≡ specs.dice a.now b.now }
     ensures at_most_one { result.part ≤ result.whole }
@@ -119,7 +128,7 @@ pub fn dice(a: &[u8], b: &[u8]) -> Score
 
 /// `compareTwoStrings`
 #[total]
-pub fn compare(a: &[u8], b: &[u8]) -> Score
+pub fn compare(a: &[u16], b: &[u16]) -> Score
     requires short { (length a.now < 2 ^ 30) × (length b.now < 2 ^ 30) }
     ensures { specs.fraction result.part result.whole ≡ specs.compare a.now b.now }
 {
@@ -146,7 +155,7 @@ pub fn is_enough(score: Score) -> bool
 
 /// The last logo with exactly this name, since a later one replaces an earlier one in the original's map.
 #[total]
-pub fn find_last(key: &[u8], names: &[Vec<u8>]) -> Option<usize>
+pub fn find_last(key: &[u16], names: &[Vec<u16>]) -> Option<usize>
     ensures { result ≡ specs.find_last key.now names.now }
 {
     let mut i = names.len();
@@ -161,11 +170,11 @@ pub fn find_last(key: &[u8], names: &[Vec<u8>]) -> Option<usize>
 
 /// The first name with the highest score. It is empty if every score is 0.
 #[total]
-pub fn nearest<'a>(key: &[u8], names: &'a [Vec<u8>]) -> &'a [u8]
+pub fn nearest<'a>(key: &[u16], names: &'a [Vec<u16>]) -> &'a [u16]
     requires short { (length key.now < 2 ^ 30) × (specs.all_short names.now ≡ true) }
     ensures { result.now ≡ specs.nearest key.now names.now [] }
 {
-    let mut best: &'a [u8] = &[];
+    let mut best: &'a [u16] = &[];
     let mut top = dice(key, best);
     for name in names {
         let score = dice(key, name);
@@ -180,7 +189,7 @@ pub fn nearest<'a>(key: &[u8], names: &'a [Vec<u8>]) -> &'a [u8]
 /// The logo for one organisation, all names being normalised: an exact match, or else the best
 /// one if it reaches the threshold.
 #[total]
-pub fn choose(key: &[u8], names: &[Vec<u8>]) -> Option<usize>
+pub fn choose(key: &[u16], names: &[Vec<u16>]) -> Option<usize>
     requires short { (length key.now < 2 ^ 30) × (specs.all_short names.now ≡ true) }
     ensures { result ≡ specs.choose key.now names.now }
 {
@@ -193,7 +202,7 @@ pub fn choose(key: &[u8], names: &[Vec<u8>]) -> Option<usize>
 
 /// Whether `choose_all` takes these names. V8's own limit on a text is lower than this one.
 #[total]
-pub fn all_are_short(names: &[Vec<u8>]) -> bool
+pub fn all_are_short(names: &[Vec<u16>]) -> bool
     ensures { result ≡ specs.all_short names.now }
 {
     for name in names {
@@ -207,7 +216,7 @@ pub fn all_are_short(names: &[Vec<u8>]) -> bool
 /// `buildOrgLogoMap`: for each organisation, the index of its logo. The original returns a map from
 /// the normalised name to the logo's URL, and skips an organisation that has none.
 #[total]
-pub fn choose_all(organisations: &[Vec<u8>], logos: &[Vec<u8>]) -> Vec<Option<usize>>
+pub fn choose_all(organisations: &[Vec<u16>], logos: &[Vec<u16>]) -> Vec<Option<usize>>
     requires { (specs.all_short organisations.now ≡ true) × (specs.all_short logos.now ≡ true) }
     ensures { result ≡ specs.choose_all organisations.now logos.now }
 {
@@ -222,6 +231,18 @@ pub fn choose_all(organisations: &[Vec<u8>], logos: &[Vec<u8>]) -> Vec<Option<us
     chosen
 }
 
+/// ASCII text as UTF-16 units.
+#[total]
+pub fn wide(ascii: &[u8]) -> Vec<u16>
+    ensures { result ≡ ascii.now }
+{
+    let mut units = Vec::new();
+    for &byte in ascii {
+        units.push(byte as u16);
+    }
+    units
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,12 +253,12 @@ mod tests {
 
     #[test]
     fn scores() {
-        assert!(is(compare(b" Google ", b"gOOGLE"), 1, 1));
-        assert!(is(compare(b"", b"  "), 1, 1));
-        assert!(is(compare(b"a", b"ab"), 0, 1));
-        assert!(is(compare(b"night", b"nacht"), 2, 8));
-        assert!(is(compare(b"aaaa", b"aa"), 2, 4));
-        assert!(is(compare(b"\x0bab", b"ab"), 1, 1));
+        assert!(is(compare(&wide(b" Google "), &wide(b"gOOGLE")), 1, 1));
+        assert!(is(compare(&wide(b""), &wide(b"  ")), 1, 1));
+        assert!(is(compare(&wide(b"a"), &wide(b"ab")), 0, 1));
+        assert!(is(compare(&wide(b"night"), &wide(b"nacht")), 2, 8));
+        assert!(is(compare(&wide(b"aaaa"), &wide(b"aa")), 2, 4));
+        assert!(is(compare(&wide(b"\x0bab"), &wide(b"ab")), 1, 1));
     }
 
     #[test]
@@ -248,14 +269,14 @@ mod tests {
 
     #[test]
     fn logos() {
-        let logos = [b"Atlassian".to_vec(), b"Canva Pty".to_vec(), b" atlassian".to_vec(), b"Optiver".to_vec()];
-        let jobs = [b"ATLASSIAN".to_vec(), b"Atlassians".to_vec(), b"Optiver AU".to_vec(), b"IMC".to_vec(), b"".to_vec()];
+        let logos = [wide(b"Atlassian"), wide(b"Canva Pty"), wide(b" atlassian"), wide(b"Optiver")];
+        let jobs = [wide(b"ATLASSIAN"), wide(b"Atlassians"), wide(b"Optiver AU"), wide(b"IMC"), wide(b"")];
         let chosen = choose_all(&jobs, &logos);
         assert!(chosen == vec![Some(2), Some(2), Some(3), None, None]);
     }
 
     #[test]
     fn first_of_equals_wins() {
-        assert!(choose(b"abcdef", &[b"abcdeg".to_vec(), b"abcdeh".to_vec()]) == Some(0));
+        assert!(choose(&wide(b"abcdef"), &[wide(b"abcdeg"), wide(b"abcdeh")]) == Some(0));
     }
 }
