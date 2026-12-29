@@ -19,6 +19,8 @@ import (
 
 const handbookURL = "https://handbook.monash.edu"
 
+var Year = "current"
+
 var (
 	sitemapLoc = regexp.MustCompile(`<loc>([^<]+)</loc>`)
 	// e.g. https://handbook.monash.edu/2027/units/FIT3175
@@ -83,7 +85,7 @@ func fetchMonashIndex() (map[string]map[string]bool, error) {
 // Next.js build id from one unit page. The build id is part of every data URL
 // and changes whenever the handbook site is redeployed.
 func currentHandbook(unit string) (year string, buildID string, err error) {
-	page, err := get(handbookURL + "/current/units/" + unit)
+	page, err := get(handbookURL + "/" + Year + "/units/" + unit)
 	if err != nil {
 		return "", "", err
 	}
@@ -139,11 +141,13 @@ func processMonashIndex() (map[string][]string, error) {
 			probe = code
 		}
 	}
-	year, _, err := currentHandbook(probe)
-	if err != nil {
-		return nil, err
+	year := Year
+	if Year == "current" {
+		if year, _, err = currentHandbook(probe); err != nil {
+			return nil, err
+		}
 	}
-	fmt.Printf("The current handbook is %s\n", year)
+	fmt.Printf("Using the %s handbook\n", year)
 
 	content_splits := make(map[string][]string)
 	for _, category := range []string{"units", "courses", "aos"} {
@@ -193,7 +197,7 @@ func saveContentSplits(content_splits map[string][]string) error {
 // getContent retrieves an item from a specific category and sends the JSON response to channels.
 // If the item fails to be scraped (Rate Limited typically), it will be added to a failure channel.
 func getContent(item string, category string, buildID string, results chan map[string]interface{}, failures chan string, rate_limited chan string) {
-	response, err := http.Get(handbookURL + "/_next/data/" + buildID + "/current/" + category + "/" + item + ".json?year=current&catchAll=current&catchAll=" + category + "&catchAll=" + item)
+	response, err := http.Get(handbookURL + "/_next/data/" + buildID + "/" + Year + "/" + category + "/" + item + ".json?year=" + Year + "&catchAll=" + Year + "&catchAll=" + category + "&catchAll=" + item)
 
 	if err != nil {
 		results <- nil

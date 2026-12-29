@@ -14,19 +14,21 @@ go run main.go --choice scrape --content units &&
   go run main.go --choice process
 ```
 
+Add `--year 2024` to the first command for an older handbook, with an empty `data/` folder.
+
 The output is `data/processed_units.json`. The "Refresh unit data" workflow runs these steps every three months and proposes the output as `backend/src/docs/sample-data/processed_units.json`. Merging that proposal runs `npm run sync:units`, which writes it to the database.
 
 `data/formatted_units.json` also has each unit's assessments. To store their weights and hurdles, run this in `backend/` with `GEMINI_API_KEY` and `GEMINI_MODEL` set:
 
 ```bash
-npx tsx src/scripts/updateAssessments.ts scrapers/unit/data/formatted_units.json src/docs/sample-data/assessments.json
+npx tsx src/scripts/updateAssessments.ts scrapers/unit/data/formatted_units.json src/docs/sample-data/assessments
 ```
 
 Gemini looks for each hurdle's minimum mark and has to quote the handbook. `review` lists the assessments where it found none. Add those to `hurdles` by hand and take them out of `review`. A later run keeps them unless the handbook changes.
 
 ## Sources
 
-- **Unit list:** `handbook.monash.edu/sitemap.xml`, current year only.
+- **Unit list:** `handbook.monash.edu/sitemap.xml`, one year at a time.
 - **Unit pages:** the handbook's Next.js data URLs. Their build id changes on every handbook deploy, so each pass reads it from a live page.
 - **Requisites:** MonPlan (`mscv.apps.monash.edu`) first. The handbook page's own requisite blocks add prohibitions, and stand in for prerequisites and corequisites when MonPlan has none, as for a unit new in next year's handbook.
 

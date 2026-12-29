@@ -17,6 +17,7 @@ func main() {
 	// unify into scrape [aos, courses, units, requisites] format [units courses]
 	actionFlag := flag.String("choice", "scrape", "scrape, format, process")
 	contentFlag := flag.String("content", "courses", "aos, courses, units, requisites")
+	flag.StringVar(&scrape.Year, "year", scrape.Year, "the handbook year to scrape")
 	flag.Parse()
 
 	if _, err := os.Stat("data"); os.IsNotExist(err) {
