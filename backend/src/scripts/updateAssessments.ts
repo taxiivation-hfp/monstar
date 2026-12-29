@@ -1,4 +1,5 @@
 import fs from 'fs';
+import path from 'path';
 import { isDeepStrictEqual } from 'util';
 
 import 'dotenv/config';
@@ -8,18 +9,17 @@ import { findHurdles, readAssessments } from './findHurdles';
 
 const UNITS_PER_REQUEST = 10;
 
-const [scrapeFile, assessmentsFile] = process.argv.slice(2);
+const [scrapeFile, folder] = process.argv.slice(2);
 const scrape: Record<string, ScrapedUnit> = JSON.parse(
   fs.readFileSync(scrapeFile, 'utf-8')
 );
-const years: Record<string, Record<string, UnitAssessments>> = fs.existsSync(
-  assessmentsFile
-)
-  ? JSON.parse(fs.readFileSync(assessmentsFile, 'utf-8'))
+const file = path.join(
+  folder,
+  `${Object.values(scrape)[0].handbook_year}.json`
+);
+const before: Record<string, UnitAssessments> = fs.existsSync(file)
+  ? JSON.parse(fs.readFileSync(file, 'utf-8'))
   : {};
-
-const year = Object.values(scrape)[0].handbook_year;
-const before = years[year] ?? {};
 const units: Record<string, UnitAssessments> = {};
 const unread: [string, UnitAssessments][] = [];
 
@@ -36,19 +36,8 @@ for (const code of Object.keys(scrape).sort()) {
 
 const save = () =>
   fs.writeFileSync(
-    assessmentsFile,
-    JSON.stringify(
-      {
-        ...years,
-        [year]: Object.fromEntries(
-          Object.keys(units)
-            .sort()
-            .map((code) => [code, units[code]])
-        ),
-      },
-      null,
-      2
-    ) + '\n'
+    file,
+    `${JSON.stringify(Object.fromEntries(Object.entries(units).sort()), null, 2)}\n`
   );
 
 save();
