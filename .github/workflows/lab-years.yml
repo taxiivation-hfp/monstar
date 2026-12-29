@@ -1,0 +1,45 @@
+name: Lab handbook years
+on:
+  push:
+    branches: [lab/handbook-years]
+permissions:
+  contents: read
+concurrency:
+  group: lab-handbook-years
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults: { run: { working-directory: backend/scrapers/unit } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: backend/scrapers/unit/go.mod, cache: false }
+      - run: test -z "$(gofmt -l format/format_units.go format/format_units_test.go process main.go scrape | tee /dev/stderr)"
+        continue-on-error: true
+      - run: go vet ./...
+      - run: go test -v ./...
+  scrape:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: { year: [2026, 2025, 2024, 2023, 2022, 2021] }
+    defaults: { run: { working-directory: backend/scrapers/unit } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: backend/scrapers/unit/go.mod, cache: false }
+      - run: go run main.go --choice scrape --content units --year ${{ matrix.year }}
+      - run: go run main.go --choice format --content units
+      - run: |
+          jq -c 'map_values({handbook_year, assessment_summary, assessments: ((.assessments // []) | map(del(.type)))})' data/formatted_units.json > ${{ matrix.year }}.json
+          jq -e 'length > 4000 and all(.[]; .handbook_year == ${{ matrix.year }})' ${{ matrix.year }}.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: year-${{ matrix.year }}
+          path: backend/scrapers/unit/${{ matrix.year }}.json
+          retention-days: 7
